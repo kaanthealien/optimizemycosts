@@ -24,6 +24,7 @@ class Category(str, Enum):
     AI_MODEL_CHOICE = "ai-model-choice"
     KVKK_RISK = "kvkk-risk"
     DATA_TRANSFER = "data-transfer"
+    HARDCODED_SECRET = "hardcoded-secret"
 
 
 class Currency(str, Enum):

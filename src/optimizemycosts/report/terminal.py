@@ -31,6 +31,7 @@ CATEGORY_LABEL = {
     Category.AI_MODEL_CHOICE: "AI model choice",
     Category.KVKK_RISK: "KVKK risk",
     Category.DATA_TRANSFER: "Data transfer",
+    Category.HARDCODED_SECRET: "Hardcoded secret",
 }
 
 
@@ -170,7 +171,8 @@ def _render_quick_fixes(console: Console, findings: list[Finding]) -> None:
     rows = [
         f
         for f in findings
-        if f.category in (Category.AI_MODEL_CHOICE, Category.DATA_TRANSFER)
+        if f.category
+        in (Category.AI_MODEL_CHOICE, Category.DATA_TRANSFER, Category.HARDCODED_SECRET)
     ]
     if not rows:
         return

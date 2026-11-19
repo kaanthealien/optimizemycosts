@@ -1,12 +1,19 @@
 """Application-code scanner.
 
 Targets the AI layer of the brief: finds calls to foreign LLM providers
-(openai, anthropic, google), flags expensive models used for simple tasks,
-and raises KVKK risk when personal-data-looking content is sent abroad.
+(openai, anthropic, google) and flags expensive models used for simple tasks.
+
+KVKK risk is read structurally, not by guessing personal data from source.
+Nobody hardcodes real IBAN/T.C. no/email into code, so regex-hunting for PII
+literals only produces misleading findings. What *is* hardcoded and worth
+flagging is **credentials** — an ``api_key = "sk-..."`` or an AWS ``AKIA...``
+left in source. A hardcoded credential plus a foreign LLM call means both the
+key and the prompt data leave the country; that is the real, detectable KVKK
+signal.
 
 Python is parsed with the stdlib ``ast`` module (precise). TypeScript /
-JavaScript is scanned with targeted regexes (good-enough coverage without a
-full JS parser dependency). Nothing is ever sent off the machine.
+JavaScript is scanned with targeted regexes. Nothing is ever sent off the
+machine, and secret values are never printed — only their location.
 """
 
 from __future__ import annotations
@@ -14,7 +21,6 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-from typing import Any
 
 from optimizemycosts.config import (
     CHEAP_ALTERNATIVES,
@@ -23,30 +29,43 @@ from optimizemycosts.config import (
 )
 from optimizemycosts.models import Category, Finding, Severity
 
-# File globs each code scanner handles.
 PY_GLOBS = ("*.py",)
 TS_GLOBS = ("*.ts", "*.tsx", "*.js", "*.jsx", "*.mjs")
 
-# Heuristic personal-data signals (Turkish context aware).
-PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("email address", re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")),
-    ("Turkish phone number", re.compile(r"\+?90\d{10}")),
-    ("Turkish ID number (T.C. Kimlik No)", re.compile(r"\b\d{11}\b")),
-    ("IBAN (TR)", re.compile(r"\bTR\d{2}\s?\d{4}(?:\s?\d{4}){4,6}\d{0,2}\b")),
-    ("Turkish VAT number (VKN)", re.compile(r"\b\d{10}\b")),
-]
-PII_KEYWORDS = (
-    "kimlik",
-    "tc no",
-    "vergi",
-    "pasaport",
-    "ad soyad",
-    "phone",
-    "telefon",
-    "patient",
-    "hasta",
-    "customer email",
+# AWS access key id literal — this IS realistically hardcoded in source.
+AWS_ACCESS_KEY_ID_RE = re.compile(r"AKIA[0-9A-Z]{16}")
+
+# Identifier fragments that mark an assignment/keyword as a credential.
+SECRET_NAME_FRAGMENTS = (
+    "api_key",
+    "apikey",
+    "api_keys",
+    "secret",
+    "secret_key",
+    "password",
+    "passwd",
+    "pwd",
+    "token",
+    "access_key",
+    "access_key_id",
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "openai_api_key",
+    "anthropic_api_key",
+    "client_secret",
+    "private_key",
+    "bearer",
+    "authorization",
 )
+
+# Values that are obviously placeholders, not real secrets.
+PLACEHOLDER_SECRET_VALUES = {
+    "", "none", "null", "todo", "xxx", "changeme", "change_me", "replace_me",
+    "placeholder", "example", "your_key", "your-key", "your_api_key",
+    "your-api-key", "your_secret", "test", "demo", "string", "secret",
+    "password", "api_key", "redacted", "...", "na", "n/a", "<api_key>",
+    "<your-key>", "<secret>", "sk-your-key", "your_openai_api_key",
+}
 
 # Map import roots to provider keys in FOREIGN_LLM_PROVIDERS.
 PROVIDER_IMPORTS = {
@@ -66,16 +85,44 @@ MODEL_LITERAL_RE = re.compile(
     r'[\w.-]*)["\']'
 )
 
+# Hardcoded secret assignment in TS/JS, e.g. const apiKey = "sk-...".
+TS_SECRET_RE = re.compile(
+    r'(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*[:=]\s*["\']([^"\']{6,})["\']'
+)
+TS_SECRET_KW_RE = re.compile(
+    r'\b([A-Za-z_$][\w$]*(?:api[_-]?key|secret|password|token|access[_-]?key)[A-Za-z_$\w]*)'
+    r'\s*:\s*["\']([^"\']{6,})["\']',
+    re.IGNORECASE,
+)
+
+
+def _looks_secret(name: str) -> bool:
+    low = name.lower()
+    return any(frag in low for frag in SECRET_NAME_FRAGMENTS)
+
+
+def _is_real_secret(value: str) -> bool:
+    v = value.strip()
+    if len(v) < 6:
+        return False
+    if v.lower() in PLACEHOLDER_SECRET_VALUES:
+        return False
+    if v.lower().startswith("your-") or v.lower().startswith("your_"):
+        return False
+    # Template placeholders like ${VAR} / {{VAR}} are not literals.
+    if "${" in v or "{{" in v:
+        return False
+    return True
+
 
 class _PyVisitor(ast.NodeVisitor):
-    """Collect provider usage, model names, and personal-data string literals."""
+    """Collect provider usage, model names, and hardcoded credentials."""
 
     def __init__(self) -> None:
         self.providers: set[str] = set()
         self.boto3_used: bool = False
         self.model_uses: list[tuple[str, int]] = []  # (model, line)
-        self.pii_hits: list[tuple[str, int]] = []  # (label, line)
-        self.pii_keyword_lines: list[int] = []
+        self.secrets: list[tuple[str, int]] = []  # (name, line)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -97,28 +144,38 @@ class _PyVisitor(ast.NodeVisitor):
             self.boto3_used = True
         self.generic_visit(node)
 
-    def _model_from_kwargs(self, keywords: list[ast.keyword]) -> str | None:
-        for kw in keywords:
-            if kw.arg == "model" and isinstance(kw.value, ast.Constant):
-                return str(kw.value.value)
-        return None
+    def visit_Assign(self, node: ast.Assign) -> None:
+        for tgt in node.targets:
+            if isinstance(tgt, ast.Name) and _looks_secret(tgt.id):
+                if (
+                    isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                    and _is_real_secret(node.value.value)
+                ):
+                    self.secrets.append((tgt.id, node.lineno))
+        self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
-        model = self._model_from_kwargs(getattr(node, "keywords", []))
+        for kw in node.keywords:
+            if kw.arg and _looks_secret(kw.arg):
+                if (
+                    isinstance(kw.value, ast.Constant)
+                    and isinstance(kw.value.value, str)
+                    and _is_real_secret(kw.value.value)
+                ):
+                    self.secrets.append((kw.arg, node.lineno))
+        model = None
+        for kw in node.keywords:
+            if kw.arg == "model" and isinstance(kw.value, ast.Constant):
+                model = str(kw.value.value)
         if model:
             self.model_uses.append((model, node.lineno))
         self.generic_visit(node)
 
     def visit_Constant(self, node: ast.Constant) -> None:
-        if isinstance(node.value, str):
-            text = node.value
-            for label, pat in PII_PATTERNS:
-                if pat.search(text):
-                    self.pii_hits.append((label, node.lineno))
-                    break
-            low = text.lower()
-            if any(kw in low for kw in PII_KEYWORDS):
-                self.pii_keyword_lines.append(node.lineno)
+        # Catch AWS access key ids embedded in any string literal.
+        if isinstance(node.value, str) and AWS_ACCESS_KEY_ID_RE.search(node.value):
+            self.secrets.append(("aws_access_key_id", node.lineno))
         self.generic_visit(node)
 
 
@@ -156,18 +213,13 @@ class CodeScanner:
         visitor.visit(tree)
 
         findings: list[Finding] = []
-        for model, line in visitor.model_uses:
-            findings.extend(
-                self._model_findings(model, rel, line, visitor.providers)
-            )
         findings.extend(
-            self._kvkk_findings(
-                rel,
-                visitor.providers,
-                visitor.pii_hits,
-                visitor.pii_keyword_lines,
-                language="python",
-            )
+            self._secret_findings(rel, visitor.secrets)
+        )
+        for model, line in visitor.model_uses:
+            findings.extend(self._model_findings(model, rel, line))
+        findings.extend(
+            self._kvkk_findings(rel, visitor.providers, visitor.secrets)
         )
         if visitor.boto3_used:
             findings.append(
@@ -196,9 +248,9 @@ class CodeScanner:
         findings: list[Finding] = []
 
         providers: set[str] = set()
-        if "from \"openai\"" in text or 'from "openai"' in text or "require('openai')" in text:
+        if 'from "openai"' in text or "require('openai')" in text:
             providers.add("openai")
-        if "from \"@anthropic" in text or "require('anthropic')" in text:
+        if 'from "anthropic' in text or "require('anthropic')" in text:
             providers.add("anthropic")
         if "google/generativeai" in text or "@google/generative-ai" in text:
             providers.add("gemini")
@@ -214,28 +266,60 @@ class CodeScanner:
                 )
             )
 
+        secrets: list[tuple[str, int]] = []
+        for m in TS_SECRET_RE.finditer(text):
+            name, value = m.group(1), m.group(2)
+            if _looks_secret(name) and _is_real_secret(value):
+                secrets.append((name, text.count("\n", 0, m.start()) + 1))
+        for m in TS_SECRET_KW_RE.finditer(text):
+            secrets.append((m.group(1), text.count("\n", 0, m.start()) + 1))
+        for m in AWS_ACCESS_KEY_ID_RE.finditer(text):
+            secrets.append(("aws_access_key_id", text.count("\n", 0, m.start()) + 1))
+
+        findings.extend(self._secret_findings(rel, secrets))
         for match in MODEL_LITERAL_RE.finditer(text):
             model = match.group(1)
             line = text.count("\n", 0, match.start()) + 1
             findings.extend(self._model_findings(model, rel, line, providers))
-
-        pii_hits = []
-        for label, pat in PII_PATTERNS:
-            for m in pat.finditer(text):
-                pii_hits.append((label, text.count("\n", 0, m.start()) + 1))
-        kw_lines = [
-            text.count("\n", 0, m.start()) + 1
-            for kw in PII_KEYWORDS
-            for m in re.finditer(re.escape(kw), text, re.IGNORECASE)
-        ]
-        findings.extend(self._kvkk_findings(rel, providers, pii_hits, kw_lines, "TS/JS"))
+        findings.extend(self._kvkk_findings(rel, providers, secrets))
         return findings
 
     # --- shared finding builders -----------------------------------------
 
-    def _model_findings(
-        self, model: str, file: str, line: int, providers: set[str]
+    def _secret_findings(
+        self, file: str, secrets: list[tuple[str, int]]
     ) -> list[Finding]:
+        out: list[Finding] = []
+        seen_lines: set[tuple[str, int]] = set()
+        for name, line in secrets:
+            key = (name, line)
+            if key in seen_lines:
+                continue
+            seen_lines.add(key)
+            out.append(
+                Finding(
+                    category=Category.HARDCODED_SECRET,
+                    severity=Severity.HIGH,
+                    title=f"Hardcoded credential '{name}'",
+                    description=(
+                        f"'{name}' is assigned a literal secret value in source. "
+                        "Hardcoded keys leak via git history and cannot be rotated "
+                        "or scoped — a common cause of runaway cloud/LLM spend."
+                    ),
+                    file=file,
+                    line=line,
+                    recommendation=(
+                        "Move the key to an env var or a secrets manager; if it is "
+                        "already committed, rotate it immediately."
+                    ),
+                )
+            )
+        return out
+
+    def _model_findings(
+        self, model: str, file: str, line: int, providers: set[str] | None = None
+    ) -> list[Finding]:
+        providers = providers or set()
         out: list[Finding] = []
         key = model.lower()
         if key in EXPENSIVE_MODELS or model.lower() in EXPENSIVE_MODELS:
@@ -265,55 +349,50 @@ class CodeScanner:
         self,
         file: str,
         providers: set[str],
-        pii_hits: list[tuple[str, int]],
-        kw_lines: list[int],
-        language: str,
+        secrets: list[tuple[str, int]],
     ) -> list[Finding]:
         foreign = [p for p in providers if p in FOREIGN_LLM_PROVIDERS]
         if not foreign:
             return []
 
         out: list[Finding] = []
-        sensitive = bool(pii_hits) or bool(kw_lines)
-        if sensitive:
-            sev = Severity.HIGH
-            samples = ", ".join(label for label, _ in pii_hits[:3]) or "personal-data keywords"
+        info = FOREIGN_LLM_PROVIDERS[foreign[0]]
+        if secrets:
             out.append(
                 Finding(
                     category=Category.KVKK_RISK,
-                    severity=sev,
-                    title="Personal data likely sent to a foreign LLM provider (KVKK)",
+                    severity=Severity.HIGH,
+                    title="Hardcoded credential + foreign LLM call (KVKK)",
                     description=(
-                        f"This file uses {', '.join(foreign)} and contains "
-                        f"personal-data signals ({samples}). Sending personal "
-                        "data abroad without a legal basis and explicit consent "
-                        "breaches KVKK Art. 9."
+                        f"This file uses {', '.join(foreign)} with a hardcoded "
+                        f"key. Both the credential and the prompt data transit "
+                        f"{info['country']}. Sending personal data abroad without a "
+                        "legal basis and explicit consent breaches KVKK Art. 9."
                     ),
                     file=file,
-                    line=(pii_hits[0][1] if pii_hits else (kw_lines[0] if kw_lines else 0)),
+                    line=secrets[0][1] if secrets else 0,
                     recommendation=(
-                        "Strip/redact PII before the call, route through a "
-                        "TR-hosted gateway, or use a local quantized model "
+                        "Move the key to env/secrets manager and audit prompt content "
+                        "for personal data; prefer a local quantized model "
                         "(Phi-4-mini / Llama 4-bit) so data never leaves the machine."
                     ),
                 )
             )
         else:
-            sev = Severity.LOW
-            info = FOREIGN_LLM_PROVIDERS[foreign[0]]
             out.append(
                 Finding(
                     category=Category.KVKK_RISK,
-                    severity=sev,
+                    severity=Severity.MEDIUM,
                     title=f"LLM calls route data to {info['country']} provider",
                     description=(
                         f"Using {', '.join(foreign)} means prompts transit "
-                        f"{info['country']}. Verify no personal data is included."
+                        f"{info['country']}. Personal data in prompts would be "
+                        "exported; you must confirm a KVKK legal basis."
                     ),
                     file=file,
                     recommendation=(
-                        "Audit prompts for PII; prefer a local quantized model for "
-                        "any task touching personal data."
+                        "Audit prompts for personal data; prefer a local quantized "
+                        "model for any task touching personal data."
                     ),
                 )
             )

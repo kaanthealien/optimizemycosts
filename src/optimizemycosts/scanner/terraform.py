@@ -78,7 +78,7 @@ class TerraformScanner:
 
     def scan(self, root: Path) -> list[Finding]:
         findings: list[Finding] = []
-        for tf in sorted(root.rglob("*.tf")):
+        for tf in sorted(root.rglob("*.tf")) + sorted(root.rglob("*.hcl")):
             if ".terraform" in tf.parts:
                 continue
             try:
