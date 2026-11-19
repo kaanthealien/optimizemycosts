@@ -67,6 +67,17 @@ PLACEHOLDER_SECRET_VALUES = {
     "<your-key>", "<secret>", "sk-your-key", "your_openai_api_key",
 }
 
+# Real credential providers and their key prefixes.
+SECRET_PREFIXES = (
+    "sk-",          # OpenAI
+    "sk-ant-",      # Anthropic
+    "akia", "asia", # AWS access key id
+    "ghp_", "gho_", "github_pat_",  # GitHub
+    "glpat-",       # GitLab
+    "xox",          # Slack
+    "aiza",         # Google API key (AIza...)
+)
+
 # Map import roots to provider keys in FOREIGN_LLM_PROVIDERS.
 PROVIDER_IMPORTS = {
     "openai": "openai",
@@ -103,16 +114,28 @@ def _looks_secret(name: str) -> bool:
 
 def _is_real_secret(value: str) -> bool:
     v = value.strip()
-    if len(v) < 6:
+    if len(v) < 8:
         return False
     if v.lower() in PLACEHOLDER_SECRET_VALUES:
         return False
-    if v.lower().startswith("your-") or v.lower().startswith("your_"):
+    if v.startswith("<") and v.endswith(">"):
+        return False
+    low = v.lower()
+    if low.startswith("your-") or low.startswith("your_"):
         return False
     # Template placeholders like ${VAR} / {{VAR}} are not literals.
     if "${" in v or "{{" in v:
         return False
-    return True
+    # Real credentials have a known provider prefix...
+    if any(low.startswith(p) for p in SECRET_PREFIXES):
+        return True
+    # ...or contain digits...
+    if any(c.isdigit() for c in v):
+        return True
+    # ...or are long mixed-case blobs (base64/hex keys, not readable labels).
+    has_upper = any(c.isupper() for c in v)
+    has_lower = any(c.islower() for c in v)
+    return bool(has_upper and has_lower and len(v) >= 16)
 
 
 class _PyVisitor(ast.NodeVisitor):
