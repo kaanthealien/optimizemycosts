@@ -1,0 +1,47 @@
+[project]
+name = "optimizemycosts"
+version = "0.1.0"
+description = "Local, zero-trust CLI that scans IaC and AI code for cloud cost waste and KVKK risk, then estimates savings."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "OptimizeMyCosts" }]
+keywords = ["aws", "terraform", "cost", "optimization", "llm", "kvkk", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = [
+    "typer>=0.12.5",
+    "rich>=13.7.0",
+    "python-hcl2>=4.3.2",
+    "pyyaml>=6.0.1",
+    "boto3>=1.34.0",
+    "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=4.1.0",
+]
+
+[project.scripts]
+optimizemycosts = "optimizemycosts.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/optimizemycosts/optimizemycosts"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/optimizemycosts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

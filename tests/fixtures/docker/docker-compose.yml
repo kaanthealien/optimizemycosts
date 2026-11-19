@@ -1,0 +1,15 @@
+services:
+  inference:
+    image: ghcr.io/myorg/inference:latest
+    build: .
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  api:
+    image: ghcr.io/myorg/api:1.2.3
+    build: .
