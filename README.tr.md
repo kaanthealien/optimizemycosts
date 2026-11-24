@@ -1,19 +1,31 @@
 <p align="center">
-  <img src="./assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
+  <img src="assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
 </p>
 
 <hr>
 
 <p align="center"><a href="./README.md">English</a> · <strong>Türkçe</strong></p>
 
-[![CI](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg)](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Zero-Trust](https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg)](#)
-[![Package Manager: uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9.svg?logo=astral&logoColor=white)](https://astral.sh/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+<p align="center">
+  <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-3776AB.svg?logo=python&logoColor=white" alt="Python"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
+  <a href="#"><img src="https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg" alt="Zero-Trust"></a>
+  <a href="https://astral.sh/"><img src="https://img.shields.io/badge/managed%20by-uv-DE5FE9.svg?logo=astral&logoColor=white" alt="uv"></a>
+  <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
+</p>
 
-**Terraform ve Terragrunt değişikliklerini uygulamadan önce AWS maliyet etkisi açısından inceleyin.**
+<p align="center">
+  <strong>Terraform ve Terragrunt değişikliklerini uygulamadan önce AWS maliyet etkisi açısından inceleyin.</strong><br>
+  Bulut maliyetlerini önceden tahmin eden ve hatalı yapılandırmaları yakalayan yerel ve güvenli CLI aracı.
+</p>
+
+<p align="center">
+  <img src="assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
+</p>
+
+---
+
 OptimizeMyCosts; desteklenen altyapı maliyetlerini tahmin eden, IaC ve AI
 uygulama kodundaki belirli maliyet, gizli anahtar ve gizlilik risklerini
 işaretleyen, öncelikle yerel çalışan bir CLI aracıdır.

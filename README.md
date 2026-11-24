@@ -1,19 +1,31 @@
 <p align="center">
-  <img src="./assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
+  <img src="assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
 </p>
 
 <hr>
 
 <p align="center"><strong>English</strong> · <a href="./README.tr.md">Türkçe</a></p>
 
-[![CI](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg)](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Zero-Trust](https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg)](#)
-[![Package Manager: uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9.svg?logo=astral&logoColor=white)](https://astral.sh/)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+<p align="center">
+  <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-3776AB.svg?logo=python&logoColor=white" alt="Python"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
+  <a href="#"><img src="https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg" alt="Zero-Trust"></a>
+  <a href="https://astral.sh/"><img src="https://img.shields.io/badge/managed%20by-uv-DE5FE9.svg?logo=astral&logoColor=white" alt="uv"></a>
+  <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
+</p>
 
-**Review Terraform and Terragrunt changes for AWS cost impact before they are applied.**
+<p align="center">
+  <strong>Review Terraform and Terragrunt changes for AWS cost impact before they are applied.</strong><br>
+  A local-first, zero-trust CLI that estimates cloud costs and catches misconfigurations early.
+</p>
+
+<p align="center">
+  <img src="assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
+</p>
+
+---
+
 OptimizeMyCosts is a local-first CLI that estimates supported infrastructure
 costs and flags selected cost, secret-handling, and privacy risks in IaC and AI
 application code.
