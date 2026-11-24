@@ -1,12 +1,20 @@
 # syntax=docker/dockerfile:1
 #
-# Zero-trust distribution image.
+# 🔒 Zero-trust distribution image for secure cloud cost scanning
 #
+# Quick start:
+#   docker pull ghcr.io/kaanthealien/optimizemycosts:latest
+#   docker run --rm -v "$(pwd):/workspace:ro" ghcr.io/kaanthealien/optimizemycosts scan-plan /workspace/plan.json
+#
+# Or build locally:
 #   docker build -t optimizemycosts .
 #   docker run --rm -v "$(pwd):/workspace:ro" optimizemycosts scan /workspace
 #
-# Source is bind-mounted read-only; the container never writes it back or sends
-# it anywhere. The only network egress is the (optional) AWS Pricing API call.
+# Security features:
+# - Read-only workspace mount (never modifies your source code)
+# - Runs as unprivileged user (never root)
+# - No data exfiltration (optional AWS Pricing API only)
+# - Perfect for CI/CD pipelines and untrusted environments
 
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
