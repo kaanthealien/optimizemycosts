@@ -1,8 +1,8 @@
 # OptimizeMyCosts
 
-<p align="right"><a href="./README.md">English</a></p>
+<p align="center"><a href="./README.md">English</a> · <strong>Türkçe</strong></p>
 
-[![CI](https://github.com/optimizemycosts/optimizemycosts/actions/workflows/ci.yml/badge.svg)](https://github.com/optimizemycosts/optimizemycosts/actions/workflows/ci.yml)
+[CI workflow](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
@@ -32,7 +32,7 @@ iddia etmez. Bilinmeyen maliyetler bilinmiyor olarak kalır.
 **Gereksinimler:** Python 3.11 veya üzeri ve [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/optimizemycosts/optimizemycosts.git
+git clone https://github.com/kaanthealien/optimizemycosts.git
 cd optimizemycosts
 uv sync --extra dev --extra catalog-build
 uv run optimizemycosts scan-plan examples/terraform-plan.json \
