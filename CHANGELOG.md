@@ -1,16 +1,30 @@
 # Changelog
 
+## [1.0.0] - 2026-11-24
+
+### Added
+- 🐳 Docker distribution via GitHub Container Registry (ghcr.io)
+- 🔄 Automated Docker image publishing on releases
+- 📝 CI/CD usage examples for GitHub Actions
+- 🏗️ ECS/Fargate task CPU and memory pricing for Linux x86 and ARM
+- 📊 ECS service desired-count scaling
+- 🌍 Public catalog region configuration for six launch regions (eu-central-1, eu-west-1, us-east-1, us-west-2, ap-southeast-1, ap-northeast-1)
+- 💰 Public IPv4 hourly pricing
+- 📋 No-direct-charge resource handling
+- ⚠️ Explicit unknown-cost findings for CloudWatch Logs usage
+- 📄 Terminal, JSON, Markdown, CSV, and SARIF plan reports
+- 🚦 `--fail-on-cost-increase` for CI cost gates
+- 🧪 Synthetic Terragrunt-style demo plan
+- ✅ Offline regression test using Terraform-generated mock Terragrunt plan
+- 📚 PR cost review, CONTRIBUTING, ROADMAP, and SECURITY documentation
+
+### Changed
+- 🔧 Corrected Fargate plan estimates to price running ECS services, not task definitions
+- 🏷️ Generalized data-handling findings and labels to privacy/compliance terminology
+
+### Included
+- 📦 Bundled regional compute, database, cache, storage, NAT, Fargate, and public IPv4 prices for all six configured regions
+
 ## Unreleased
 
-- Added ECS/Fargate task CPU and memory pricing for Linux x86 and ARM.
-- Added ECS service desired-count scaling.
-- Added public catalog region configuration for six launch regions.
-- Added public IPv4 hourly pricing, no-direct-charge resource handling, and explicit unknown-cost findings for CloudWatch Logs usage.
-- Added terminal, JSON, Markdown, CSV, and SARIF plan reports.
-- Added `--fail-on-cost-increase` for CI cost gates.
-- Added a synthetic Terragrunt-style demo plan.
-- Added an offline regression test using a Terraform-generated mock Terragrunt plan.
-- Added PR cost review, CONTRIBUTING, ROADMAP, and SECURITY documentation.
-- Corrected Fargate plan estimates to price running ECS services, not task definitions.
-- Generalized data-handling findings and labels to privacy/compliance terminology.
-- Bundled regional compute, database, cache, storage, NAT, Fargate, and public IPv4 prices for all six configured regions.
+(Empty)
