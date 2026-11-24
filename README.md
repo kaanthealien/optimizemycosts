@@ -1,4 +1,6 @@
-# OptimizeMyCosts
+<p align="center">
+  <img src="./assets/logo.svg" alt="OptimizeMyCosts Logo" width="600">
+</p>
 
 <p align="center"><strong>English</strong> · <a href="./README.tr.md">Türkçe</a></p>
 
