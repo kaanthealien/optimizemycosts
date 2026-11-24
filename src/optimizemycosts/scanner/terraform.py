@@ -182,6 +182,7 @@ class TerraformScanner:
         elif family in GRAVITON_UPGRADES:
             target_family, reason = GRAVITON_UPGRADES[family]
             target_type = instance_type.replace(family, target_family, 1)
+            doc_url = "https://aws.amazon.com/ec2/pricing/on-demand/"
             findings.append(
                 Finding(
                     category=Category.OVER_PROVISIONING,
@@ -196,7 +197,13 @@ class TerraformScanner:
                         f"Compare {target_type} pricing and verify application compatibility "
                         "before considering a migration."
                     ),
-                    meta={"instance_type": instance_type, "alternative": target_type},
+                    evidence=f"{rname}; instance_type={instance_type}; AWS reference: {doc_url}",
+                    assumptions=["Assumes On-Demand pricing in region."],
+                    meta={
+                        "instance_type": instance_type,
+                        "alternative": target_type,
+                        "documentation_url": doc_url,
+                    },
                 )
             )
 
@@ -251,6 +258,7 @@ class TerraformScanner:
         raw_type = attrs.get("volume_type", attrs.get("type", ""))
         vol_type = str(_scalar(raw_type)).strip().lower()
         if vol_type in SUBOPTIMAL_EBS_TYPES:
+            doc_url = "https://aws.amazon.com/ebs/pricing/"
             out.append(
                 Finding(
                     category=Category.STORAGE,
@@ -268,7 +276,9 @@ class TerraformScanner:
                         "Compare cost and performance for the configured size and IOPS "
                         "before changing the volume type."
                     ),
-                    meta={"volume_type": vol_type},
+                    evidence=f"{rname}; volume_type={vol_type}; AWS reference: {doc_url}",
+                    assumptions=["gp3 offers up to 20% lower price than gp2 with baseline 3,000 IOPS."],
+                    meta={"volume_type": vol_type, "documentation_url": doc_url},
                 )
             )
         return out
@@ -313,6 +323,7 @@ class TerraformScanner:
             if family_prefix in RDS_GRAVITON_UPGRADES:
                 target_prefix, reason = RDS_GRAVITON_UPGRADES[family_prefix]
                 target_class = instance_class.replace(family_prefix, target_prefix, 1)
+                doc_url = "https://aws.amazon.com/rds/pricing/"
                 findings.append(
                     Finding(
                         category=Category.OVER_PROVISIONING,
@@ -327,7 +338,14 @@ class TerraformScanner:
                             f"Compare '{target_class}' pricing and verify engine/version compatibility "
                             "before considering a migration."
                         ),
-                        meta={"instance_type": instance_class, "alternative": target_class, "engine": engine},
+                        evidence=f"{rname}; instance_class={instance_class}; AWS reference: {doc_url}",
+                        assumptions=["Assumes On-Demand DB instance pricing in region."],
+                        meta={
+                            "instance_type": instance_class,
+                            "alternative": target_class,
+                            "engine": engine,
+                            "documentation_url": doc_url,
+                        },
                     )
                 )
 
@@ -353,6 +371,7 @@ class TerraformScanner:
 
         # 4. Storage type (gp2 vs gp3)
         if storage_type in SUBOPTIMAL_EBS_TYPES:
+            doc_url = "https://aws.amazon.com/rds/pricing/"
             findings.append(
                 Finding(
                     category=Category.STORAGE,
@@ -367,7 +386,9 @@ class TerraformScanner:
                         "Compare supported storage options for this allocated size and required "
                         "performance before changing the storage type."
                     ),
-                    meta={"storage_type": storage_type},
+                    evidence=f"{rname}; storage_type={storage_type}; AWS reference: {doc_url}",
+                    assumptions=["gp3 offers cost and throughput benefits over gp2 for RDS storage."],
+                    meta={"storage_type": storage_type, "documentation_url": doc_url},
                 )
             )
 
