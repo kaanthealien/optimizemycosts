@@ -24,7 +24,7 @@
   <img src="assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
 </p>
 
----
+
 
 OptimizeMyCosts is a local-first CLI that estimates supported infrastructure
 costs and flags selected cost, secret-handling, and privacy risks in IaC and AI
