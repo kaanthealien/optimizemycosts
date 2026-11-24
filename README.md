@@ -2,7 +2,6 @@
 
 <p align="center"><strong>English</strong> · <a href="./README.tr.md">Türkçe</a></p>
 
-[CI workflow](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 
