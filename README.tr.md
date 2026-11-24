@@ -2,8 +2,12 @@
 
 <p align="center"><a href="./README.md">English</a> · <strong>Türkçe</strong></p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+[![CI](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg)](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![Zero-Trust](https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg)](#)
+[![Package Manager: uv](https://img.shields.io/badge/managed%20by-uv-DE5FE9.svg?logo=astral&logoColor=white)](https://astral.sh/)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
 
 **Terraform ve Terragrunt değişikliklerini uygulamadan önce AWS maliyet etkisi açısından inceleyin.**
 OptimizeMyCosts; desteklenen altyapı maliyetlerini tahmin eden, IaC ve AI
