@@ -2,6 +2,8 @@
   <img src="./assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
 </p>
 
+<hr>
+
 <p align="center"><strong>English</strong> · <a href="./README.tr.md">Türkçe</a></p>
 
 [![CI](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg)](https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml)
