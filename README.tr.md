@@ -24,7 +24,7 @@
   <img src="assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
 </p>
 
----
+
 
 OptimizeMyCosts; desteklenen altyapı maliyetlerini tahmin eden, IaC ve AI
 uygulama kodundaki belirli maliyet, gizli anahtar ve gizlilik risklerini
