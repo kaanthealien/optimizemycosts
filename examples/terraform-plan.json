@@ -1,0 +1,147 @@
+{
+  "format_version": "1.2",
+  "configuration": {
+    "provider_config": {
+      "aws.frankfurt": {
+        "expressions": {
+          "region": {
+            "constant_value": "eu-central-1"
+          }
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_instance.vpn",
+          "provider_config_key": "aws.frankfurt"
+        },
+        {
+          "address": "aws_nat_gateway.public",
+          "provider_config_key": "aws.frankfurt"
+        },
+        {
+          "address": "aws_elasticache_replication_group.app",
+          "provider_config_key": "aws.frankfurt"
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_instance.vpn",
+      "mode": "managed",
+      "type": "aws_instance",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "instance_type": "t3a.micro",
+          "root_block_device": [
+            {
+              "volume_type": "gp2",
+              "volume_size": 20
+            }
+          ]
+        },
+        "after": {
+          "instance_type": "t3a.small",
+          "root_block_device": [
+            {
+              "volume_type": "gp2",
+              "volume_size": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_ecs_task_definition.app",
+      "mode": "managed",
+      "type": "aws_ecs_task_definition",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "cpu": "512",
+          "memory": "1024",
+          "runtime_platform": [
+            {
+              "cpuArchitecture": "ARM64",
+              "operatingSystemFamily": "LINUX"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_ecs_service.app",
+      "mode": "managed",
+      "type": "aws_ecs_service",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "desired_count": 3,
+          "launch_type": "FARGATE",
+          "task_definition": "aws_ecs_task_definition.app.arn"
+        }
+      }
+    },
+    {
+      "address": "aws_nat_gateway.public",
+      "mode": "managed",
+      "type": "aws_nat_gateway",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "connectivity_type": "public"
+        }
+      }
+    },
+    {
+      "address": "aws_elasticache_replication_group.app",
+      "mode": "managed",
+      "type": "aws_elasticache_replication_group",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "engine": "redis",
+          "node_type": "cache.t3.small",
+          "number_cache_clusters": 1,
+          "cluster_mode": []
+        },
+        "after": {
+          "engine": "redis",
+          "node_type": "cache.t3.small",
+          "number_cache_clusters": 2,
+          "cluster_mode": []
+        }
+      }
+    },
+    {
+      "address": "aws_iam_role.application",
+      "mode": "managed",
+      "type": "aws_iam_role",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "name": "application-role"
+        }
+      }
+    },
+    {
+      "address": "aws_wafv2_web_acl.example",
+      "mode": "managed",
+      "type": "aws_wafv2_web_acl",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "name": "example"
+        }
+      }
+    }
+  ]
+}

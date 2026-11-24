@@ -1,0 +1,29 @@
+name: AWS resource adapter
+description: Request support for a Terraform AWS resource and price component.
+title: "Adapter: "
+labels: ["aws", "resource-adapter"]
+body:
+  - type: input
+    id: resource
+    attributes:
+      label: Terraform resource type
+      placeholder: aws_ecs_service
+    validations:
+      required: true
+  - type: textarea
+    id: component
+    attributes:
+      label: Known and usage-based cost components
+      description: Separate fields known from plan JSON from fields that require runtime usage.
+      placeholder: |
+        Known: task CPU/memory, region, launch type
+        Unknown: task uptime, desired count
+    validations:
+      required: true
+  - type: textarea
+    id: fixture
+    attributes:
+      label: Sanitized plan fixture or HCL example
+      description: Remove account IDs, ARNs, names, and secrets.
+    validations:
+      required: false

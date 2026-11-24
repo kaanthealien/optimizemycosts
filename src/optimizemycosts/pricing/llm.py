@@ -1,18 +1,25 @@
 """LLM token cost simulation.
 
-Prices are USD per 1M tokens (input / output). They change over time; this
-module centralizes them so the calculator has one source of truth. Local
-quantized models run on the user's own hardware, so their marginal API cost is
-$0 — the whole point of the savings pitch.
+Prices are reference USD per 1M tokens (input / output). They change over time;
+the calculator does not fetch live provider pricing. Local quantized models
+have no provider API charge, but hardware, energy, and operational costs are
+not included.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Optional
 
+from optimizemycosts.config import CHEAP_ALTERNATIVES, EXPENSIVE_MODELS
+
+REFERENCE_PRICE_CHECKED_AT = date(2026, 11, 19)
+
 # model -> (input USD / 1M tokens, output USD / 1M tokens).
-# Baseline figures; verify against provider pricing pages before quoting a customer.
+# Sources checked 2026-11-19: developers.openai.com/api/docs/models,
+# platform.claude.com/docs/en/about-claude/pricing, aistudio.google.com/docs/pricing.
+# Older entries are retained as reference rates; verify before quoting a customer.
 MODEL_PRICING: dict[str, tuple[float, float]] = {
     "gpt-4o": (2.50, 10.00),
     "gpt-4o-mini": (0.15, 0.60),
@@ -26,13 +33,33 @@ MODEL_PRICING: dict[str, tuple[float, float]] = {
     "gemini-1.5-pro": (1.25, 5.00),
     "gemini-2.0-flash": (0.10, 0.40),
     "gemini-2.5-pro": (1.25, 10.00),
+    # Current text-model rates checked against provider docs on 2026-11-19.
+    # Prices are USD per MTok for standard API inference, excluding cache/batch.
+    "gpt-6.2-astra": (8.00, 40.00),
+    "gpt-6.2-sol": (2.00, 10.00),
+    "gpt-6.1-terra": (1.00, 5.00),
+    "gpt-6-luna": (0.10, 0.50),
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-fable-5-2": (8.00, 40.00),
+    "gemini-4-carbon": (2.00, 10.00),
+    "gemini-4-neon": (3.00, 15.00),
+    "gemini-4-hydrogen": (1.50, 7.50),
+    "gemini-4-argon": (2.00, 10.00),
+    "gemini-3.8-flash": (0.75, 3.75),
+}
+
+# Announced provider price changes, kept date-aware so future estimates do not
+# continue using a rate after its published effective date.
+SCHEDULED_MODEL_PRICES: dict[str, tuple[date, tuple[float, float]]] = {
+    "gemini-4-carbon": (date(2026, 12, 1), (4.00, 20.00)),
+    "gemini-4-argon": (date(2026, 12, 1), (4.00, 20.00)),
+    "gemini-3.8-flash": (date(2027, 1, 1), (1.50, 7.50)),
 }
 
 # Local quantized models: zero marginal API cost.
 LOCAL_MODEL_COST = 0.0
-
-# Right-sized cloud alternative for a task; used in downgrade suggestions.
-RIGHTSIZED_ALTERNATIVE = "gpt-4o-mini"
 
 DEFAULT_INPUT_TOKENS = 800
 DEFAULT_OUTPUT_TOKENS = 200
@@ -56,15 +83,22 @@ class LLMPricing:
     """Read-only access to the model price table."""
 
     @staticmethod
-    def price_for(model: str) -> Optional[tuple[float, float]]:
+    def price_for(
+        model: str, *, as_of: Optional[date] = None
+    ) -> Optional[tuple[float, float]]:
         """Return (input, output) USD per 1M tokens, or None if unknown."""
         if not model:
             return None
-        return MODEL_PRICING.get(model.lower())
+        model = model.lower()
+        price = MODEL_PRICING.get(model)
+        scheduled = SCHEDULED_MODEL_PRICES.get(model)
+        if scheduled and (as_of or date.today()) >= scheduled[0]:
+            return scheduled[1]
+        return price
 
     @staticmethod
     def is_expensive(model: str) -> bool:
-        return model.lower() in {"gpt-4o", "gpt-4-turbo", "gpt-4", "o1", "o3", "claude-3-opus"}
+        return model.lower() in EXPENSIVE_MODELS
 
 
 def estimate_llm_monthly_cost(
@@ -74,6 +108,8 @@ def estimate_llm_monthly_cost(
     avg_output_tokens: int = DEFAULT_OUTPUT_TOKENS,
 ) -> Optional[LLMCostEstimate]:
     """Compute monthly cloud cost vs. local quantized model for one workload."""
+    if daily_requests < 0 or avg_input_tokens < 0 or avg_output_tokens < 0:
+        return None
     pricing = LLMPricing.price_for(model)
     if pricing is None:
         return None
@@ -85,15 +121,18 @@ def estimate_llm_monthly_cost(
     monthly_api = round(per_request * daily_requests * DAYS_PER_MONTH, 2)
     savings = round(monthly_api - LOCAL_MODEL_COST, 2)
 
-    alt = RIGHTSIZED_ALTERNATIVE if model.lower() != RIGHTSIZED_ALTERNATIVE else None
+    alt = CHEAP_ALTERNATIVES.get(model.lower())
     alt_cost = None
-    if alt:
-        a_in, a_out = MODEL_PRICING[alt]
+    alternative_pricing = LLMPricing.price_for(alt) if alt else None
+    if alt and alternative_pricing:
+        a_in, a_out = alternative_pricing
         alt_per = (
             avg_input_tokens * a_in / 1_000_000
             + avg_output_tokens * a_out / 1_000_000
         )
         alt_cost = round(alt_per * daily_requests * DAYS_PER_MONTH, 2)
+    else:
+        alt = None
 
     return LLMCostEstimate(
         model=model,

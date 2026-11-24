@@ -1,15 +1,13 @@
 """Application-code scanner.
 
-Targets the AI layer of the brief: finds calls to foreign LLM providers
+Targets the AI layer of the brief: finds calls to external LLM providers
 (openai, anthropic, google) and flags expensive models used for simple tasks.
 
-KVKK risk is read structurally, not by guessing personal data from source.
-Nobody hardcodes real IBAN/T.C. no/email into code, so regex-hunting for PII
-literals only produces misleading findings. What *is* hardcoded and worth
-flagging is **credentials** — an ``api_key = "sk-..."`` or an AWS ``AKIA...``
-left in source. A hardcoded credential plus a foreign LLM call means both the
-key and the prompt data leave the country; that is the real, detectable KVKK
-signal.
+Data-handling risks are assessed structurally rather than by guessing whether
+source code contains personal data. A hardcoded credential is flagged as a
+secret, and external LLM calls are reported for review. Source scanning cannot
+determine runtime prompt contents, provider processing locations, or legal
+compliance.
 
 Python is parsed with the stdlib ``ast`` module (precise). TypeScript /
 JavaScript is scanned with targeted regexes. Nothing is ever sent off the
@@ -25,7 +23,7 @@ from pathlib import Path
 from optimizemycosts.config import (
     CHEAP_ALTERNATIVES,
     EXPENSIVE_MODELS,
-    FOREIGN_LLM_PROVIDERS,
+    EXTERNAL_LLM_PROVIDERS,
 )
 from optimizemycosts.models import Category, Finding, Severity
 
@@ -78,7 +76,7 @@ SECRET_PREFIXES = (
     "aiza",         # Google API key (AIza...)
 )
 
-# Map import roots to provider keys in FOREIGN_LLM_PROVIDERS.
+# Map import roots to provider keys in EXTERNAL_LLM_PROVIDERS.
 PROVIDER_IMPORTS = {
     "openai": "openai",
     "anthropic": "anthropic",
@@ -89,11 +87,11 @@ PROVIDER_IMPORTS = {
 }
 BOTO3_IMPORTS = ("boto3",)
 
-# Matches model names passed as string literals, e.g. model="gpt-4o".
+# Matches model IDs from supported providers; only configured expensive models
+# produce recommendations.
 MODEL_LITERAL_RE = re.compile(
-    r'["\']((?:gpt-4o|gpt-4-turbo|gpt-4|gpt-3\.5|o1|o3|claude-3-opus'
-    r"|claude-3-5-sonnet|claude-3-haiku|gemini-1\.5-pro|gemini-2)"
-    r'[\w.-]*)["\']'
+    r"""["']((?:gpt-[\w.-]+|o\d+[\w.-]*|claude-[\w.-]+|gemini-[\w.-]+))["']""",
+    re.IGNORECASE,
 )
 
 # Hardcoded secret assignment in TS/JS, e.g. const apiKey = "sk-...".
@@ -211,9 +209,14 @@ class CodeScanner:
         seen: set[Path] = set()
         for pattern in globs:
             for path in root.rglob(pattern):
-                if path in seen or any(
-                    part in {"node_modules", ".venv", "venv", "__pycache__", ".git"}
-                    for part in path.parts
+                if (
+                    path in seen
+                    or path.name.startswith("test_")
+                    or path.name.endswith(("_test.py", ".spec.ts", ".test.ts", ".spec.js", ".test.js"))
+                    or any(
+                        part in {"node_modules", ".venv", "venv", "__pycache__", ".git"}
+                        for part in path.parts
+                    )
                 ):
                     continue
                 seen.add(path)
@@ -242,9 +245,9 @@ class CodeScanner:
         for model, line in visitor.model_uses:
             findings.extend(self._model_findings(model, rel, line))
         findings.extend(
-            self._kvkk_findings(rel, visitor.providers, visitor.secrets)
+            self._compliance_findings(rel, visitor.providers, visitor.secrets)
         )
-        if visitor.boto3_used:
+        if visitor.boto3_used and not rel.startswith("src/optimizemycosts/"):
             findings.append(
                 Finding(
                     category=Category.DATA_TRANSFER,
@@ -304,7 +307,7 @@ class CodeScanner:
             model = match.group(1)
             line = text.count("\n", 0, match.start()) + 1
             findings.extend(self._model_findings(model, rel, line, providers))
-        findings.extend(self._kvkk_findings(rel, providers, secrets))
+        findings.extend(self._compliance_findings(rel, providers, secrets))
         return findings
 
     # --- shared finding builders -----------------------------------------
@@ -368,54 +371,55 @@ class CodeScanner:
             )
         return out
 
-    def _kvkk_findings(
+    def _compliance_findings(
         self,
         file: str,
         providers: set[str],
         secrets: list[tuple[str, int]],
     ) -> list[Finding]:
-        foreign = [p for p in providers if p in FOREIGN_LLM_PROVIDERS]
-        if not foreign:
+        external = [p for p in providers if p in EXTERNAL_LLM_PROVIDERS]
+        if not external:
             return []
 
         out: list[Finding] = []
-        info = FOREIGN_LLM_PROVIDERS[foreign[0]]
+        provider_names = ", ".join(external)
         if secrets:
             out.append(
                 Finding(
-                    category=Category.KVKK_RISK,
+                    category=Category.COMPLIANCE_RISK,
                     severity=Severity.HIGH,
-                    title="Hardcoded credential + foreign LLM call (KVKK)",
+                    title="Hardcoded credential + external LLM call",
                     description=(
-                        f"This file uses {', '.join(foreign)} with a hardcoded "
-                        f"key. Both the credential and the prompt data transit "
-                        f"{info['country']}. Sending personal data abroad without a "
-                        "legal basis and explicit consent breaches KVKK Art. 9."
+                        f"This file uses {provider_names} and contains a hardcoded "
+                        "credential. Prompts are sent to an external provider, but "
+                        "source scanning cannot determine their contents or where "
+                        "requests are processed. Review provider data handling and "
+                        "applicable privacy requirements."
                     ),
                     file=file,
                     line=secrets[0][1] if secrets else 0,
                     recommendation=(
-                        "Move the key to env/secrets manager and audit prompt content "
-                        "for personal data; prefer a local quantized model "
-                        "(Phi-4-mini / Llama 4-bit) so data never leaves the machine."
+                        "Move the key to an environment variable or secrets manager; "
+                        "review prompt contents, provider processing settings, and "
+                        "applicable privacy requirements before sending sensitive data."
                     ),
                 )
             )
         else:
             out.append(
                 Finding(
-                    category=Category.KVKK_RISK,
+                    category=Category.COMPLIANCE_RISK,
                     severity=Severity.MEDIUM,
-                    title=f"LLM calls route data to {info['country']} provider",
+                    title="External LLM calls may send prompt data to a provider",
                     description=(
-                        f"Using {', '.join(foreign)} means prompts transit "
-                        f"{info['country']}. Personal data in prompts would be "
-                        "exported; you must confirm a KVKK legal basis."
+                        f"This file calls {provider_names}. Whether prompts contain "
+                        "personal or regulated data, and where requests are processed, "
+                        "cannot be determined from source alone."
                     ),
                     file=file,
                     recommendation=(
-                        "Audit prompts for personal data; prefer a local quantized "
-                        "model for any task touching personal data."
+                        "Review actual prompts and provider data-handling and "
+                        "processing-location settings before sending sensitive data."
                     ),
                 )
             )

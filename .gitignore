@@ -13,5 +13,6 @@ htmlcov/
 *.tfstate
 *.tfstate.*
 .terraform/
+.catalog-input/
 .env
 .DS_Store
