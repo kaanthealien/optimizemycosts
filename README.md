@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kaanthealien/optimizemycosts/pkgs/container/optimizemycosts"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED.svg?logo=docker&logoColor=white" alt="Docker"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-3776AB.svg?logo=python&logoColor=white" alt="Python"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <a href="#"><img src="https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg" alt="Zero-Trust"></a>
@@ -47,6 +48,25 @@ actual AWS bill. Unknown costs stay unknown.
 - Runs locally without sending source files or plan JSON to a pricing provider.
 
 ## Quick start
+
+### Option 1: Docker (Recommended for CI/CD)
+
+No installation required. Just run:
+
+```bash
+# Pull pre-built image
+docker pull ghcr.io/kaanthealien/optimizemycosts:latest
+
+# Scan your Terraform plan
+docker run --rm \
+  -v "$(pwd):/workspace:ro" \
+  ghcr.io/kaanthealien/optimizemycosts:latest \
+  scan-plan /workspace/plan.json --pricing-source public
+```
+
+**Security:** Workspace is mounted read-only. The container runs as an unprivileged user and never modifies your files.
+
+### Option 2: Python + uv
 
 **Requirements:** Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 
@@ -107,6 +127,24 @@ The optional [plan review workflow](./.github/workflows/plan-review.yml) scans
 plan JSON files present in a pull request and posts a summary comment. GitHub
 Actions will process those files, so do not commit plans containing credentials,
 secrets, personal data, or other sensitive values.
+
+### Docker in CI/CD pipelines
+
+Pre-built Docker images make integration simple:
+
+```yaml
+# .github/workflows/terraform-cost-check.yml
+- name: Check Terraform costs
+  run: |
+    docker run --rm \
+      -v ${{ github.workspace }}:/workspace:ro \
+      ghcr.io/kaanthealien/optimizemycosts:latest \
+      scan-plan /workspace/plan.json \
+      --pricing-source public \
+      --fail-on-cost-increase 100
+```
+
+See [examples/github-actions-usage.yml](./examples/github-actions-usage.yml) for a complete workflow example.
 
 ## Scan source code
 

@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kaanthealien/optimizemycosts/pkgs/container/optimizemycosts"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED.svg?logo=docker&logoColor=white" alt="Docker"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-3776AB.svg?logo=python&logoColor=white" alt="Python"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
   <a href="#"><img src="https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg" alt="Zero-Trust"></a>
@@ -47,6 +48,25 @@ iddia etmez. Bilinmeyen maliyetler bilinmiyor olarak kalır.
 - Kaynak kodunu veya plan JSON’unu fiyat sağlayıcısına göndermeden yerelde çalışır.
 
 ## Hızlı başlangıç
+
+### Seçenek 1: Docker (CI/CD için Önerilir)
+
+Kurulum gerekmez. Hemen çalıştırın:
+
+```bash
+# Önceden derlenmiş imajı çekin
+docker pull ghcr.io/kaanthealien/optimizemycosts:latest
+
+# Terraform planınızı tarayın
+docker run --rm \
+  -v "$(pwd):/workspace:ro" \
+  ghcr.io/kaanthealien/optimizemycosts:latest \
+  scan-plan /workspace/plan.json --pricing-source public
+```
+
+**Güvenlik:** Workspace salt okunur olarak bağlanır. Konteyner ayrıcalıksız kullanıcı olarak çalışır ve dosyalarınızı hiçbir zaman değiştirmez.
+
+### Seçenek 2: Python + uv
 
 **Gereksinimler:** Python 3.11 veya üzeri ve [uv](https://docs.astral.sh/uv/).
 
@@ -109,6 +129,24 @@ hesaba katılmaz.
 pull request içindeki plan JSON dosyalarını tarar ve özet yorumu ekler. Bu
 dosyalar GitHub Actions tarafından işleneceği için kimlik bilgisi, gizli değer,
 kişisel veri veya başka hassas bilgi içeren planları depoya eklemeyin.
+
+### CI/CD pipeline’larında Docker
+
+Önceden derlenmiş Docker imajları entegrasyonu kolaylaştırır:
+
+```yaml
+# .github/workflows/terraform-maliyet-kontrol.yml
+- name: Terraform maliyetlerini kontrol et
+  run: |
+    docker run --rm \
+      -v ${{ github.workspace }}:/workspace:ro \
+      ghcr.io/kaanthealien/optimizemycosts:latest \
+      scan-plan /workspace/plan.json \
+      --pricing-source public \
+      --fail-on-cost-increase 100
+```
+
+Tam workflow örneği için [examples/github-actions-usage.yml](./examples/github-actions-usage.yml) dosyasına bakın.
 
 ## Kaynak kodunu tarama
 

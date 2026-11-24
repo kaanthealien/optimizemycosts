@@ -1,0 +1,53 @@
+# Example: Terraform cost check in GitHub Actions CI/CD
+#
+# Add this to .github/workflows/terraform-pr-check.yml in your infrastructure repo
+
+name: Terraform Cost Check
+
+on:
+  pull_request:
+    paths:
+      - '**.tf'
+      - '**.tfvars'
+
+jobs:
+  cost-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Generate plan
+        run: |
+          terraform plan -out=tfplan
+          terraform show -json tfplan > plan.json
+
+      - name: Run OptimizeMyCosts
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/workspace:ro \
+            ghcr.io/kaanthealien/optimizemycosts:latest \
+            scan-plan /workspace/plan.json \
+            --pricing-source public \
+            --format markdown \
+            --fail-on-cost-increase 100 > cost-report.md
+
+      - name: Comment PR with cost report
+        uses: actions/github-script@v7
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const report = fs.readFileSync('cost-report.md', 'utf8');
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `## 💰 Terraform Cost Impact\n\n${report}`
+            });
