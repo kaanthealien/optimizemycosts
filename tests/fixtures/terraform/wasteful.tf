@@ -38,3 +38,24 @@ resource "aws_ebs_volume" "data_vol" {
   size              = 500
   type              = "gp2"
 }
+
+# RDS instance with Multi-AZ, x86 db.t3 class, and gp2 storage.
+resource "aws_db_instance" "app_db" {
+  allocated_storage = 50
+  engine            = "postgres"
+  instance_class    = "db.t3.medium"
+  multi_az          = true
+  storage_type      = "gp2"
+}
+
+# Lambda function with default x86_64 architecture.
+resource "aws_lambda_function" "api_handler" {
+  function_name = "api_handler"
+  runtime       = "python3.12"
+  handler       = "index.handler"
+}
+
+# S3 bucket without lifecycle transition rules.
+resource "aws_s3_bucket" "logs_bucket" {
+  bucket = "company-app-logs"
+}

@@ -1,42 +1,65 @@
 """AWS Pricing API client (dynamic, on-demand).
 
-Uses the public AWS Price List API (``pricing`` service, us-east-1). It needs
-AWS credentials to call ``GetProducts``. When credentials are missing we degrade
-gracefully: costs stay ``None`` and the report tells the user to run with a
-configured profile. No static fallback prices are shipped, per the brief:
-pricing stays dynamic.
+Uses the public AWS Price List API (``pricing`` service, us-east-1), or a
+credential-free compact public catalog with a bundled snapshot fallback.
+Unsupported regions and products remain unpriced rather than using estimates.
 """
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
-from functools import lru_cache
+import os
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from importlib.resources import files
+from math import isfinite
+from pathlib import Path
 from typing import Optional
 
 import boto3
+import httpx
 
 from optimizemycosts.config import DEFAULT_REGION, PRICING_REGION
 
-# AWS region code -> Pricing API "location" display name.
-REGION_TO_LOCATION = {
-    "us-east-1": "US East (N. Virginia)",
-    "us-east-2": "US East (Ohio)",
-    "us-west-1": "US West (N. California)",
-    "us-west-2": "US West (Oregon)",
-    "eu-central-1": "EU (Frankfurt)",
-    "eu-west-1": "EU (Ireland)",
-    "eu-west-2": "EU (London)",
-    "eu-west-3": "EU (Paris)",
-    "eu-north-1": "EU (Stockholm)",
-    "ap-south-1": "Asia Pacific (Mumbai)",
-    "ap-southeast-1": "Asia Pacific (Singapore)",
-    "ap-northeast-1": "Asia Pacific (Tokyo)",
-    "sa-east-1": "South America (Sao Paulo)",
+RDS_ENGINE_NAMES = {
+    "mysql": "MySQL",
+    "postgres": "PostgreSQL",
+    "mariadb": "MariaDB",
 }
+ELASTICACHE_ENGINE_NAMES = {
+    "redis": "Redis",
+    "memcached": "Memcached",
+    "valkey": "Valkey",
+}
+
+PRICE_CACHE_TTL = timedelta(hours=1)
+PRICE_CACHE_MAX_ENTRIES = 512
+PUBLIC_CATALOG_URL = (
+    "https://raw.githubusercontent.com/optimizemycosts/optimizemycosts/master/"
+    "src/optimizemycosts/data/aws-price-catalog.json.gz"
+)
+PUBLIC_CATALOG_CACHE_TTL = timedelta(hours=24)
+PUBLIC_CATALOG_MAX_BYTES = 30 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class CatalogPrice:
+    """A price-list dimension with its catalog provenance."""
+
+    amount: float
+    currency: str
+    unit: str
+    effective_date: Optional[str]
+    description: str
+    sku: str
+    source: str = "AWS Price List Query API"
+    catalog_publication_date: Optional[str] = None
 
 
 class AWSPricing:
-    """Thin wrapper over the boto3 ``pricing`` client with in-memory caching."""
+    """AWS Price List Query API client with bounded, short-lived caching."""
 
     def __init__(
         self,
@@ -47,6 +70,21 @@ class AWSPricing:
         self.profile = profile
         self._client = None
         self._available: Optional[bool] = None
+        self.pricing_checked_at: Optional[datetime] = None
+        self.catalog_published_at: Optional[str] = None
+        self.source_name = "AWS Price List Query API"
+        self._price_cache: dict[
+            tuple[str, tuple[tuple[str, str], ...], tuple[str, ...]],
+            tuple[datetime, Optional[CatalogPrice]],
+        ] = {}
+        self.pricing_errors: set[str] = set()
+
+    def _mark_pricing_checked(self) -> None:
+        self.pricing_checked_at = datetime.now(timezone.utc)
+
+    def clear_cache(self) -> None:
+        """Discard cached catalog results, for callers that require a refresh."""
+        self._price_cache.clear()
 
     def _get_client(self):
         if self._client is None:
@@ -69,45 +107,131 @@ class AWSPricing:
             self._available = False
         return self._available
 
-    @lru_cache(maxsize=256)
+    def _catalog_price(
+        self,
+        service_code: str,
+        filters: list[dict[str, str]],
+        *,
+        units: tuple[str, ...],
+    ) -> Optional[CatalogPrice]:
+        cache_key = (
+            service_code,
+            tuple(sorted((f["Field"], f["Value"]) for f in filters)),
+            units,
+        )
+        cached = self._price_cache.get(cache_key)
+        now = datetime.now(timezone.utc)
+        if cached and now - cached[0] < PRICE_CACHE_TTL:
+            return cached[1]
+
+        candidates: list[CatalogPrice] = []
+        try:
+            request = {
+                "ServiceCode": service_code,
+                "Filters": [
+                    {"Type": "TERM_MATCH", "Field": item["Field"], "Value": item["Value"]}
+                    for item in filters
+                ],
+                "MaxResults": 100,
+            }
+            while True:
+                resp = self._get_client().get_products(**request)
+                self._mark_pricing_checked()
+                for entry in resp.get("PriceList", []):
+                    try:
+                        product = json.loads(entry)
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    product_attributes = product.get("product", {}).get(
+                        "attributes", {}
+                    )
+                    if (
+                        service_code == "AmazonElastiCache"
+                        and "extendedsupport"
+                        in str(product_attributes.get("usagetype", "")).lower()
+                    ):
+                        continue
+                    product_sku = product.get("product", {}).get("sku", "")
+                    terms = product.get("terms", {}).get("OnDemand", {})
+                    for term in terms.values():
+                        effective_date = term.get("effectiveDate")
+                        for dimension in term.get("priceDimensions", {}).values():
+                            unit = dimension.get("unit")
+                            if unit not in units:
+                                continue
+                            if dimension.get("beginRange", "0") != "0":
+                                continue
+                            description = str(dimension.get("description", ""))
+                            if "unused capacity reservation" in description.lower():
+                                continue
+                            prices = dimension.get("pricePerUnit", {})
+                            for currency, raw_price in prices.items():
+                                try:
+                                    amount = float(raw_price)
+                                except (TypeError, ValueError):
+                                    continue
+                                if not isfinite(amount) or amount < 0:
+                                    continue
+                                candidates.append(
+                                    CatalogPrice(
+                                        amount=amount,
+                                        currency=currency,
+                                        unit=unit,
+                                        effective_date=effective_date,
+                                        description=description,
+                                        sku=str(product_sku),
+                                    )
+                                )
+                next_token = resp.get("NextToken")
+                if not next_token:
+                    break
+                request["NextToken"] = next_token
+        except Exception:
+            self.pricing_errors.add(service_code)
+            return None
+
+        quote: Optional[CatalogPrice] = None
+        if candidates:
+            usd_candidates = [candidate for candidate in candidates if candidate.currency == "USD"]
+            distinct_prices = {candidate.amount for candidate in usd_candidates}
+            if len(distinct_prices) == 1:
+                quote = max(
+                    usd_candidates,
+                    key=lambda candidate: candidate.effective_date or "",
+                )
+
+        if len(self._price_cache) >= PRICE_CACHE_MAX_ENTRIES:
+            oldest_key = min(self._price_cache, key=lambda key: self._price_cache[key][0])
+            del self._price_cache[oldest_key]
+        self._price_cache[cache_key] = (now, quote)
+        return quote
+
+    def on_demand_hourly_quote(
+        self, instance_type: str, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        """Return a live EC2 Linux/Shared On-Demand hourly catalog quote."""
+        region = region or self.region
+        return self._catalog_price(
+            "AmazonEC2",
+            [
+                {"Field": "instanceType", "Value": instance_type},
+                {"Field": "regionCode", "Value": region},
+                {"Field": "productFamily", "Value": "Compute Instance"},
+                {"Field": "operation", "Value": "RunInstances"},
+                {"Field": "operatingSystem", "Value": "Linux"},
+                {"Field": "capacitystatus", "Value": "Used"},
+                {"Field": "tenancy", "Value": "Shared"},
+                {"Field": "preInstalledSw", "Value": "NA"},
+            ],
+            units=("Hrs",),
+        )
+
     def on_demand_hourly(
         self, instance_type: str, region: Optional[str] = None
     ) -> Optional[float]:
         """Return the On-Demand USD/hour price for an EC2 instance type."""
-        region = region or self.region
-        location = REGION_TO_LOCATION.get(region)
-        if location is None:
-            return None
-        try:
-            resp = self._get_client().get_products(
-                ServiceCode="AmazonEC2",
-                Filters=[
-                    {"Type": "TERM_MATCH", "Field": "instanceType", "Value": instance_type},
-                    {"Type": "TERM_MATCH", "Field": "location", "Value": location},
-                    {"Type": "TERM_MATCH", "Field": "operatingSystem", "Value": "Linux"},
-                    {"Type": "TERM_MATCH", "Field": "capacitystatus", "Value": "Used"},
-                    {"Type": "TERM_MATCH", "Field": "tenancy", "Value": "Shared"},
-                    {"Type": "TERM_MATCH", "Field": "preInstalledSw", "Value": "NA"},
-                ],
-            )
-        except Exception:
-            return None
-
-        for entry in resp.get("PriceList", []):
-            try:
-                data = json.loads(entry)
-            except json.JSONDecodeError:
-                continue
-            on_demand = data.get("terms", {}).get("OnDemand", {})
-            for term in on_demand.values():
-                for dim in term.get("priceDimensions", {}).values():
-                    ppu = dim.get("pricePerUnit", {})
-                    if "USD" in ppu:
-                        try:
-                            return round(float(ppu["USD"]), 5)
-                        except (TypeError, ValueError):
-                            continue
-        return None
+        quote = self.on_demand_hourly_quote(instance_type, region)
+        return round(quote.amount, 5) if quote and quote.currency == "USD" else None
 
     def on_demand_monthly(self, instance_type: str, region: Optional[str] = None) -> Optional[float]:
         """Hourly price * 730 (AWS billing convention for a month)."""
@@ -115,3 +239,579 @@ class AWSPricing:
         if hourly is None:
             return None
         return round(hourly * 730, 2)
+
+    def rds_on_demand_hourly_quote(
+        self,
+        instance_type: str,
+        region: Optional[str] = None,
+        multi_az: bool = False,
+        engine: Optional[str] = None,
+    ) -> Optional[CatalogPrice]:
+        """Return a live RDS instance hourly catalog quote."""
+        region = region or self.region
+        database_engine = (
+            RDS_ENGINE_NAMES.get(engine.lower())
+            if isinstance(engine, str)
+            else None
+        )
+        if database_engine is None:
+            return None
+        deployment = "Multi-AZ" if multi_az else "Single-AZ"
+        return self._catalog_price(
+            "AmazonRDS",
+            [
+                {"Field": "instanceType", "Value": instance_type},
+                {"Field": "regionCode", "Value": region},
+                {"Field": "deploymentOption", "Value": deployment},
+                {"Field": "databaseEngine", "Value": database_engine},
+            ],
+            units=("Hrs",),
+        )
+
+    def rds_on_demand_hourly(
+        self,
+        instance_type: str,
+        region: Optional[str] = None,
+        multi_az: bool = False,
+        engine: Optional[str] = None,
+    ) -> Optional[float]:
+        """Return the On-Demand USD/hour price for an RDS DB instance class."""
+        quote = self.rds_on_demand_hourly_quote(
+            instance_type, region, multi_az, engine
+        )
+        return round(quote.amount, 5) if quote and quote.currency == "USD" else None
+
+    def rds_on_demand_monthly(
+        self,
+        instance_type: str,
+        region: Optional[str] = None,
+        multi_az: bool = False,
+        engine: Optional[str] = None,
+    ) -> Optional[float]:
+        """Hourly RDS price * 730."""
+        hourly = self.rds_on_demand_hourly(
+            instance_type, region, multi_az, engine
+        )
+        if hourly is None:
+            return None
+        return round(hourly * 730, 2)
+
+    def fargate_hourly_quote(
+        self,
+        cpu_units: int,
+        memory_mib: int,
+        architecture: str = "X86_64",
+        region: Optional[str] = None,
+    ) -> Optional[CatalogPrice]:
+        """Return a Linux Fargate task's combined CPU and memory hourly quote."""
+        if cpu_units <= 0 or memory_mib <= 0:
+            return None
+        normalized_architecture = architecture.upper()
+        if normalized_architecture not in {"X86_64", "ARM64"}:
+            return None
+        region = region or self.region
+        cpu_quote = None
+        memory_quote = None
+        try:
+            request = {
+                "ServiceCode": "AmazonECS",
+                "Filters": [
+                    {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region},
+                    {"Type": "TERM_MATCH", "Field": "productFamily", "Value": "Compute"},
+                ],
+                "MaxResults": 100,
+            }
+            candidates = []
+            while True:
+                resp = self._get_client().get_products(**request)
+                self._mark_pricing_checked()
+                candidates.extend(resp.get("PriceList", []))
+                next_token = resp.get("NextToken")
+                if not next_token:
+                    break
+                request["NextToken"] = next_token
+            cpu_prices = []
+            memory_prices = []
+            cpu_skus = []
+            memory_skus = []
+            effective_dates = []
+            for entry in candidates:
+                try:
+                    product = json.loads(entry)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                attributes = product.get("product", {}).get("attributes", {})
+                usage_type = str(attributes.get("usagetype", "")).lower()
+                if normalized_architecture == "ARM64":
+                    cpu_match = "fargate-arm-vcpu" in usage_type
+                    memory_match = "fargate-arm-gb-hours" in usage_type
+                else:
+                    cpu_match = (
+                        "fargate-vcpu-hours" in usage_type
+                        and "arm" not in usage_type
+                        and "windows" not in usage_type
+                    )
+                    memory_match = (
+                        "fargate-gb-hours" in usage_type
+                        and "arm" not in usage_type
+                        and "windows" not in usage_type
+                    )
+                if not cpu_match and not memory_match:
+                    continue
+                sku = str(product.get("product", {}).get("sku", ""))
+                terms = product.get("terms", {}).get("OnDemand", {})
+                for term in terms.values():
+                    effective_dates.append(term.get("effectiveDate"))
+                    for dimension in term.get("priceDimensions", {}).values():
+                        if dimension.get("unit") not in {"Hrs", "hours"}:
+                            continue
+                        if dimension.get("beginRange", "0") != "0":
+                            continue
+                        try:
+                            amount = float(
+                                dimension.get("pricePerUnit", {}).get("USD")
+                            )
+                        except (TypeError, ValueError):
+                            continue
+                        if not isfinite(amount) or amount < 0:
+                            continue
+                        if cpu_match:
+                            cpu_prices.append(amount)
+                            cpu_skus.append(sku)
+                        if memory_match:
+                            memory_prices.append(amount)
+                            memory_skus.append(sku)
+            if len(set(cpu_prices)) == 1:
+                cpu_quote = CatalogPrice(
+                    amount=cpu_prices[0],
+                    currency="USD",
+                    unit="Hrs",
+                    effective_date=max(effective_dates, default=None),
+                    description="Fargate vCPU hourly",
+                    sku=cpu_skus[0],
+                )
+            if len(set(memory_prices)) == 1:
+                memory_quote = CatalogPrice(
+                    amount=memory_prices[0],
+                    currency="USD",
+                    unit="Hrs",
+                    effective_date=max(effective_dates, default=None),
+                    description="Fargate memory hourly",
+                    sku=memory_skus[0],
+                )
+        except Exception:
+            self.pricing_errors.add("AmazonECS")
+            return None
+        if cpu_quote is None or memory_quote is None:
+            return None
+        vcpu = cpu_units / 1024
+        memory_gib = memory_mib / 1024
+        amount = (cpu_quote.amount * vcpu) + (memory_quote.amount * memory_gib)
+        return CatalogPrice(
+            amount=amount,
+            currency="USD",
+            unit="Hrs",
+            effective_date=max(
+                (
+                    quote.effective_date
+                    for quote in (cpu_quote, memory_quote)
+                    if quote.effective_date
+                ),
+                default=None,
+            ),
+            description=f"Fargate {normalized_architecture} CPU and memory",
+            sku=f"{cpu_quote.sku},{memory_quote.sku}",
+            source=cpu_quote.source,
+            catalog_publication_date=self.catalog_published_at,
+        )
+
+    def elasticache_on_demand_hourly_quote(
+        self,
+        node_type: str,
+        engine: str,
+        region: Optional[str] = None,
+    ) -> Optional[CatalogPrice]:
+        """Return a supported ElastiCache node's On-Demand hourly quote."""
+        cache_engine = (
+            ELASTICACHE_ENGINE_NAMES.get(engine.lower())
+            if isinstance(engine, str)
+            else None
+        )
+        if cache_engine is None:
+            return None
+        region = region or self.region
+        return self._catalog_price(
+            "AmazonElastiCache",
+            [
+                {"Field": "instanceType", "Value": node_type},
+                {"Field": "regionCode", "Value": region},
+                {"Field": "cacheEngine", "Value": cache_engine},
+                {"Field": "productFamily", "Value": "Cache Instance"},
+            ],
+            units=("Hrs",),
+        )
+
+    def ebs_storage_quote(
+        self,
+        volume_type: str,
+        region: Optional[str] = None,
+    ) -> Optional[CatalogPrice]:
+        """Return the catalog rate per GB-month for a supported EBS volume type."""
+        if not isinstance(volume_type, str):
+            return None
+        normalized_type = volume_type.lower()
+        if normalized_type not in {"gp2", "gp3"}:
+            return None
+        region = region or self.region
+        return self._catalog_price(
+            "AmazonEC2",
+            [
+                {"Field": "regionCode", "Value": region},
+                {"Field": "productFamily", "Value": "Storage"},
+                {"Field": "volumeApiName", "Value": normalized_type},
+            ],
+            units=("GB-Mo",),
+        )
+
+    def ebs_storage_monthly(
+        self,
+        volume_type: str,
+        size_gib: int,
+        region: Optional[str] = None,
+        *,
+        iops: Optional[int] = None,
+        throughput: Optional[int] = None,
+    ) -> Optional[float]:
+        """Estimate gp2/gp3 storage only when gp3 add-on settings are known."""
+        if not isinstance(volume_type, str):
+            return None
+        if size_gib <= 0:
+            return None
+        normalized_type = volume_type.lower()
+        if normalized_type == "gp3" and (
+            iops is None
+            or throughput is None
+            or iops > 3000
+            or throughput > 125
+        ):
+            return None
+        quote = self.ebs_storage_quote(normalized_type, region)
+        if quote is None or quote.currency != "USD":
+            return None
+        return round(quote.amount * size_gib, 2)
+
+    def nat_gateway_hourly_quote(
+        self, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        """Return the fixed NAT Gateway hourly charge, excluding data processing."""
+        region = region or self.region
+        return self._catalog_price(
+            "AmazonEC2",
+            [
+                {"Field": "regionCode", "Value": region},
+                {"Field": "productFamily", "Value": "NAT Gateway"},
+            ],
+            units=("Hrs",),
+        )
+
+    def public_ipv4_hourly_quote(
+        self, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        """Return the public IPv4 address hourly charge for an AWS-owned address."""
+        region = region or self.region
+        return self._catalog_price(
+            "AmazonVPC",
+            [
+                {"Field": "regionCode", "Value": region},
+                {"Field": "group", "Value": "VPCPublicIPv4Address"},
+            ],
+            units=("Hrs",),
+        )
+
+    def nat_gateway_monthly_base(self, region: Optional[str] = None) -> Optional[float]:
+        """Return 730 hours of NAT Gateway fixed hourly charge, excluding traffic."""
+        quote = self.nat_gateway_hourly_quote(region)
+        if quote is None or quote.currency != "USD":
+            return None
+        return round(quote.amount * 730, 2)
+
+
+class PublicCatalogPricing(AWSPricing):
+    """Credential-free prices from the project's compact public AWS catalog."""
+
+    source_name = "AWS public Price List catalog"
+
+    def __init__(
+        self,
+        region: str = DEFAULT_REGION,
+        *,
+        catalog_url: str = PUBLIC_CATALOG_URL,
+        cache_dir: Optional[Path] = None,
+    ) -> None:
+        super().__init__(region=region)
+        self.source_name = type(self).source_name
+        self.catalog_url = os.environ.get(
+            "OPTIMIZEMYCOSTS_AWS_CATALOG_URL", catalog_url
+        )
+        cache_root = cache_dir or Path(
+            os.environ.get(
+                "XDG_CACHE_HOME",
+                str(Path.home() / ".cache"),
+            )
+        )
+        self.cache_path = cache_root / "optimizemycosts" / "aws-price-catalog.json.gz"
+        self._catalog: Optional[dict] = None
+
+    def _read_catalog(self, compressed: bytes) -> dict:
+        try:
+            catalog = json.loads(gzip.decompress(compressed))
+        except (OSError, EOFError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid compressed public AWS price catalog.") from exc
+        if (
+            not isinstance(catalog, dict)
+            or catalog.get("schema_version") != 1
+            or not isinstance(catalog.get("prices"), list)
+            or not isinstance(catalog.get("source_publication_dates"), dict)
+        ):
+            raise ValueError("Unsupported public AWS price catalog schema.")
+        return catalog
+
+    def _checksum_matches(self, compressed: bytes) -> bool:
+        expected = os.environ.get("OPTIMIZEMYCOSTS_AWS_CATALOG_SHA256")
+        if not expected:
+            return True
+        actual = hashlib.sha256(compressed).hexdigest()
+        return actual.lower() == expected.strip().lower()
+
+    def _load_catalog(self) -> bool:
+        if self._catalog is not None:
+            return True
+
+        cached_catalog = None
+        cache_mtime = None
+        try:
+            cache_mtime = datetime.fromtimestamp(
+                self.cache_path.stat().st_mtime, timezone.utc
+            )
+            cached_bytes = self.cache_path.read_bytes()
+            if self._checksum_matches(cached_bytes):
+                cached_catalog = self._read_catalog(cached_bytes)
+            else:
+                cached_catalog = None
+        except (OSError, ValueError):
+            cached_catalog = None
+
+        now = datetime.now(timezone.utc)
+        if (
+            cached_catalog is not None
+            and cache_mtime is not None
+            and now - cache_mtime < PUBLIC_CATALOG_CACHE_TTL
+        ):
+            if self.region not in cached_catalog["source_publication_dates"]:
+                self.pricing_errors.add("PublicCatalogRegion")
+                return False
+            self._catalog = cached_catalog
+            self.pricing_checked_at = cache_mtime
+            self.catalog_published_at = cached_catalog[
+                "source_publication_dates"
+            ].get(self.region)
+            return True
+
+        try:
+            chunks: list[bytes] = []
+            total_bytes = 0
+            with httpx.stream(
+                "GET",
+                self.catalog_url,
+                follow_redirects=True,
+                timeout=30.0,
+            ) as response:
+                response.raise_for_status()
+                for chunk in response.iter_raw():
+                    total_bytes += len(chunk)
+                    if total_bytes > PUBLIC_CATALOG_MAX_BYTES:
+                        raise ValueError("Public price catalog exceeded the download size limit.")
+                    chunks.append(chunk)
+            compressed = b"".join(chunks)
+            if not self._checksum_matches(compressed):
+                raise ValueError("Public AWS price catalog checksum mismatch.")
+            catalog = self._read_catalog(compressed)
+            if self.region not in catalog["source_publication_dates"]:
+                self.pricing_errors.add("PublicCatalogRegion")
+                return False
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = self.cache_path.with_suffix(".tmp")
+            temp_path.write_bytes(compressed)
+            os.replace(temp_path, self.cache_path)
+            self._catalog = catalog
+            self.catalog_published_at = catalog["source_publication_dates"].get(self.region)
+            self._mark_pricing_checked()
+            return True
+        except (httpx.HTTPError, OSError, ValueError):
+            if cached_catalog is None:
+                try:
+                    bundled_bytes = (
+                        files("optimizemycosts")
+                        .joinpath("data/aws-price-catalog.json.gz")
+                        .read_bytes()
+                    )
+                    if not self._checksum_matches(bundled_bytes):
+                        raise ValueError("Bundled public AWS price catalog checksum mismatch.")
+                    cached_catalog = self._read_catalog(bundled_bytes)
+                    cache_mtime = datetime.fromisoformat(
+                        cached_catalog["generated_at"].replace("Z", "+00:00")
+                    )
+                except (OSError, ValueError, KeyError, TypeError):
+                    self.pricing_errors.add("PublicCatalog")
+                    return False
+            self._catalog = cached_catalog
+            self.pricing_checked_at = cache_mtime
+            self.catalog_published_at = cached_catalog[
+                "source_publication_dates"
+            ].get(self.region)
+            self.pricing_errors.add(
+                "PublicCatalogStaleCache"
+                if self.cache_path.is_file()
+                else "PublicCatalogBundledFallback"
+            )
+            if self.catalog_published_at is None:
+                self.pricing_errors.add("PublicCatalogRegion")
+                return False
+            return True
+
+    def available(self) -> bool:
+        return self._load_catalog()
+
+    def fargate_hourly_quote(
+        self,
+        cpu_units: int,
+        memory_mib: int,
+        architecture: str = "X86_64",
+        region: Optional[str] = None,
+    ) -> Optional[CatalogPrice]:
+        if not self._load_catalog() or self._catalog is None:
+            return None
+        if cpu_units <= 0 or memory_mib <= 0:
+            return None
+        normalized_architecture = architecture.upper()
+        if normalized_architecture not in {"X86_64", "ARM64"}:
+            return None
+        region = region or self.region
+        kind_prefix = "fargate_arm" if normalized_architecture == "ARM64" else "fargate_x86"
+        cpu_rows = []
+        memory_rows = []
+        for row in self._catalog["prices"]:
+            if not isinstance(row, dict):
+                continue
+            if row.get("regionCode") is not None:
+                continue
+            attrs = row.get("attributes") or {}
+            if attrs.get("regionCode") != region:
+                continue
+            kind = row.get("kind")
+            if kind == f"{kind_prefix}_vcpu":
+                cpu_rows.append(row)
+            elif kind == f"{kind_prefix}_memory":
+                memory_rows.append(row)
+        if not cpu_rows or not memory_rows:
+            return None
+        cpu_prices = {float(row["amount"]) for row in cpu_rows if row.get("currency") == "USD"}
+        memory_prices = {float(row["amount"]) for row in memory_rows if row.get("currency") == "USD"}
+        if len(cpu_prices) != 1 or len(memory_prices) != 1:
+            return None
+        cpu_amount = cpu_prices.pop()
+        memory_amount = memory_prices.pop()
+        vcpu = cpu_units / 1024
+        memory_gib = memory_mib / 1024
+        amount = (cpu_amount * vcpu) + (memory_amount * memory_gib)
+        cpu_row = cpu_rows[0]
+        memory_row = memory_rows[0]
+        effective_dates = [
+            row.get("effective_date")
+            for row in (cpu_row, memory_row)
+            if row.get("effective_date")
+        ]
+        return CatalogPrice(
+            amount=amount,
+            currency="USD",
+            unit="Hrs",
+            effective_date=max(effective_dates, default=None),
+            description=f"Fargate {normalized_architecture} CPU and memory",
+            sku=f"{cpu_row['sku']},{memory_row['sku']}",
+            source=self.source_name,
+            catalog_publication_date=self.catalog_published_at,
+        )
+
+    def _catalog_price(
+        self,
+        service_code: str,
+        filters: list[dict[str, str]],
+        *,
+        units: tuple[str, ...],
+    ) -> Optional[CatalogPrice]:
+        if not self._load_catalog() or self._catalog is None:
+            return None
+
+        kind_by_service = {
+            "AmazonEC2": {
+                "Compute Instance": "ec2_instance",
+                "Storage": "ebs_storage",
+                "NAT Gateway": "nat_gateway",
+            },
+            "AmazonRDS": {"Database Instance": "rds_instance"},
+            "AmazonElastiCache": {"Cache Instance": "elasticache_instance"},
+            "AmazonECS": {"Compute": "fargate"},
+        }
+        family_filter = next(
+            (item["Value"] for item in filters if item["Field"] == "productFamily"),
+            None,
+        )
+        group_filter = next(
+            (item["Value"] for item in filters if item["Field"] == "group"),
+            None,
+        )
+        expected_kind = kind_by_service.get(service_code, {}).get(
+            family_filter or group_filter
+        )
+        if service_code == "AmazonVPC" and group_filter == "VPCPublicIPv4Address":
+            expected_kind = "public_ipv4"
+        if service_code == "AmazonRDS":
+            expected_kind = "rds_instance"
+        if expected_kind is None:
+            return None
+
+        candidates: list[CatalogPrice] = []
+        for row in self._catalog["prices"]:
+            if not isinstance(row, dict) or row.get("kind") != expected_kind:
+                continue
+            if row.get("unit") not in units or row.get("currency") != "USD":
+                continue
+            attributes = row.get("attributes")
+            if not isinstance(attributes, dict) or any(
+                attributes.get(item["Field"]) != item["Value"]
+                for item in filters
+                if item["Field"] not in {"productFamily"}
+            ):
+                continue
+            try:
+                amount = float(row["amount"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not isfinite(amount) or amount < 0:
+                continue
+            candidates.append(
+                CatalogPrice(
+                    amount=amount,
+                    currency="USD",
+                    unit=str(row["unit"]),
+                    effective_date=row.get("effective_date"),
+                    description=str(row.get("description", "")),
+                    sku=str(row.get("sku", "")),
+                    source=self.source_name,
+                    catalog_publication_date=self.catalog_published_at,
+                )
+            )
+
+        if not candidates or len({candidate.amount for candidate in candidates}) != 1:
+            return None
+        return max(candidates, key=lambda candidate: candidate.effective_date or "")

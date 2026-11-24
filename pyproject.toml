@@ -1,12 +1,12 @@
 [project]
 name = "optimizemycosts"
 version = "0.1.0"
-description = "Local, zero-trust CLI that scans IaC and AI code for cloud cost waste and KVKK risk, then estimates savings."
+description = "Local, zero-trust CLI that scans IaC and AI code for cloud cost waste and privacy risks, then estimates savings."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "OptimizeMyCosts" }]
-keywords = ["aws", "terraform", "cost", "optimization", "llm", "kvkk", "cli"]
+keywords = ["aws", "terraform", "cost", "optimization", "llm", "privacy", "compliance", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -28,6 +28,9 @@ dev = [
     "pytest>=8.0.0",
     "pytest-cov>=4.1.0",
 ]
+catalog-build = [
+    "ijson>=3.3.0",
+]
 
 [project.scripts]
 optimizemycosts = "optimizemycosts.cli:app"
@@ -41,7 +44,11 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/optimizemycosts"]
+include = [
+    "src/optimizemycosts/data/aws-price-catalog.json.gz",
+    "src/optimizemycosts/data/aws-price-catalog.json.gz.sha256",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "."]

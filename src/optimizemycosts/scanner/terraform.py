@@ -8,6 +8,7 @@ filled in later by the pricing layer.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -16,8 +17,10 @@ import hcl2
 from optimizemycosts.config import (
     DEFAULT_REGION,
     EXPENSIVE_INSTANCE_FAMILIES,
-    NAT_GATEWAY_MONTHLY_BASE_USD,
+    GRAVITON_UPGRADES,
     OVERSIZED_COMPUTE_FAMILIES,
+    OVERSIZED_RDS_CLASSES,
+    RDS_GRAVITON_UPGRADES,
     SUBOPTIMAL_EBS_TYPES,
 )
 from optimizemycosts.models import Category, Currency, Finding, Severity
@@ -79,7 +82,17 @@ class TerraformScanner:
     def scan(self, root: Path) -> list[Finding]:
         findings: list[Finding] = []
         for tf in sorted(root.rglob("*.tf")) + sorted(root.rglob("*.hcl")):
-            if ".terraform" in tf.parts:
+            if any(
+                part in tf.parts
+                for part in (
+                    ".terraform",
+                    ".terragrunt-cache",
+                    ".git",
+                    ".venv",
+                    "venv",
+                    "node_modules",
+                )
+            ):
                 continue
             try:
                 with tf.open() as fh:
@@ -103,11 +116,16 @@ class TerraformScanner:
         findings: list[Finding] = []
         rel = str(tf.relative_to(root)) if tf != root else str(tf)
         for rtype, rname, attrs in _iter_resources(parsed):
-            handler = self._HANDLERS.get(rtype)
-            if handler is None:
-                continue
-            findings.extend(handler(self, rtype, rname, attrs, rel))
+            findings.extend(self._scan_resource(rtype, rname, attrs, rel))
         return findings
+
+    def _scan_resource(
+        self, rtype: str, rname: str, attrs: dict, file: str
+    ) -> list[Finding]:
+        handler = self._HANDLERS.get(rtype)
+        if handler is None:
+            return []
+        return handler(self, rtype, rname, attrs, file)
 
     # --- resource handlers ------------------------------------------------
 
@@ -125,20 +143,19 @@ class TerraformScanner:
             findings.append(
                 Finding(
                     category=Category.OVER_PROVISIONING,
-                    severity=Severity.HIGH,
-                    title=f"GPU/accelerator instance {instance_type} in use",
+                    severity=Severity.LOW,
+                    title=f"GPU/accelerator instance type {instance_type} declared",
                     description=(
-                        f"{rname} uses {instance_type}. {expensive_note}. "
-                        "If this is inference, a local quantized model (Phi-4-mini / "
-                        "Llama 4-bit) can remove this cost entirely."
+                        f"{rname} declares {instance_type}. {expensive_note}. "
+                        "This scan cannot determine whether the accelerator is needed."
                     ),
                     file=file,
                     resource_type=rtype,
                     resource_name=rname,
                     region=self.region,
                     recommendation=(
-                        "Benchmark a local quantized model first; downgrade the "
-                        "instance to a CPU family (c7i/m7i) if GPU is not required."
+                        "Check utilization and workload requirements before testing "
+                        "a smaller instance or an alternative inference setup."
                     ),
                     meta={"instance_type": instance_type, "family": family},
                 )
@@ -147,18 +164,39 @@ class TerraformScanner:
             findings.append(
                 Finding(
                     category=Category.OVER_PROVISIONING,
-                    severity=Severity.MEDIUM,
-                    title=f"Likely oversized instance {instance_type}",
+                    severity=Severity.LOW,
+                    title=f"Large compute instance {instance_type} declared",
                     description=(
-                        f"{rname} uses {instance_type}. "
-                        f"{OVERSIZED_COMPUTE_FAMILIES[instance_type.lower()]}."
+                        f"{rname} declares {instance_type} "
+                        f"({OVERSIZED_COMPUTE_FAMILIES[instance_type.lower()]}). "
+                        "Utilization is not available in this scan."
                     ),
                     file=file,
                     resource_type=rtype,
                     resource_name=rname,
                     region=self.region,
-                    recommendation="Right-size to a smaller instance or enable autoscaling.",
+                    recommendation="Review monitoring data before choosing a smaller size or autoscaling.",
                     meta={"instance_type": instance_type},
+                )
+            )
+        elif family in GRAVITON_UPGRADES:
+            target_family, reason = GRAVITON_UPGRADES[family]
+            target_type = instance_type.replace(family, target_family, 1)
+            findings.append(
+                Finding(
+                    category=Category.OVER_PROVISIONING,
+                    severity=Severity.LOW,
+                    title=f"Possible Graviton alternative for {instance_type}",
+                    description=f"{rname} declares {instance_type}. {reason}",
+                    file=file,
+                    resource_type=rtype,
+                    resource_name=rname,
+                    region=self.region,
+                    recommendation=(
+                        f"Compare {target_type} pricing and verify application compatibility "
+                        "before considering a migration."
+                    ),
+                    meta={"instance_type": instance_type, "alternative": target_type},
                 )
             )
 
@@ -182,21 +220,20 @@ class TerraformScanner:
         return [
             Finding(
                 category=Category.NETWORKING,
-                severity=Severity.MEDIUM,
+                severity=Severity.LOW,
                 title=f"NAT Gateway '{rname}' adds recurring cost",
                 description=(
-                    "Each NAT Gateway costs ~$32/mo plus $0.045/GB processed. "
-                    "Multi-AZ NAT or always-on NAT is a common waste source."
+                    "NAT Gateway charges depend on region, running hours, and data processed. "
+                    "This scan cannot determine its actual monthly cost from this resource alone."
                 ),
                 file=file,
                 resource_type=rtype,
                 resource_name=rname,
                 region=self.region,
-                current_monthly_cost=NAT_GATEWAY_MONTHLY_BASE_USD,
                 current_currency=Currency.USD,
                 recommendation=(
-                    "Use a single-AZ NAT, VPC Gateway Endpoints for S3/DynamoDB, "
-                    "or scheduled NAT for dev environments."
+                    "Review traffic, availability requirements, and endpoint costs before "
+                    "considering a change; do not remove a gateway based on this finding alone."
                 ),
             )
         ]
@@ -217,24 +254,1239 @@ class TerraformScanner:
             out.append(
                 Finding(
                     category=Category.STORAGE,
-                    severity=Severity.MEDIUM,
-                    title=f"Suboptimal EBS type '{vol_type}' ({context})",
+                    severity=Severity.LOW,
+                    title=f"EBS type '{vol_type}' to review ({context})",
                     description=(
                         f"{rname} uses {vol_type}. "
-                        f"{SUBOPTIMAL_EBS_TYPES[vol_type]}."
+                        f"{SUBOPTIMAL_EBS_TYPES[vol_type]}"
                     ),
                     file=file,
                     resource_type=rtype,
                     resource_name=rname,
                     region=self.region,
-                    recommendation="Switch to gp3, the modern default, unless low-latency IOPS are required.",
+                    recommendation=(
+                        "Compare cost and performance for the configured size and IOPS "
+                        "before changing the volume type."
+                    ),
                     meta={"volume_type": vol_type},
                 )
             )
         return out
 
+    def _handle_db_instance(
+        self, rtype: str, rname: str, attrs: dict, file: str
+    ) -> list[Finding]:
+        findings: list[Finding] = []
+        instance_class = str(_scalar(attrs.get("instance_class", ""))).strip().lower()
+        engine = str(_scalar(attrs.get("engine", ""))).strip()
+        multi_az_val = _scalar(attrs.get("multi_az", False))
+        multi_az = multi_az_val is True or str(multi_az_val).lower() == "true"
+        storage_type = str(_scalar(attrs.get("storage_type", ""))).strip().lower()
+
+        # Multi-AZ is an availability choice with a cost tradeoff, not automatically waste.
+        if multi_az:
+            findings.append(
+                Finding(
+                    category=Category.OVER_PROVISIONING,
+                    severity=Severity.LOW,
+                    title=f"Multi-AZ enabled on database '{rname}'",
+                    description=(
+                        f"Database '{rname}' uses Multi-AZ. It can improve availability "
+                        "but changes cost; whether it is appropriate depends on the environment."
+                    ),
+                    file=file,
+                    resource_type=rtype,
+                    resource_name=rname,
+                    region=self.region,
+                    recommendation=(
+                        "Review availability requirements; use Single-AZ only when it "
+                        "meets the environment's recovery objectives."
+                    ),
+                    meta={"instance_type": instance_class, "multi_az": True, "engine": engine},
+                )
+            )
+
+        # 2. Graviton upgrade ("ucuzunun da ucuzu")
+        parts = instance_class.split(".")
+        if len(parts) >= 2:
+            family_prefix = f"{parts[0]}.{parts[1]}"
+            if family_prefix in RDS_GRAVITON_UPGRADES:
+                target_prefix, reason = RDS_GRAVITON_UPGRADES[family_prefix]
+                target_class = instance_class.replace(family_prefix, target_prefix, 1)
+                findings.append(
+                    Finding(
+                        category=Category.OVER_PROVISIONING,
+                        severity=Severity.LOW,
+                        title=f"Possible Graviton alternative for DB {instance_class}",
+                        description=f"'{rname}' declares {instance_class}. {reason}",
+                        file=file,
+                        resource_type=rtype,
+                        resource_name=rname,
+                        region=self.region,
+                        recommendation=(
+                            f"Compare '{target_class}' pricing and verify engine/version compatibility "
+                            "before considering a migration."
+                        ),
+                        meta={"instance_type": instance_class, "alternative": target_class, "engine": engine},
+                    )
+                )
+
+        # 3. Oversized RDS
+        if instance_class in OVERSIZED_RDS_CLASSES:
+            findings.append(
+                Finding(
+                    category=Category.OVER_PROVISIONING,
+                    severity=Severity.LOW,
+                    title=f"Large database instance {instance_class} declared",
+                    description=(
+                        f"'{rname}' declares {instance_class}. Workload utilization is "
+                        "not available in this scan."
+                    ),
+                    file=file,
+                    resource_type=rtype,
+                    resource_name=rname,
+                    region=self.region,
+                    recommendation="Review database monitoring data before selecting a smaller class.",
+                    meta={"instance_type": instance_class, "engine": engine},
+                )
+            )
+
+        # 4. Storage type (gp2 vs gp3)
+        if storage_type in SUBOPTIMAL_EBS_TYPES:
+            findings.append(
+                Finding(
+                    category=Category.STORAGE,
+                    severity=Severity.LOW,
+                    title=f"Database storage type '{storage_type}' to review",
+                    description=f"'{rname}' uses {storage_type}. {SUBOPTIMAL_EBS_TYPES[storage_type]}",
+                    file=file,
+                    resource_type=rtype,
+                    resource_name=rname,
+                    region=self.region,
+                    recommendation=(
+                        "Compare supported storage options for this allocated size and required "
+                        "performance before changing the storage type."
+                    ),
+                    meta={"storage_type": storage_type},
+                )
+            )
+
+        return findings
+
+    def _handle_lambda(
+        self, rtype: str, rname: str, attrs: dict, file: str
+    ) -> list[Finding]:
+        findings: list[Finding] = []
+        raw_arch = attrs.get("architectures")
+        if raw_arch is None:
+            archs = ["x86_64"]
+        elif isinstance(raw_arch, str):
+            archs = [_unquote(raw_arch).lower()]
+        elif isinstance(raw_arch, list):
+            archs = [_unquote(a).lower() for a in raw_arch if isinstance(a, str)]
+        else:
+            archs = []
+
+        if archs == ["x86_64"]:
+            findings.append(
+                Finding(
+                    category=Category.OVER_PROVISIONING,
+                    severity=Severity.LOW,
+                    title=f"Lambda '{rname}' declares x86_64 architecture",
+                    description=(
+                        f"Function '{rname}' does not declare arm64. ARM pricing and "
+                        "performance may differ; runtime and dependencies must support it."
+                    ),
+                    file=file,
+                    resource_type=rtype,
+                    resource_name=rname,
+                    region=self.region,
+                    recommendation=(
+                        "Check runtime and dependency compatibility, then benchmark arm64 "
+                        "before changing architectures."
+                    ),
+                )
+            )
+        return findings
+
+    def _handle_s3_bucket(
+        self, rtype: str, rname: str, attrs: dict, file: str
+    ) -> list[Finding]:
+        findings: list[Finding] = []
+        lifecycle = attrs.get("lifecycle_rule")
+        if not lifecycle:
+            findings.append(
+                Finding(
+                    category=Category.STORAGE,
+                    severity=Severity.LOW,
+                    title=f"No inline lifecycle rule found on S3 bucket '{rname}'",
+                    description=(
+                        f"Bucket '{rname}' has no inline lifecycle rule in this resource block. "
+                        "Separate lifecycle resources and object usage are not evaluated."
+                    ),
+                    file=file,
+                    resource_type=rtype,
+                    resource_name=rname,
+                    region=self.region,
+                    recommendation=(
+                        "Review object access and retention requirements before adding "
+                        "a lifecycle transition or expiration rule."
+                    ),
+                )
+            )
+        return findings
+
     _HANDLERS = {
         "aws_instance": _handle_instance,
         "aws_nat_gateway": _handle_nat_gateway,
         "aws_ebs_volume": _handle_ebs_volume,
+        "aws_db_instance": _handle_db_instance,
+        "aws_lambda_function": _handle_lambda,
+        "aws_s3_bucket": _handle_s3_bucket,
     }
+
+
+class TerraformPlanScanner:
+    """Analyze changed AWS resources from local ``terraform show -json`` plans."""
+
+    name = "terraform-plan"
+    PLAN_JSON_PATTERNS = ("plan.json", "*.plan.json", "*.tfplan.json")
+    GENERATED_DIRECTORIES = {
+        ".git",
+        ".terraform",
+        ".terragrunt-cache",
+        ".venv",
+        "venv",
+        "node_modules",
+    }
+    NO_DIRECT_CHARGE_RESOURCES = {
+        "aws_ecs_cluster": (
+            "An ECS cluster has no separate charge; compute and task resources are billed separately.",
+            "https://aws.amazon.com/ecs/pricing/",
+        ),
+        "aws_ecs_task_definition": (
+            "An ECS task definition has no direct charge; Fargate CPU and memory are billed when tasks run.",
+            "https://aws.amazon.com/ecs/pricing/",
+        ),
+        "aws_elasticache_subnet_group": (
+            "An ElastiCache subnet group has no direct charge; cache nodes are priced separately.",
+            "https://aws.amazon.com/elasticache/pricing/",
+        ),
+        "aws_flow_log": (
+            "VPC Flow Logs has no separate delivery charge; the destination service bills for ingestion and storage.",
+            "https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html#flow-logs-pricing",
+        ),
+        "aws_internet_gateway": (
+            "An internet gateway has no direct hourly charge.",
+            "https://aws.amazon.com/vpc/faqs/",
+        ),
+        "aws_route_table": (
+            "A VPC route table has no direct charge.",
+            "https://aws.amazon.com/vpc/faqs/",
+        ),
+        "aws_route_table_association": (
+            "A route table association has no direct charge.",
+            "https://aws.amazon.com/vpc/faqs/",
+        ),
+        "aws_security_group": (
+            "A security group has no direct charge.",
+            "https://aws.amazon.com/vpc/faqs/",
+        ),
+        "aws_subnet": (
+            "A subnet has no direct charge.",
+            "https://aws.amazon.com/vpc/faqs/",
+        ),
+        "aws_vpc": (
+            "A VPC has no direct charge.",
+            "https://aws.amazon.com/vpc/faqs/",
+        ),
+    }
+    IAM_DOCUMENTATION_URL = "https://aws.amazon.com/iam/faqs/"
+    CLOUDWATCH_PRICING_URL = "https://aws.amazon.com/cloudwatch/pricing/"
+
+    def __init__(self, region: str = DEFAULT_REGION) -> None:
+        self.region = region
+        self.terraform_scanner = TerraformScanner(region=region)
+        self.unsupported_resource_changes = 0
+        self.plan_files: list[Path] = []
+
+    def scan(self, plan_files: list[Path]) -> list[Finding]:
+        findings: list[Finding] = []
+        self.unsupported_resource_changes = 0
+        self.plan_files = self._expand_plan_files(plan_files)
+        if not self.plan_files:
+            raise ValueError(
+                "No plan JSON files found. Directories are searched for plan.json, "
+                "*.plan.json, and *.tfplan.json files."
+            )
+
+        for plan_file in self.plan_files:
+            try:
+                plan = json.loads(plan_file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"Could not read Terraform plan JSON '{plan_file}': {exc}") from exc
+
+            if not isinstance(plan, dict) or not str(plan.get("format_version", "")).startswith("1."):
+                raise ValueError(
+                    f"Unsupported Terraform plan JSON format in '{plan_file}'. "
+                    "Expected a Terraform show -json format_version 1.x document."
+                )
+            changes = plan.get("resource_changes")
+            if not isinstance(changes, list):
+                raise ValueError(
+                    f"Terraform plan JSON '{plan_file}' has no resource_changes array."
+                )
+            address_regions = self._address_region_map(plan)
+            resource_expressions = self._resource_configuration_expressions(plan)
+            ecs_task_definition_addresses = {
+                str(change["address"])
+                for change in changes
+                if isinstance(change, dict)
+                and change.get("mode") == "managed"
+                and change.get("type") == "aws_ecs_task_definition"
+                and isinstance(change.get("address"), str)
+            }
+
+            for change in changes:
+                if not isinstance(change, dict) or change.get("mode") != "managed":
+                    continue
+                resource_type = change.get("type")
+                if not isinstance(resource_type, str) or not resource_type.startswith("aws_"):
+                    continue
+                change_data = change.get("change")
+                if not isinstance(change_data, dict):
+                    continue
+                actions = change_data.get("actions", [])
+                if not isinstance(actions, list) or not any(
+                    action in {"create", "update", "delete"} for action in actions
+                ):
+                    continue
+                address = str(change.get("address") or change.get("name") or resource_type)
+                try:
+                    plan_location = str(plan_file.resolve().relative_to(Path.cwd()))
+                except ValueError:
+                    plan_location = plan_file.name
+                resource_region = address_regions.get(address) or self.region
+                if (
+                    resource_type.startswith("aws_iam_")
+                    or resource_type in self.NO_DIRECT_CHARGE_RESOURCES
+                ):
+                    if resource_type.startswith("aws_iam_"):
+                        description = (
+                            "AWS IAM roles, policies, and related identity resources "
+                            "have no direct metered price. Services configured to use "
+                            "these identities are evaluated separately."
+                        )
+                        documentation_url = self.IAM_DOCUMENTATION_URL
+                    else:
+                        description, documentation_url = self.NO_DIRECT_CHARGE_RESOURCES[
+                            resource_type
+                        ]
+                    description += f" AWS reference: {documentation_url}"
+                    resource_meta = {
+                        "plan_address": address,
+                        "plan_actions": actions,
+                        "source_kind": "terraform-plan-json",
+                        "pricing_support": "no-direct-charge",
+                        "documentation_url": documentation_url,
+                    }
+                    if resource_type == "aws_ecs_task_definition":
+                        before = change_data.get("before")
+                        after = change_data.get("after")
+                        before = before if isinstance(before, dict) else {}
+                        after = after if isinstance(after, dict) else {}
+                        resource_meta.update(
+                            {
+                                "before_ecs_cpu_units": _ecs_cpu_units(before.get("cpu")),
+                                "after_ecs_cpu_units": _ecs_cpu_units(after.get("cpu")),
+                                "before_ecs_memory_mib": _ecs_memory_mib(before.get("memory")),
+                                "after_ecs_memory_mib": _ecs_memory_mib(after.get("memory")),
+                                "before_ecs_architecture": _ecs_architecture(
+                                    before.get("runtime_platform")
+                                ),
+                                "after_ecs_architecture": _ecs_architecture(
+                                    after.get("runtime_platform")
+                                ),
+                            }
+                        )
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"'{address}' has no direct AWS service charge",
+                            description=description,
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            current_monthly_cost=0.0,
+                            optimized_monthly_cost=0.0,
+                            recommendation=(
+                                "Review dependent service usage separately; this finding "
+                                "represents only this resource's direct charge."
+                            ),
+                            evidence=(
+                                f"{address}; actions={','.join(actions)}; "
+                                "resource has no direct service charge; "
+                                f"AWS reference: {documentation_url}"
+                            ),
+                            assumptions=[
+                                "Only this resource's direct AWS service charge is represented."
+                            ],
+                            meta=resource_meta,
+                        )
+                    )
+                    continue
+                if resource_type == "aws_cloudwatch_log_group":
+                    retention = (
+                        change_data.get("after", {}).get("retention_in_days")
+                        if isinstance(change_data.get("after"), dict)
+                        else None
+                    )
+                    retention_note = (
+                        f" The plan specifies {retention} days of retention."
+                        if isinstance(retention, int) and retention > 0
+                        else ""
+                    )
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"CloudWatch Logs usage cost for '{address}' is unknown",
+                            description=(
+                                "CloudWatch Logs charges depend on ingested and stored data; "
+                                "the plan does not include those usage quantities."
+                                + retention_note
+                                + f" AWS pricing reference: {self.CLOUDWATCH_PRICING_URL}"
+                            ),
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            recommendation=(
+                                "Estimate log ingestion in GB per month and retained storage "
+                                "before including CloudWatch Logs in a cost total."
+                            ),
+                            evidence=(
+                                f"{address}; actions={','.join(actions)}; "
+                                "ingestion and stored log volumes are not present in the plan; "
+                                f"AWS pricing reference: {self.CLOUDWATCH_PRICING_URL}"
+                            ),
+                            assumptions=[
+                                "Log ingestion and storage are usage-based and cannot be derived "
+                                "from Terraform configuration alone."
+                            ],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "usage-based-unpriced",
+                                "retention_in_days": retention,
+                                "documentation_url": self.CLOUDWATCH_PRICING_URL,
+                            },
+                        )
+                    )
+                    continue
+                if resource_type not in self.terraform_scanner._HANDLERS and resource_type not in {
+                    "aws_instance",
+                    "aws_db_instance",
+                    "aws_elasticache_replication_group",
+                    "aws_ecs_task_definition",
+                    "aws_ecs_service",
+                    "aws_eip",
+                }:
+                    self.unsupported_resource_changes += 1
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"No price model for '{address}'",
+                            description=(
+                                f"The plan changes {resource_type}, but this resource has no "
+                                "supported price model. No cost estimate was produced."
+                            ),
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            recommendation=(
+                                "Review the resource's official AWS pricing and workload "
+                                "quantities; do not interpret a missing estimate as zero cost."
+                            ),
+                            evidence=(
+                                f"{address}; actions={','.join(actions)}; "
+                                "resource type has no pricing adapter"
+                            ),
+                            assumptions=[
+                                "The resource change is visible in the plan, but its costs are not estimated."
+                            ],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "unsupported",
+                            },
+                        )
+                    )
+                    continue
+
+                before = change_data.get("before")
+                after = change_data.get("after")
+                before = before if isinstance(before, dict) else None
+                after = after if isinstance(after, dict) else None
+                if resource_type == "aws_eip" and after is not None:
+                    expressions = resource_expressions.get(address, {})
+                    pool_values_missing = not after.get(
+                        "public_ipv4_pool"
+                    ) and not after.get("customer_owned_ipv4_pool")
+                    pool_not_configured = not any(
+                        key in expressions
+                        for key in ("public_ipv4_pool", "customer_owned_ipv4_pool")
+                    )
+                    if pool_values_missing and pool_not_configured:
+                        after = dict(after)
+                        after["public_ipv4_pool"] = "amazon"
+
+                if after is not None:
+                    for finding in self.terraform_scanner._scan_resource(
+                        resource_type, address, after, plan_location
+                    ):
+                        finding.region = resource_region
+                        finding.meta.update(
+                            {
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                            }
+                        )
+                        finding.evidence = self._resource_evidence(
+                            address, resource_type, after, actions
+                        )
+                        finding.assumptions = [
+                            "Based on planned values; this plan has not necessarily been applied.",
+                            "Runtime utilization is not available in a plan file.",
+                        ]
+                        findings.append(finding)
+
+                cost_change = self._cost_change_finding(
+                    plan_location, resource_type, address, actions, before, after
+                )
+                if cost_change is not None:
+                    cost_change.region = resource_region
+                    if resource_type == "aws_ecs_service":
+                        task_expression = resource_expressions.get(address, {}).get(
+                            "task_definition", {}
+                        )
+                        references = (
+                            task_expression.get("references")
+                            if isinstance(task_expression, dict)
+                            else None
+                        )
+                        if isinstance(references, list):
+                            matching_task_definitions = {
+                                task_address
+                                for task_address in ecs_task_definition_addresses
+                                if any(
+                                    isinstance(reference, str)
+                                    and (
+                                        task_address in reference
+                                        or reference.removesuffix(".arn")
+                                        in task_address
+                                    )
+                                    for reference in references
+                                )
+                            }
+                            if len(matching_task_definitions) == 1:
+                                cost_change.meta["after_ecs_task_definition"] = (
+                                    matching_task_definitions.pop()
+                                )
+                    findings.append(cost_change)
+                if resource_type == "aws_instance":
+                    inline_findings = self._inline_ebs_cost_changes(
+                        plan_location, address, actions, before, after
+                    )
+                    for inline_finding in inline_findings:
+                        inline_finding.region = resource_region
+                    findings.extend(inline_findings)
+
+        return findings
+
+    @classmethod
+    def _inline_ebs_cost_changes(
+        cls,
+        file: str,
+        address: str,
+        actions: list,
+        before: dict | None,
+        after: dict | None,
+    ) -> list[Finding]:
+        findings: list[Finding] = []
+        for block_type in ("root_block_device", "ebs_block_device"):
+            before_blocks = cls._block_devices(before, block_type)
+            after_blocks = cls._block_devices(after, block_type)
+            for index in range(max(len(before_blocks), len(after_blocks))):
+                old_block = before_blocks[index] if index < len(before_blocks) else None
+                new_block = after_blocks[index] if index < len(after_blocks) else None
+                old_price = cls._ebs_price_values(old_block)
+                new_price = cls._ebs_price_values(new_block)
+                if old_price == new_price:
+                    continue
+                finding = cls._cost_change_finding(
+                    file,
+                    "aws_ebs_volume",
+                    f"{address}.{block_type}[{index}]",
+                    actions,
+                    old_price,
+                    new_price,
+                )
+                if finding is not None:
+                    finding.meta["source_resource_type"] = "aws_instance"
+                    finding.meta["pricing_component"] = block_type
+                    findings.append(finding)
+        return findings
+
+    @staticmethod
+    def _block_devices(resource: dict | None, key: str) -> list[dict]:
+        if resource is None:
+            return []
+        blocks = resource.get(key)
+        if isinstance(blocks, dict):
+            blocks = [blocks]
+        if not isinstance(blocks, list):
+            return []
+        return [block for block in blocks if isinstance(block, dict)]
+
+    @classmethod
+    def _address_region_map(cls, plan: dict) -> dict[str, str]:
+        configuration = plan.get("configuration")
+        if not isinstance(configuration, dict):
+            return {}
+
+        provider_configs = configuration.get("provider_config")
+        provider_regions: dict[str, str] = {}
+        if isinstance(provider_configs, dict):
+            for provider_key, provider in provider_configs.items():
+                if not isinstance(provider, dict):
+                    continue
+                expressions = provider.get("expressions")
+                if not isinstance(expressions, dict):
+                    continue
+                region_expression = expressions.get("region")
+                if not isinstance(region_expression, dict):
+                    continue
+                region = region_expression.get("constant_value")
+                if isinstance(region, str) and region.strip():
+                    provider_regions[str(provider_key)] = region.strip()
+
+        address_regions: dict[str, str] = {}
+
+        def visit_module(module: dict) -> None:
+            if not isinstance(module, dict):
+                return
+            resources = module.get("resources")
+            if isinstance(resources, list):
+                for resource in resources:
+                    if not isinstance(resource, dict):
+                        continue
+                    address = resource.get("address")
+                    provider_key = resource.get("provider_config_key")
+                    if not isinstance(address, str) or not isinstance(provider_key, str):
+                        continue
+                    region = provider_regions.get(provider_key)
+                    if region:
+                        address_regions[address] = region
+            child_modules = module.get("child_modules")
+            if isinstance(child_modules, list):
+                for child in child_modules:
+                    visit_module(child)
+
+        visit_module(configuration.get("root_module"))
+        return address_regions
+
+    @staticmethod
+    def _resource_configuration_expressions(plan: dict) -> dict[str, dict]:
+        configuration = plan.get("configuration")
+        if not isinstance(configuration, dict):
+            return {}
+
+        expressions_by_address: dict[str, dict] = {}
+
+        def visit_module(module: dict, address_prefix: str = "") -> None:
+            resources = module.get("resources")
+            if isinstance(resources, list):
+                for resource in resources:
+                    if not isinstance(resource, dict):
+                        continue
+                    address = resource.get("address")
+                    expressions = resource.get("expressions")
+                    if isinstance(address, str) and isinstance(expressions, dict):
+                        full_address = (
+                            f"{address_prefix}.{address}"
+                            if address_prefix
+                            else address
+                        )
+                        expressions_by_address[full_address] = expressions
+
+            module_calls = module.get("module_calls")
+            if isinstance(module_calls, dict):
+                for module_name, call in module_calls.items():
+                    if not isinstance(call, dict):
+                        continue
+                    child_module = call.get("module")
+                    if isinstance(child_module, dict):
+                        child_prefix = (
+                            f"{address_prefix}.module.{module_name}"
+                            if address_prefix
+                            else f"module.{module_name}"
+                        )
+                        visit_module(child_module, child_prefix)
+
+        root_module = configuration.get("root_module")
+        if isinstance(root_module, dict):
+            visit_module(root_module)
+        return expressions_by_address
+
+    @staticmethod
+    def _ebs_price_values(block: dict | None) -> dict | None:
+        if block is None:
+            return None
+        return {
+            "type": block.get("type", block.get("volume_type")),
+            "size": block.get("size", block.get("volume_size")),
+            "iops": block.get("iops"),
+            "throughput": block.get("throughput"),
+        }
+
+    @classmethod
+    def _expand_plan_files(cls, inputs: list[Path]) -> list[Path]:
+        discovered: set[Path] = set()
+        for input_path in inputs:
+            if input_path.is_file():
+                discovered.add(input_path.resolve())
+                continue
+            if not input_path.is_dir():
+                raise ValueError(f"Plan input is not a readable file or directory: '{input_path}'")
+            for pattern in cls.PLAN_JSON_PATTERNS:
+                for candidate in input_path.rglob(pattern):
+                    if any(part in cls.GENERATED_DIRECTORIES for part in candidate.parts):
+                        continue
+                    discovered.add(candidate.resolve())
+        return sorted(discovered)
+
+    @staticmethod
+    def _resource_evidence(
+        address: str, resource_type: str, values: dict, actions: list
+    ) -> str:
+        if resource_type == "aws_s3_bucket":
+            lifecycle = (
+                "inline lifecycle rule present"
+                if values.get("lifecycle_rule")
+                else "no inline lifecycle rule"
+            )
+            return f"{address}; actions={','.join(actions)}; {lifecycle}"
+        evidence_keys = {
+            "aws_instance": ("instance_type",),
+            "aws_db_instance": (
+                "instance_class",
+                "engine",
+                "multi_az",
+                "storage_type",
+            ),
+            "aws_lambda_function": ("architectures",),
+            "aws_ebs_volume": ("type", "volume_type", "size"),
+            "aws_nat_gateway": ("connectivity_type",),
+            "aws_eip": ("domain", "customer_owned_ipv4_pool", "public_ipv4_pool"),
+            "aws_elasticache_replication_group": (
+                "node_type",
+                "engine",
+            ),
+            "aws_ecs_task_definition": (
+                "cpu",
+                "memory",
+                "runtime_platform",
+            ),
+            "aws_ecs_service": (
+                "desired_count",
+                "launch_type",
+                "task_definition",
+            ),
+        }.get(resource_type, ())
+        evidence = [
+            f"{key}={values[key]}"
+            for key in evidence_keys
+            if key in values and values[key] is not None
+        ]
+        if resource_type == "aws_elasticache_replication_group":
+            node_count, _ = _elasticache_node_count(values)
+            if node_count is not None:
+                evidence.append(f"cache_node_count={node_count}")
+        details = ", ".join(evidence) if evidence else "no supported pricing attributes"
+        return f"{address}; actions={','.join(actions)}; planned values: {details}"
+
+    @staticmethod
+    def _cost_change_finding(
+        file: str,
+        resource_type: str,
+        address: str,
+        actions: list,
+        before: dict | None,
+        after: dict | None,
+    ) -> Finding | None:
+        before_exists = before is not None
+        after_exists = after is not None
+        before_values = before or {}
+        after_values = after or {}
+
+        if resource_type == "aws_instance":
+            before_type = before_values.get("instance_type")
+            after_type = after_values.get("instance_type")
+            changed = before_type != after_type or before_exists != after_exists
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = False
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+        elif resource_type == "aws_db_instance":
+            before_type = before_values.get("instance_class")
+            after_type = after_values.get("instance_class")
+            engine_before = before_values.get("engine")
+            engine_after = after_values.get("engine")
+            multi_az_before = _known_bool(before_values.get("multi_az"))
+            multi_az_after = _known_bool(after_values.get("multi_az"))
+            changed = (
+                before_type != after_type
+                or engine_before != engine_after
+                or multi_az_before != multi_az_after
+                or before_exists != after_exists
+            )
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+        elif resource_type == "aws_ebs_volume":
+            before_type = before_values.get("type")
+            after_type = after_values.get("type")
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = before_values.get("size")
+            after_size = after_values.get("size")
+            before_iops = before_values.get("iops")
+            after_iops = after_values.get("iops")
+            before_throughput = before_values.get("throughput")
+            after_throughput = after_values.get("throughput")
+            changed = (
+                before_type != after_type
+                or before_size != after_size
+                or before_iops != after_iops
+                or before_throughput != after_throughput
+                or before_exists != after_exists
+            )
+        elif resource_type == "aws_nat_gateway":
+            before_type = "NAT Gateway" if before_exists else None
+            after_type = "NAT Gateway" if after_exists else None
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = before_exists != after_exists
+        elif resource_type == "aws_eip":
+            before_type = "Public IPv4 address" if before_exists else None
+            after_type = "Public IPv4 address" if after_exists else None
+            before_pool = before_values.get("public_ipv4_pool")
+            after_pool = after_values.get("public_ipv4_pool")
+            before_owned_pool = before_values.get("customer_owned_ipv4_pool")
+            after_owned_pool = after_values.get("customer_owned_ipv4_pool")
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = (
+                before_exists != after_exists
+                or before_pool != after_pool
+                or before_owned_pool != after_owned_pool
+            )
+        elif resource_type == "aws_elasticache_replication_group":
+            before_type = before_values.get("node_type")
+            after_type = after_values.get("node_type")
+            engine_before = before_values.get("engine")
+            engine_after = after_values.get("engine")
+            before_size, before_cluster_mode = _elasticache_node_count(before_values)
+            after_size, after_cluster_mode = _elasticache_node_count(after_values)
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            multi_az_before = multi_az_after = None
+            changed = (
+                before_type != after_type
+                or engine_before != engine_after
+                or before_size != after_size
+                or before_cluster_mode != after_cluster_mode
+                or before_exists != after_exists
+            )
+        elif resource_type == "aws_ecs_task_definition":
+            before_cpu = _ecs_cpu_units(before_values.get("cpu"))
+            after_cpu = _ecs_cpu_units(after_values.get("cpu"))
+            before_memory = _ecs_memory_mib(before_values.get("memory"))
+            after_memory = _ecs_memory_mib(after_values.get("memory"))
+            before_arch = _ecs_architecture(before_values.get("runtime_platform"))
+            after_arch = _ecs_architecture(after_values.get("runtime_platform"))
+            before_type = f"{before_cpu or 'unknown'} CPU"
+            after_type = f"{after_cpu or 'unknown'} CPU"
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = before_memory
+            after_size = after_memory
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = (
+                before_cpu != after_cpu
+                or before_memory != after_memory
+                or before_arch != after_arch
+                or before_exists != after_exists
+            )
+        elif resource_type == "aws_ecs_service":
+            before_count = _ecs_desired_count(before_values.get("desired_count"))
+            after_count = _ecs_desired_count(after_values.get("desired_count"))
+            before_task = before_values.get("task_definition")
+            after_task = after_values.get("task_definition")
+            before_launch = str(before_values.get("launch_type") or "FARGATE").upper()
+            after_launch = str(after_values.get("launch_type") or "FARGATE").upper()
+            before_type = f"{before_count or 'unknown'} tasks"
+            after_type = f"{after_count or 'unknown'} tasks"
+            engine_before = before_launch
+            engine_after = after_launch
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = (
+                before_count != after_count
+                or before_task != after_task
+                or before_launch != after_launch
+                or before_exists != after_exists
+            )
+        else:
+            return None
+
+        if not changed:
+            return None
+
+        before_label = str(before_type) if before_type else ("<absent>" if not before_exists else "unknown")
+        after_label = str(after_type) if after_type else ("<absent>" if not after_exists else "unknown")
+        if resource_type == "aws_db_instance":
+            details = (
+                f"DB class {before_label} -> {after_label}; "
+                f"engine {engine_before or 'unknown'} -> {engine_after or 'unknown'}; "
+                f"Multi-AZ {multi_az_before} -> {multi_az_after}"
+            )
+        elif resource_type == "aws_ebs_volume":
+            details = (
+                f"EBS {before_label} {before_size or 'unknown'} GiB -> "
+                f"{after_label} {after_size or 'unknown'} GiB"
+            )
+        elif resource_type == "aws_nat_gateway":
+            details = f"NAT Gateway {before_label} -> {after_label}"
+        elif resource_type == "aws_eip":
+            details = f"Public IPv4 address {before_label} -> {after_label}"
+        elif resource_type == "aws_elasticache_replication_group":
+            details = (
+                f"ElastiCache {engine_before or 'unknown'} nodes "
+                f"{before_label} x {before_size or 'unknown'} -> "
+                f"{after_label} x {after_size or 'unknown'}"
+            )
+        elif resource_type == "aws_ecs_task_definition":
+            details = (
+                f"ECS Fargate task {_ecs_details(before_values)} -> "
+                f"{_ecs_details(after_values)}"
+            )
+        elif resource_type == "aws_ecs_service":
+            details = (
+                f"ECS {engine_before or 'unknown'} service "
+                f"{before_count or 'unknown'} -> "
+                f"{after_count or 'unknown'} tasks"
+            )
+        else:
+            details = f"instance type {before_label} -> {after_label}"
+        meta = {
+            "plan_change": True,
+            "plan_address": address,
+            "plan_actions": actions,
+            "before_instance_type": before_type,
+            "after_instance_type": after_type,
+            "before_exists": before_exists,
+            "after_exists": after_exists,
+            "engine_before": engine_before,
+            "engine_after": engine_after,
+            "multi_az_before": multi_az_before,
+            "multi_az_after": multi_az_after,
+            "before_volume_type": before_type if resource_type == "aws_ebs_volume" else None,
+            "after_volume_type": after_type if resource_type == "aws_ebs_volume" else None,
+            "before_size_gib": before_size,
+            "after_size_gib": after_size,
+            "before_iops": before_iops,
+            "after_iops": after_iops,
+            "before_throughput": before_throughput,
+            "after_throughput": after_throughput,
+            "before_cache_node_type": (
+                before_type
+                if resource_type == "aws_elasticache_replication_group"
+                else None
+            ),
+            "after_cache_node_type": (
+                after_type
+                if resource_type == "aws_elasticache_replication_group"
+                else None
+            ),
+            "before_cache_node_count": (
+                before_size
+                if resource_type == "aws_elasticache_replication_group"
+                else None
+            ),
+            "after_cache_node_count": (
+                after_size
+                if resource_type == "aws_elasticache_replication_group"
+                else None
+            ),
+            "before_cluster_mode_enabled": (
+                before_cluster_mode
+                if resource_type == "aws_elasticache_replication_group"
+                else None
+            ),
+            "after_cluster_mode_enabled": (
+                after_cluster_mode
+                if resource_type == "aws_elasticache_replication_group"
+                else None
+            ),
+            "before_ecs_cpu_units": (
+                _ecs_cpu_units(before_values.get("cpu"))
+                if resource_type == "aws_ecs_task_definition"
+                else None
+            ),
+            "after_ecs_cpu_units": (
+                _ecs_cpu_units(after_values.get("cpu"))
+                if resource_type == "aws_ecs_task_definition"
+                else None
+            ),
+            "before_ecs_memory_mib": (
+                _ecs_memory_mib(before_values.get("memory"))
+                if resource_type == "aws_ecs_task_definition"
+                else None
+            ),
+            "after_ecs_memory_mib": (
+                _ecs_memory_mib(after_values.get("memory"))
+                if resource_type == "aws_ecs_task_definition"
+                else None
+            ),
+            "before_ecs_architecture": (
+                _ecs_architecture(before_values.get("runtime_platform"))
+                if resource_type == "aws_ecs_task_definition"
+                else None
+            ),
+            "after_ecs_architecture": (
+                _ecs_architecture(after_values.get("runtime_platform"))
+                if resource_type == "aws_ecs_task_definition"
+                else None
+            ),
+            "before_ecs_desired_count": (
+                before_count
+                if resource_type == "aws_ecs_service"
+                else None
+            ),
+            "after_ecs_desired_count": (
+                after_count
+                if resource_type == "aws_ecs_service"
+                else None
+            ),
+            "before_ecs_launch_type": (
+                engine_before
+                if resource_type == "aws_ecs_service"
+                else None
+            ),
+            "after_ecs_launch_type": (
+                engine_after
+                if resource_type == "aws_ecs_service"
+                else None
+            ),
+            "before_ecs_task_definition": (
+                before_task
+                if resource_type == "aws_ecs_service"
+                else None
+            ),
+            "after_ecs_task_definition": (
+                after_task
+                if resource_type == "aws_ecs_service"
+                else None
+            ),
+            "before_public_ipv4_pool": (
+                before_values.get("public_ipv4_pool")
+                if resource_type == "aws_eip"
+                else None
+            ),
+            "after_public_ipv4_pool": (
+                after_values.get("public_ipv4_pool")
+                if resource_type == "aws_eip"
+                else None
+            ),
+            "before_customer_owned_ipv4_pool": (
+                before_values.get("customer_owned_ipv4_pool")
+                if resource_type == "aws_eip"
+                else None
+            ),
+            "after_customer_owned_ipv4_pool": (
+                after_values.get("customer_owned_ipv4_pool")
+                if resource_type == "aws_eip"
+                else None
+            ),
+        }
+        evidence = f"{address}; actions={','.join(actions)}; {details}"
+        if resource_type == "aws_ebs_volume":
+            cost_scope = "EBS storage component only"
+            assumptions = [
+                "EBS gp2/gp3 storage pricing; size is in GiB and billed per GB-month.",
+                "gp3 estimate requires known IOPS and throughput at or below included baselines.",
+                "Snapshot, provisioned IOPS, throughput add-ons, taxes, and discounts are excluded.",
+            ]
+        elif resource_type == "aws_nat_gateway":
+            cost_scope = "fixed hourly component only"
+            assumptions = [
+                "Assumes 730 running hours per month.",
+                "NAT data processing, cross-AZ transfer, taxes, and discounts are excluded; public IPv4 addresses are priced separately when represented in the plan.",
+            ]
+        elif resource_type == "aws_eip":
+            cost_scope = "one AWS-owned public IPv4 address only"
+            assumptions = [
+                "Assumes 730 address-hours per month.",
+                "Uses the regional AWS Price List rate for in-use or idle public IPv4 addresses.",
+                "Customer-owned IPv4 addresses are not charged; custom address pools without a matching catalog rate remain unknown.",
+            ]
+        elif resource_type == "aws_elasticache_replication_group":
+            cost_scope = "known cache node-hours only"
+            assumptions = [
+                "Assumes 730 running hours per month for each planned cache node.",
+                "Cluster mode uses its planned shard and replica count; unknown node counts are not estimated.",
+                "Backups, data transfer, taxes, and discounts are excluded.",
+            ]
+        elif resource_type == "aws_ecs_task_definition":
+            cost_scope = "one Linux Fargate task's CPU and memory only"
+            assumptions = [
+                "Assumes 730 running hours per month for one task.",
+                "Task desired count, service uptime, autoscaling, ephemeral storage, and Windows licensing are excluded.",
+                "x86 and ARM CPU/memory rates differ; unsupported OS families are left unknown.",
+            ]
+        elif resource_type == "aws_ecs_service":
+            cost_scope = "known Fargate service desired task count only"
+            assumptions = [
+                "Fargate task CPU/memory must be resolvable from a task definition in the plan.",
+                "Assumes 730 running hours per month for every desired task.",
+                "Autoscaling, task stops, deployment overlap, ephemeral storage, and Windows licensing are excluded.",
+            ]
+        else:
+            cost_scope = "instance compute only"
+            assumptions = [
+                "On-Demand instance pricing; actual purchase options and discounts may differ.",
+                "730 hours per month; storage, networking, and usage-based charges are excluded.",
+            ]
+        return Finding(
+            category=Category.COST_CHANGE,
+            severity=Severity.INFO,
+            title=f"Planned price change for '{address}'",
+            description=(
+                f"The plan changes {details}. Price comparison covers the {cost_scope}; "
+                "unavailable prices are left blank."
+            ),
+            file=file,
+            resource_type=resource_type,
+            resource_name=address,
+            recommendation=(
+                "Compare this plan's price delta with workload requirements; the estimate "
+                "does not include storage, networking, discounts, or utilization."
+            ),
+            evidence=evidence,
+            assumptions=assumptions,
+            meta=meta,
+        )
+
+
+def _known_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in {"true", "false"}:
+        return value.lower() == "true"
+    return None
+
+
+def _elasticache_node_count(values: dict) -> tuple[int | None, bool]:
+    cluster_mode = values.get("cluster_mode")
+    if isinstance(cluster_mode, dict):
+        cluster_blocks = [cluster_mode]
+    elif isinstance(cluster_mode, list):
+        cluster_blocks = [block for block in cluster_mode if isinstance(block, dict)]
+    else:
+        cluster_blocks = []
+    cluster_mode_enabled = bool(cluster_blocks) or values.get("cluster_mode_enabled") is True
+
+    if cluster_mode_enabled:
+        block = cluster_blocks[0] if cluster_blocks else {}
+        try:
+            node_groups = int(block["num_node_groups"])
+            replicas_per_group = int(block["replicas_per_node_group"])
+        except (KeyError, TypeError, ValueError):
+            return None, True
+        if node_groups <= 0 or replicas_per_group < 0:
+            return None, True
+        return node_groups * (replicas_per_group + 1), True
+
+    raw_count = values.get("number_cache_clusters", values.get("num_cache_clusters"))
+    try:
+        node_count = int(raw_count)
+    except (TypeError, ValueError):
+        return None, False
+    return (node_count, False) if node_count > 0 else (None, False)
+
+
+def _ecs_cpu_units(raw_value: Any) -> int | None:
+    try:
+        value = int(_scalar(raw_value))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _ecs_memory_mib(raw_value: Any) -> int | None:
+    try:
+        value = int(_scalar(raw_value))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _ecs_desired_count(raw_value: Any) -> int | None:
+    try:
+        value = int(_scalar(raw_value))
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
+
+
+def _ecs_architecture(runtime_platform: Any) -> str:
+    platform = runtime_platform
+    if isinstance(platform, list):
+        platform = next(
+            (item for item in platform if isinstance(item, dict)),
+            {},
+        )
+    if not isinstance(platform, dict):
+        return "X86_64"
+    cpu_architecture = str(
+        platform.get("cpu_architecture", platform.get("cpuArchitecture", ""))
+    ).upper()
+    return "ARM64" if cpu_architecture in {"ARM64", "ARM"} else "X86_64"
+
+
+def _ecs_details(values: dict) -> str:
+    cpu = _ecs_cpu_units(values.get("cpu"))
+    memory = _ecs_memory_mib(values.get("memory"))
+    architecture = _ecs_architecture(values.get("runtime_platform"))
+    cpu_text = f"{cpu or 'unknown'} units"
+    memory_text = f"{memory or 'unknown'} MiB"
+    return f"{architecture} {cpu_text} / {memory_text}"
