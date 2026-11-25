@@ -13,7 +13,7 @@
 # Security features:
 # - Read-only workspace mount (never modifies your source code)
 # - Runs as unprivileged user (never root)
-# - No data exfiltration (optional AWS Pricing API only)
+# - Source files stay local; optional pricing requests download public catalogs or query AWS
 # - Perfect for CI/CD pipelines and untrusted environments
 
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
@@ -36,8 +36,10 @@ RUN uv sync --frozen --no-dev
 
 # Run as an unprivileged user; never as root.
 RUN useradd -m -u 1001 omc \
- && mkdir -p /workspace \
+ && mkdir -p /workspace /home/omc/.cache \
+ && chown omc:omc /home/omc/.cache \
  && chown -R omc:omc /app
+ENV XDG_CACHE_HOME=/home/omc/.cache
 USER omc
 WORKDIR /workspace
 

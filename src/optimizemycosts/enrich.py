@@ -6,8 +6,11 @@ spend or workload utilization. Unknown prices remain unset.
 
 from __future__ import annotations
 
+import re
+
 from optimizemycosts.models import Category, Currency, Finding
 from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
+from optimizemycosts.scanner.terraform import _redshift_node_count
 
 
 def _monthly_plan_price(
@@ -58,6 +61,23 @@ def _monthly_plan_price(
             ),
             None,
             730,
+        )
+
+    if resource_type == "aws_redshift_cluster":
+        node_type = values.get("node_type")
+        node_count = _redshift_node_count(values)
+        if (
+            not isinstance(node_type, str)
+            or not re.fullmatch(r"[a-z0-9]+\.[a-z0-9]+", node_type)
+            or node_count is None
+        ):
+            return None, None, None
+        quote = pricing.redshift_node_hourly_quote(node_type, region)
+        quantity = 730 * node_count
+        return (
+            round(quote.amount * quantity, 2) if quote and quote.currency == "USD" else None,
+            quote,
+            quantity,
         )
 
     if resource_type == "aws_elasticache_replication_group":
@@ -138,6 +158,18 @@ def _monthly_plan_price(
                 730,
             )
 
+    if resource_type == "aws_lb":
+        lb_type = values.get("load_balancer_type")
+        quote_method = getattr(pricing, "load_balancer_hourly_quote", None)
+        if lb_type not in ("application", "network") or not callable(quote_method):
+            return None, None, None
+        quote = quote_method(lb_type, region)
+        return (
+            round(quote.amount * 730, 2) if quote and quote.currency == "USD" else None,
+            quote,
+            730,
+        )
+
     if resource_type == "aws_eip":
         if values.get("customer_owned_ipv4_pool"):
             return 0.0, None, 730
@@ -190,9 +222,17 @@ def _record_plan_pricing(
     before_quantity: int | None,
     after_quantity: int | None,
 ) -> None:
+    quote_dates = {
+        quote.catalog_publication_date
+        for quote in (before_quote, after_quote)
+        if quote is not None and quote.catalog_publication_date
+    }
     finding.meta["catalog_pricing"] = {
         "source": getattr(pricing, "source_name", "AWS Price List Query API"),
-        "catalog_publication_date": getattr(pricing, "catalog_published_at", None),
+        "catalog_publication_date": (
+            next(iter(quote_dates)) if len(quote_dates) == 1
+            else getattr(pricing, "catalog_published_at", None) if not quote_dates else None
+        ),
         "region": region,
         "queried_at": (
             checked_at.isoformat()
@@ -381,6 +421,11 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
             elif f.resource_type == "aws_nat_gateway":
                 before_values = {} if before_exists else None
                 after_values = {} if after_exists else None
+            elif f.resource_type == "aws_lb":
+                if before_values is not None:
+                    before_values["load_balancer_type"] = f.meta.get("before_lb_type")
+                if after_values is not None:
+                    after_values["load_balancer_type"] = f.meta.get("after_lb_type")
             elif f.resource_type == "aws_elasticache_replication_group":
                 if before_values is not None:
                     before_values.update(
@@ -408,6 +453,11 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             ),
                         }
                     )
+            elif f.resource_type == "aws_redshift_cluster":
+                if before_values is not None:
+                    before_values.update(f.meta["before_redshift_values"])
+                if after_values is not None:
+                    after_values.update(f.meta["after_redshift_values"])
             elif f.resource_type == "aws_ecs_task_definition":
                 if before_values is not None:
                     before_values.update(

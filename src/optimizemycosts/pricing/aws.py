@@ -22,6 +22,7 @@ import boto3
 import httpx
 
 from optimizemycosts.config import DEFAULT_REGION, PRICING_REGION
+from optimizemycosts.pricing.catalog_builder import _product_kind
 
 RDS_ENGINE_NAMES = {
     "mysql": "MySQL",
@@ -37,7 +38,7 @@ ELASTICACHE_ENGINE_NAMES = {
 PRICE_CACHE_TTL = timedelta(hours=1)
 PRICE_CACHE_MAX_ENTRIES = 512
 PUBLIC_CATALOG_URL = (
-    "https://raw.githubusercontent.com/optimizemycosts/optimizemycosts/master/"
+    "https://raw.githubusercontent.com/kaanthealien/optimizemycosts/main/"
     "src/optimizemycosts/data/aws-price-catalog.json.gz"
 )
 PUBLIC_CATALOG_CACHE_TTL = timedelta(hours=24)
@@ -145,6 +146,13 @@ class AWSPricing:
                     product_attributes = product.get("product", {}).get(
                         "attributes", {}
                     )
+                    if service_code == "AmazonRedshift":
+                        requested_region = next(
+                            (item["Value"] for item in filters if item["Field"] == "regionCode"),
+                            self.region,
+                        )
+                        if _product_kind(product.get("product", {}), requested_region) != "redshift_node":
+                            continue
                     if (
                         service_code == "AmazonElastiCache"
                         and "extendedsupport"
@@ -160,6 +168,8 @@ class AWSPricing:
                             if unit not in units:
                                 continue
                             if dimension.get("beginRange", "0") != "0":
+                                continue
+                            if service_code == "AmazonRedshift" and dimension.get("endRange") != "Inf":
                                 continue
                             description = str(dimension.get("description", ""))
                             if "unused capacity reservation" in description.lower():
@@ -264,6 +274,22 @@ class AWSPricing:
                 {"Field": "regionCode", "Value": region},
                 {"Field": "deploymentOption", "Value": deployment},
                 {"Field": "databaseEngine", "Value": database_engine},
+            ],
+            units=("Hrs",),
+        )
+
+    def redshift_node_hourly_quote(
+        self, node_type: str, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        """Return a provisioned Redshift compute-node On-Demand hourly rate."""
+        return self._catalog_price(
+            "AmazonRedshift",
+            [
+                {"Field": "regionCode", "Value": region or self.region},
+                {"Field": "instanceType", "Value": node_type},
+                {"Field": "productFamily", "Value": "Compute Instance"},
+                {"Field": "locationType", "Value": "AWS Region"},
+                {"Field": "operation", "Value": "RunComputeNode:0001"},
             ],
             units=("Hrs",),
         )
@@ -514,6 +540,25 @@ class AWSPricing:
             units=("Hrs",),
         )
 
+    def load_balancer_hourly_quote(
+        self, load_balancer_type: str, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        labels = {"application": "Application", "network": "Network"}
+        label = labels.get(load_balancer_type)
+        if label is None:
+            return None
+        return self._catalog_price(
+            "AWSELB",
+            [
+                {"Field": "regionCode", "Value": region or self.region},
+                {"Field": "productFamily", "Value": f"Load Balancer-{label}"},
+                {"Field": "locationType", "Value": "AWS Region"},
+                {"Field": "operation", "Value": f"LoadBalancing:{label}"},
+                {"Field": "groupDescription", "Value": f"LoadBalancer hourly usage by {label} Load Balancer"},
+            ],
+            units=("Hrs",),
+        )
+
     def public_ipv4_hourly_quote(
         self, region: Optional[str] = None
     ) -> Optional[CatalogPrice]:
@@ -547,6 +592,7 @@ class PublicCatalogPricing(AWSPricing):
         *,
         catalog_url: str = PUBLIC_CATALOG_URL,
         cache_dir: Optional[Path] = None,
+        offline: bool = False,
     ) -> None:
         super().__init__(region=region)
         self.source_name = type(self).source_name
@@ -561,6 +607,7 @@ class PublicCatalogPricing(AWSPricing):
         )
         self.cache_path = cache_root / "optimizemycosts" / "aws-price-catalog.json.gz"
         self._catalog: Optional[dict] = None
+        self.offline = offline
 
     def _read_catalog(self, compressed: bytes) -> dict:
         try:
@@ -585,6 +632,30 @@ class PublicCatalogPricing(AWSPricing):
 
     def _load_catalog(self) -> bool:
         if self._catalog is not None:
+            return True
+
+        if self.offline:
+            try:
+                compressed = (
+                    files("optimizemycosts")
+                    .joinpath("data/aws-price-catalog.json.gz")
+                    .read_bytes()
+                )
+                if not self._checksum_matches(compressed):
+                    raise ValueError("Bundled public AWS price catalog checksum mismatch.")
+                catalog = self._read_catalog(compressed)
+                checked_at = datetime.fromisoformat(
+                    catalog["generated_at"].replace("Z", "+00:00")
+                )
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                self.pricing_errors.add("PublicCatalog")
+                return False
+            if self.region not in catalog["source_publication_dates"]:
+                self.pricing_errors.add("PublicCatalogRegion")
+                return False
+            self._catalog = catalog
+            self.pricing_checked_at = checked_at
+            self.catalog_published_at = catalog["source_publication_dates"][self.region]
             return True
 
         cached_catalog = None
@@ -682,6 +753,37 @@ class PublicCatalogPricing(AWSPricing):
     def available(self) -> bool:
         return self._load_catalog()
 
+    def load_balancer_hourly_quote(
+        self, load_balancer_type: str, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        families = {
+            "application": "Load Balancer-Application",
+            "network": "Load Balancer-Network",
+        }
+        family = families.get(load_balancer_type)
+        if family is None:
+            return None
+        return self._catalog_price(
+            "AWSELB",
+            [
+                {"Field": "regionCode", "Value": region or self.region},
+                {"Field": "productFamily", "Value": family},
+            ],
+            units=("Hrs",),
+        )
+
+    def eks_standard_cluster_hourly_quote(
+        self, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        return self._catalog_price(
+            "AmazonEKS",
+            [
+                {"Field": "regionCode", "Value": region or self.region},
+                {"Field": "productFamily", "Value": "Compute"},
+            ],
+            units=("Hrs",),
+        )
+
     def fargate_hourly_quote(
         self,
         cpu_units: int,
@@ -691,6 +793,18 @@ class PublicCatalogPricing(AWSPricing):
     ) -> Optional[CatalogPrice]:
         if not self._load_catalog() or self._catalog is None:
             return None
+        return self._fargate_catalog_quote(
+            self._catalog, cpu_units, memory_mib, architecture, region
+        )
+
+    def _fargate_catalog_quote(
+        self,
+        catalog: dict,
+        cpu_units: int,
+        memory_mib: int,
+        architecture: str,
+        region: Optional[str],
+    ) -> Optional[CatalogPrice]:
         if cpu_units <= 0 or memory_mib <= 0:
             return None
         normalized_architecture = architecture.upper()
@@ -700,7 +814,7 @@ class PublicCatalogPricing(AWSPricing):
         kind_prefix = "fargate_arm" if normalized_architecture == "ARM64" else "fargate_x86"
         cpu_rows = []
         memory_rows = []
-        for row in self._catalog["prices"]:
+        for row in catalog["prices"]:
             if not isinstance(row, dict):
                 continue
             if row.get("regionCode") is not None:
@@ -751,7 +865,16 @@ class PublicCatalogPricing(AWSPricing):
     ) -> Optional[CatalogPrice]:
         if not self._load_catalog() or self._catalog is None:
             return None
+        return self._find_catalog_price(self._catalog, service_code, filters, units=units)
 
+    def _find_catalog_price(
+        self,
+        catalog: dict,
+        service_code: str,
+        filters: list[dict[str, str]],
+        *,
+        units: tuple[str, ...],
+    ) -> Optional[CatalogPrice]:
         kind_by_service = {
             "AmazonEC2": {
                 "Compute Instance": "ec2_instance",
@@ -761,6 +884,12 @@ class PublicCatalogPricing(AWSPricing):
             "AmazonRDS": {"Database Instance": "rds_instance"},
             "AmazonElastiCache": {"Cache Instance": "elasticache_instance"},
             "AmazonECS": {"Compute": "fargate"},
+            "AWSELB": {
+                "Load Balancer-Application": "alb_hourly",
+                "Load Balancer-Network": "nlb_hourly",
+            },
+            "AmazonEKS": {"Compute": "eks_standard_cluster"},
+            "AmazonRedshift": {"Compute Instance": "redshift_node"},
         }
         family_filter = next(
             (item["Value"] for item in filters if item["Field"] == "productFamily"),
@@ -781,7 +910,7 @@ class PublicCatalogPricing(AWSPricing):
             return None
 
         candidates: list[CatalogPrice] = []
-        for row in self._catalog["prices"]:
+        for row in catalog["prices"]:
             if not isinstance(row, dict) or row.get("kind") != expected_kind:
                 continue
             if row.get("unit") not in units or row.get("currency") != "USD":
@@ -808,7 +937,7 @@ class PublicCatalogPricing(AWSPricing):
                     description=str(row.get("description", "")),
                     sku=str(row.get("sku", "")),
                     source=self.source_name,
-                    catalog_publication_date=self.catalog_published_at,
+                    catalog_publication_date=row.get("source_publication_date") or self.catalog_published_at,
                 )
             )
 

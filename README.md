@@ -149,6 +149,29 @@ See [examples/github-actions-usage.yml](./examples/github-actions-usage.yml) for
 
 ## Scan source code
 
+For an initial cost inventory without a Terraform plan:
+
+```bash
+uv run optimizemycosts estimate examples/ --offline --json
+```
+
+`estimate` reads only `.tf` files in the specified root directory. It currently
+prices the EC2 Linux shared-tenancy On-Demand compute and NAT Gateway fixed-hour
+components, plus RDS instance, EBS storage, and regional ALB/NLB fixed-hour
+components, for literal resources and counts. EKS standard-support cluster
+hours are shown as a scenario, not a determination of the cluster's current
+support status. Redshift provisioned single-AZ compute-node hours are partial;
+the node type, cluster type, `multi_az = false`, and multi-node count must be
+literal. Snapshot restores and explicit resource regions are not resolved.
+RDS requires a literal supported engine, class, and `multi_az`;
+gp3 requires explicit baseline IOPS and throughput. An `aws_lb` must specify a literal `load_balancer_type`
+of `application` or `network`. All other AWS resources, dynamic
+counts, expressions, and explicit resource providers are reported as unknown;
+dedicated or unresolved EC2 tenancy, EC2 instance market options, and EKS
+Outposts clusters are also unknown. Module calls are not evaluated. The selected `--region` is an assumption, not
+a resolved provider region. Even priced resources are partial: storage,
+traffic, and other charges may be missing. It does not produce a total.
+
 Scan a project for supported Terraform, Docker, and application-code findings:
 
 ```bash
@@ -183,11 +206,13 @@ AWS credentials:
 |---|---|
 | `aws_instance` | Linux/Shared On-Demand compute; selected Graviton alternatives |
 | `aws_db_instance` | Supported MySQL, PostgreSQL, and MariaDB On-Demand instance rates |
+| `aws_redshift_cluster` | Single-AZ provisioned compute node-hours; managed storage, snapshots, and concurrency scaling are unknown |
 | `aws_elasticache_replication_group` | Redis, Memcached, and Valkey node-hours |
 | `aws_ecs_service` | Linux Fargate CPU and memory × planned desired count |
 | `aws_ecs_task_definition` | No direct charge; task CPU and memory inform linked service estimates |
 | `aws_ebs_volume` and inline EC2 volumes | gp2/gp3 storage |
 | `aws_nat_gateway` | Fixed hourly component; data processing is not estimated |
+| `aws_lb` | Regional ALB/NLB fixed hourly component; capacity units and related usage are unknown |
 | `aws_eip` | AWS-owned public IPv4 hourly charge; BYOIP and custom pools are not guessed |
 | `aws_cloudwatch_log_group` | Flagged as usage-based and unknown without log volume |
 | VPC, subnet, route, security group, internet gateway, ECS cluster, IAM, and selected supporting resources | Direct resource charge is reported as none; related service and usage charges remain separate |
@@ -195,13 +220,202 @@ AWS credentials:
 This is a partial coverage list, not a claim that every AWS resource or cost
 dimension is supported. Unsupported resources are reported explicitly.
 
+## Explore AWS offers on demand
+
+The generic catalog discovers offer codes and locations from the current AWS
+public indexes, without an AWS account or API key. It downloads and indexes
+only the requested offer/location, not every AWS service. For example:
+
+```bash
+uv run optimizemycosts catalog services --search "Quick Sight"
+uv run optimizemycosts catalog regions AmazonQuickSight
+uv run optimizemycosts catalog prices AmazonQuickSight --region eu-central-1 --limit 5
+uv run optimizemycosts catalog inventory ./terraform --region eu-central-1 --fetch
+uv run optimizemycosts catalog inventory plan.json --plan --region eu-central-1 --fetch
+```
+
+`prices` returns raw AWS products and their price terms, including pricing
+tiers; it is **not** a monthly cost estimate. Use `--sku`, `--product-family`,
+repeatable `--attribute KEY=VALUE`, `--limit`, and `--offset` to narrow results.
+AWS offer codes are not necessarily service names, and not every offer has
+pricing in every location. Discovering an offer does not mean Terraform cost
+or recommendation models exist for it.
+
+`inventory` scans root `.tf` resources or, with `--plan`, managed resources in
+one Terraform/Terragrunt plan JSON, including module addresses. It reports
+name-based candidates as **unverified**; `--map aws_type=OfferCode` overrides
+one mapping. `--fetch` explicitly downloads unique candidates and reports
+individual failures with a nonzero exit code. HCL module calls, provider regions,
+and dynamic resource counts are not resolved; plan provider aliases are not
+resolved either. The specified region is an assumption when no resource
+region is known. Unknown or changing resource regions are skipped.
+
+The compressed SQLite catalog is stored under
+`${XDG_CACHE_HOME:-~/.cache}/optimizemycosts/offer-catalog-v2/`, separately
+for each offer/location. Indexes and offers are cached for 24 hours;
+`--offline` uses existing entries only and warns when stale. Refresh failures
+may fall back to stale data with a warning. A first download also needs disk
+space for the entire temporary AWS JSON and the SQLite index; downloads above
+2 GiB are rejected. Docker requires a persistent cache volume writable by
+container UID 1001 to reuse entries. Existing `aws-regional` cost models can
+reuse a compatible generic cache, but other raw offers remain unmodeled.
+Weekly CI refreshes the bundled supported prices, not the entire lazy catalog;
+the latter refreshes when requested.
+
+### Build an offline offer catalog
+
+Preload selected offers and locations, or explicitly select every offer and
+its published locations:
+
+```bash
+uv run optimizemycosts catalog preload \
+  --service AmazonQuickSight --service AmazonS3 --region eu-central-1
+uv run optimizemycosts catalog preload --all-services --all-regions
+uv run optimizemycosts catalog prices AmazonQuickSight --region eu-central-1 --offline
+```
+
+Preloading downloads public AWS files without credentials. It does not read or
+send Terraform code or plans. Subsequent `--offline` catalog queries and
+`--pricing-source aws-regional --offline` estimates use locally available
+entries; estimates remain limited to the supported models above. A full preload
+can require substantial bandwidth, time and disk space; its actual size depends
+on AWS data. Each offer has a default 2 GiB download limit, configurable with
+`--max-offer-gib`. During indexing both temporary JSON and the SQLite database
+need disk space.
+
+Preload refreshes the service and region indexes, validates versioned URLs and
+reuses unchanged SQLite files. Run it again to resume an interrupted run or
+refresh changed versions. Downloads are sequential, with limited retries.
+Progress goes to stderr; JSON results and per-location failures go to stdout.
+Failures or explicitly selected locations not listed for a service return a
+nonzero exit code; previously completed entries remain usable. Stale data is
+not reported as a successful refresh. Check the result before assuming a
+full catalog was built.
+
+The scope is the regional offer files published by AWS's public offer indexes.
+Products and term types within those files are retained, but separate Savings
+Plans price lists, account-specific prices and other data outside those offers
+are not included. AWS might not publish every service/location combination.
+The existing weekly workflow does not download this full catalog; schedule the
+preload command on a machine with persistent storage if periodic updates are
+needed. SQLite files can be reused across Docker runs through a writable volume
+owned by container UID 1001.
+
+### Local SQLite distribution prototype
+
+The producer downloads AWS JSON and converts it to SQLite once. Export already
+cached entries and serve only the export directory locally:
+
+```bash
+uv run optimizemycosts catalog preload --service AmazonEC2 --region eu-central-1
+uv run optimizemycosts catalog export "$HOME/omc-catalog-export"
+python -m http.server 8765 --bind 127.0.0.1 --directory "$HOME/omc-catalog-export"
+```
+
+From another terminal the client downloads only the SQLite shard needed for a
+supported estimate:
+
+```bash
+uv run optimizemycosts estimate ./terraform --pricing-source distributed \
+  --catalog-url http://127.0.0.1:8765 --json
+uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
+  --catalog-url http://127.0.0.1:8765 --json
+uv run optimizemycosts catalog prices AmazonEC2 --region eu-central-1 \
+  --catalog-url http://127.0.0.1:8765 --limit 1
+```
+
+`OPTIMIZEMYCOSTS_CATALOG_URL` can be used instead of `--catalog-url`. The
+client sends neither Terraform code nor plan JSON and does not download raw
+AWS JSON; the catalog server can see the requested shard hash and client IP.
+Downloaded shards can be used with `--offline` and the same URL. Missing or
+corrupt shards result in unknown prices, never a silent AWS fallback. Resource
+mappings and calculations remain limited to existing supported models.
+
+Export includes only source cache entries that already exist; it does not
+assert full AWS coverage. To refresh, run `preload` and then `export` again to
+the same directory. Previous content-addressed shards remain for existing
+clients; automatic cleanup is not implemented. Manifests are cached for 24
+hours; shards are checked using SHA-256 and SQLite metadata, with a 2 GiB
+per-shard limit. Hashes verify agreement with the manifest, not authenticity:
+the manifest is not signed. Only HTTPS or localhost HTTP URLs are accepted.
+This is a local prototype; public hosting and scheduled weekly publication
+are not configured.
+
+#### Persistent catalog with Docker
+
+Build the local image and preload EC2 and RDS for one location:
+
+```bash
+docker build -t optimizemycosts:catalog-local .
+docker run --rm \
+  --mount type=volume,source=optimizemycosts-aws-catalog,target=/home/omc/.cache \
+  optimizemycosts:catalog-local \
+  catalog preload --service AmazonEC2 --service AmazonRDS --region us-east-1
+```
+
+Docker creates a new volume automatically. The image prepares the cache
+directory for container UID 1001; check write permissions if using an existing
+volume. Mount the same volume in subsequent runs:
+
+```bash
+docker run --rm --network none \
+  --mount type=volume,source=optimizemycosts-aws-catalog,target=/home/omc/.cache,readonly \
+  optimizemycosts:catalog-local \
+  catalog prices AmazonEC2 --region us-east-1 --limit 1 --offline
+```
+
+`--network none` disables all network access for this query. The volume survives
+container removal and image rebuilds; `docker volume rm` deletes its data.
+To preload every offer/location, replace the first command's `catalog preload`
+arguments with `--all-services --all-regions`. This is a large download; the
+complete catalog is not prepackaged in the image.
+
 ## Pricing sources and estimate limits
 
 - `--pricing-source public` uses the bundled catalog, refreshes it from the
   public catalog over HTTPS when needed, and caches it locally for 24 hours.
-  No AWS account credentials are required.
+  This is the default and no AWS account credentials are required.
+- `--pricing-source aws-regional` is an opt-in source for `estimate`, `scan`,
+  and `scan-plan`. It downloads the official public AWS offer file only when a
+  supported price is requested, for that service and region. The request URL
+  identifies the service and region; no AWS credentials or project code are
+  sent. Parsed supported prices are cached for 24 hours in
+  `${XDG_CACHE_HOME:-~/.cache}/optimizemycosts/regional-v1/`. A failed refresh
+  can use a stale cache with a warning; missing or unsupported prices are unknown.
+- `--offline` makes no pricing network requests: `public` uses the bundled
+  snapshot, while `aws-regional` uses only previously downloaded regional cache
+  entries. An absent regional cache is reported as unknown, not as zero.
 - `--pricing-source api` queries the authenticated AWS Price List API.
+- To use an AWS profile, select `--pricing-source api --profile <name>`.
+- `--offline` cannot be combined with `--pricing-source api`.
 - `--pricing-source none` performs a structural scan without prices.
+
+For example:
+
+```bash
+uv run optimizemycosts estimate ./terraform --region eu-central-1 \
+  --pricing-source aws-regional --json
+```
+
+The regional source currently models the same selected price components as the
+bundled catalog, not all AWS services or pricing dimensions. AWS does not offer
+every service or region in the same format. The first request downloads the
+entire regional service offer (EC2 can be hundreds of MB), temporarily stores
+it on disk, and streams its parsing; downloads over 2 GiB are rejected. Only the
+compact normalized result is retained. A container needs a writable, persisted
+cache volume to reuse it between runs. Publication dates are included per quote;
+different service offers may have different dates.
+
+Automatic public catalog refresh requires the configured URL to be publicly
+accessible; private repositories cannot serve it anonymously. Set
+`OPTIMIZEMYCOSTS_AWS_CATALOG_URL` to an accessible catalog URL if needed, or
+use `--offline` with the bundled snapshot.
+
+The [catalog workflow](./.github/workflows/update-aws-price-catalog.yml)
+refreshes supported regional prices weekly, validates the catalog and tests,
+then dispatches the Docker publication workflow. A successful dispatch starts
+a separate build; check that build for publication errors. Offline users need
+to pull the updated image to receive the new bundled snapshot.
 
 Recurring hourly components use a **730-hour month** assumption where applicable.
 Reports include available price provenance, such as SKU and catalog date.
@@ -213,8 +427,9 @@ unknown, not free.
 ## Privacy and security
 
 Local scans do not upload source code or plan JSON to OptimizeMyCosts. Public
-pricing mode requests AWS's public price catalog; API mode sends pricing queries
-to AWS using your configured credentials. The optional GitHub workflow runs
+pricing mode may download the project's catalog built from AWS public prices;
+regional mode downloads public service/region offers directly from AWS; API
+mode sends pricing queries to AWS using your configured credentials. The optional GitHub workflow runs
 inside GitHub Actions and processes plan files committed to the pull request.
 
 Treat plan JSON as potentially sensitive. Inspect and sanitize it before
