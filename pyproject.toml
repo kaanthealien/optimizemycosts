@@ -1,6 +1,6 @@
 [project]
 name = "optimizemycosts"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local, zero-trust CLI that scans IaC and AI code for cloud cost waste and privacy risks, then estimates savings."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -36,7 +36,7 @@ catalog-build = [
 optimizemycosts = "optimizemycosts.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/optimizemycosts/optimizemycosts"
+Homepage = "https://github.com/kaanthealien/optimizemycosts"
 
 [build-system]
 requires = ["hatchling"]

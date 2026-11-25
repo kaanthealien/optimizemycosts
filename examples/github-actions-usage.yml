@@ -13,6 +13,9 @@ on:
 jobs:
   cost-check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -44,6 +47,10 @@ jobs:
         with:
           script: |
             const fs = require('fs');
+            if (!fs.existsSync('cost-report.md')) {
+              core.warning('cost-report.md was not generated, skipping comment.');
+              return;
+            }
             const report = fs.readFileSync('cost-report.md', 'utf8');
             github.rest.issues.createComment({
               issue_number: context.issue.number,
