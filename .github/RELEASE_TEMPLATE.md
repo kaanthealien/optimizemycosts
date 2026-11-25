@@ -2,9 +2,11 @@
 
 > Review Terraform and Terragrunt changes for AWS cost impact before they are applied.
 
-## 🎉 First Stable Release
+## 🎉 Initial General Release (v1.0.0)
 
-This is the first production-ready release of OptimizeMyCosts, a local-first, zero-trust CLI that estimates cloud costs and catches misconfigurations early.
+This is the initial release of OptimizeMyCosts, a local-first, zero-trust CLI that estimates supported cloud costs and catches misconfigurations early.
+
+> **Note:** OptimizeMyCosts focuses on On-Demand and fixed-rate infrastructure components. Usage-dependent costs (such as data transfer, request volume) and untracked resources remain explicitly unestimated rather than assumed free.
 
 ## ✨ Highlights
 
