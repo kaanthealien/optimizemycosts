@@ -135,6 +135,91 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
     }
 
 
+def test_builder_selects_only_regional_alb_and_nlb_hourly_rates(tmp_path):
+    region = "eu-central-1"
+    offer_path = tmp_path / "AWSELB.json"
+    products = []
+    for sku, family, usage, operation, unit in [
+        ("alb", "Load Balancer-Application", "EUC1-LoadBalancerUsage", "LoadBalancing:Application", "Hrs"),
+        ("nlb", "Load Balancer-Network", "EUC1-LoadBalancerUsage", "LoadBalancing:Network", "Hrs"),
+        ("outposts", "Load Balancer-Application", "EUC1-Outposts-LoadBalancerUsage", "LoadBalancing:Application", "Hrs"),
+        ("trust-store", "Load Balancer-Network", "EUC1-TS-LoadBalancerUsage", "LoadBalancing:Network", "Hrs"),
+        ("lcu", "Load Balancer-Application", "EUC1-LCUUsage", "LoadBalancing:Application", "LCU-Hrs"),
+    ]:
+        products.append(_product(
+            sku, family,
+            {
+                "regionCode": region,
+                "usagetype": usage,
+                "operation": operation,
+                "locationType": "AWS Outposts" if sku == "outposts" else "AWS Region",
+                "groupDescription": (
+                    "TSM hourly usage by Network Load Balancer"
+                    if sku == "trust-store"
+                    else f"LoadBalancer hourly usage by {family.removeprefix('Load Balancer-')} Load Balancer"
+                ),
+            },
+            0.027, unit,
+        ))
+    _write_offer(offer_path, products)
+    output = tmp_path / "catalog.json.gz"
+    build_catalog({(region, "AWSELB"): offer_path}, output)
+
+    rows = json.loads(gzip.decompress(output.read_bytes()))["prices"]
+    assert {(row["sku"], row["kind"]) for row in rows} == {
+        ("alb", "alb_hourly"),
+        ("nlb", "nlb_hourly"),
+    }
+
+
+def test_builder_selects_unprefixed_us_east_regional_base_rate(tmp_path):
+    offer_path = tmp_path / "AWSELB.json"
+    _write_offer(offer_path, [
+        _product("base", "Load Balancer-Application", {
+            "regionCode": "us-east-1",
+            "usagetype": "LoadBalancerUsage",
+            "operation": "LoadBalancing:Application",
+            "locationType": "AWS Region",
+            "groupDescription": "LoadBalancer hourly usage by Application Load Balancer",
+        }, 0.0225, "Hrs"),
+        _product("trust", "Load Balancer-Application", {
+            "regionCode": "us-east-1",
+            "usagetype": "TS-LoadBalancerUsage",
+            "operation": "LoadBalancing:Application",
+            "locationType": "AWS Region",
+            "groupDescription": "TS hourly usage by Application Load Balancer",
+        }, 0.005, "Hrs"),
+    ])
+    output = tmp_path / "catalog.json.gz"
+    build_catalog({("us-east-1", "AWSELB"): offer_path}, output)
+    rows = json.loads(gzip.decompress(output.read_bytes()))["prices"]
+    assert [row["sku"] for row in rows] == ["base"]
+
+
+def test_builder_selects_eks_standard_region_cluster_hours_only(tmp_path):
+    region = "us-east-1"
+    offer_path = tmp_path / "AmazonEKS.json"
+    base = {
+        "regionCode": region,
+        "servicecode": "AmazonEKS",
+        "locationType": "AWS Region",
+        "operation": "CreateOperation",
+        "tiertype": "HAStandard",
+    }
+    _write_offer(offer_path, [
+        _product("standard", "Compute", {**base, "usagetype": "AmazonEKS-Hours:perCluster"}, 0.1, "Hours"),
+        _product("extended", "Compute", {**base, "usagetype": "AmazonEKS-Hours:extendedSupport", "operation": "ExtendedSupport"}, 0.5, "Hours"),
+        _product("outposts", "Compute", {**base, "usagetype": "AmazonEKS-Local-Outposts-Hours:perCluster"}, 0.1, "Hours"),
+        _product("eks-fargate", "Compute", {**base, "usagetype": "Fargate-vCPU-Hours:perCPU"}, 0.04, "hours"),
+    ])
+    output = tmp_path / "catalog.json.gz"
+    build_catalog({(region, "AmazonEKS"): offer_path}, output)
+    rows = json.loads(gzip.decompress(output.read_bytes()))["prices"]
+    assert [(row["sku"], row["kind"], row["unit"]) for row in rows] == [
+        ("standard", "eks_standard_cluster", "Hrs"),
+    ]
+
+
 def test_builder_includes_standard_elasticache_node_prices_not_extended_support(
     tmp_path,
 ):
@@ -202,6 +287,7 @@ def test_builder_extracts_fargate_x86_and_arm_cpu_memory_prices(tmp_path):
                 "x86-vcpu",
                 "Compute",
                 {
+                    "servicecode": "AmazonECS",
                     "regionCode": region,
                     "usagetype": "EUC1-Fargate-vCPU-Hours:perCPU",
                 },
@@ -212,6 +298,7 @@ def test_builder_extracts_fargate_x86_and_arm_cpu_memory_prices(tmp_path):
                 "x86-memory",
                 "Compute",
                 {
+                    "servicecode": "AmazonECS",
                     "regionCode": region,
                     "usagetype": "EUC1-Fargate-GB-Hours",
                 },
@@ -222,6 +309,7 @@ def test_builder_extracts_fargate_x86_and_arm_cpu_memory_prices(tmp_path):
                 "arm-vcpu",
                 "Compute",
                 {
+                    "servicecode": "AmazonECS",
                     "regionCode": region,
                     "usagetype": "EUC1-Fargate-ARM-vCPU-Hours:perCPU",
                     "cpuArchitecture": "ARM",
@@ -233,6 +321,7 @@ def test_builder_extracts_fargate_x86_and_arm_cpu_memory_prices(tmp_path):
                 "arm-memory",
                 "Compute",
                 {
+                    "servicecode": "AmazonECS",
                     "regionCode": region,
                     "usagetype": "EUC1-Fargate-ARM-GB-Hours",
                     "cpuArchitecture": "ARM",
@@ -298,6 +387,41 @@ def test_builder_extracts_in_use_and_idle_public_ipv4_rates(tmp_path):
         "public-ipv4-idle",
     }
     assert {row["kind"] for row in catalog["prices"]} == {"public_ipv4"}
+
+
+def test_builder_selects_only_flat_regional_redshift_compute_node_prices(tmp_path):
+    region = "eu-central-1"
+    attributes = {
+        "servicecode": "AmazonRedshift",
+        "regionCode": region,
+        "locationType": "AWS Region",
+        "instanceType": "ra3.xlplus",
+        "operation": "RunComputeNode:0001",
+        "usagetype": "EUC1-Node:ra3.xlplus",
+    }
+    products = [
+        _product("node", "Compute Instance", attributes, 1.298, "Hrs"),
+        _product("concurrency", "Compute Instance", {
+            **attributes, "usagetype": "EUC1-ConcurrencyScaling:ra3.xlplus"
+        }, 0.1, "Hrs"),
+        _product("outposts", "Compute Instance", {
+            **attributes, "locationType": "AWS Outposts"
+        }, 0.2, "Hrs"),
+        _product("tiered", "Compute Instance", attributes, 0.01, "Hrs"),
+    ]
+    for product in products:
+        sku = product["product"]["sku"]
+        dimension = product["terms"]["OnDemand"][sku][f"{sku}.term"]["priceDimensions"][f"{sku}.dimension"]
+        dimension["endRange"] = "100" if sku == "tiered" else "Inf"
+    offer_path = tmp_path / "AmazonRedshift.json"
+    _write_offer(offer_path, products)
+    output = tmp_path / "catalog.json.gz"
+    build_catalog({(region, "AmazonRedshift"): offer_path}, output)
+    rows = json.loads(gzip.decompress(output.read_bytes()))["prices"]
+    assert [(row["sku"], row["kind"], row["amount"]) for row in rows] == [
+        ("node", "redshift_node", 1.298)
+    ]
+    assert rows[0]["source_publication_date"] == "2026-11-20T03:48:50Z"
 
 
 def test_catalog_coverage_validation_rejects_missing_regional_price_kinds():

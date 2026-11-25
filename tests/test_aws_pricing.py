@@ -61,6 +61,62 @@ def test_rds_pricing_filters_engine_and_hourly_dimension(monkeypatch):
     }["databaseEngine"] == "PostgreSQL"
 
 
+def test_load_balancer_api_selects_regional_hourly_product(monkeypatch):
+    client = StubClient([_product_with_dimensions([
+        {"unit": "Hrs", "pricePerUnit": {"USD": "0.025"}},
+    ])])
+    pricing = AWSPricing(region="eu-central-1")
+    monkeypatch.setattr(pricing, "_get_client", lambda: client)
+
+    quote = pricing.load_balancer_hourly_quote("application")
+    assert quote is not None and quote.amount == 0.025
+    filters = {item["Field"]: item["Value"] for item in client.filters}
+    assert filters["regionCode"] == "eu-central-1"
+    assert filters["productFamily"] == "Load Balancer-Application"
+    assert filters["operation"] == "LoadBalancing:Application"
+    assert filters["locationType"] == "AWS Region"
+    assert filters["groupDescription"] == "LoadBalancer hourly usage by Application Load Balancer"
+    assert pricing.load_balancer_hourly_quote("gateway") is None
+
+
+def test_redshift_api_uses_only_flat_compute_node_dimensions(monkeypatch):
+    def product(sku, usage, end_range, price):
+        return json.dumps({
+            "product": {
+                "sku": sku,
+                "productFamily": "Compute Instance",
+                "attributes": {
+                    "servicecode": "AmazonRedshift",
+                    "regionCode": "eu-central-1",
+                    "locationType": "AWS Region",
+                    "instanceType": "ra3.xlplus",
+                    "operation": "RunComputeNode:0001",
+                    "usagetype": usage,
+                },
+            },
+            "terms": {"OnDemand": {"term": {"priceDimensions": {
+                "dimension": {
+                    "unit": "Hrs", "beginRange": "0", "endRange": end_range,
+                    "pricePerUnit": {"USD": price},
+                }
+            }}}},
+        })
+
+    client = StubClient([
+        product("node", "EUC1-Node:ra3.xlplus", "Inf", "1.298"),
+        product("other", "EUC1-ConcurrencyScaling:ra3.xlplus", "Inf", "0.1"),
+        product("tiered", "EUC1-Node:ra3.xlplus", "100", "0.2"),
+    ])
+    pricing = AWSPricing(region="eu-central-1")
+    monkeypatch.setattr(pricing, "_get_client", lambda: client)
+    quote = pricing.redshift_node_hourly_quote("ra3.xlplus")
+    assert quote is not None
+    assert (quote.sku, quote.amount) == ("node", 1.298)
+    filters = {item["Field"]: item["Value"] for item in client.filters}
+    assert filters["regionCode"] == "eu-central-1"
+    assert filters["operation"] == "RunComputeNode:0001"
+
+
 def test_elasticache_pricing_excludes_extended_support_skus(monkeypatch):
     def product(sku, usage_type, amount):
         return json.dumps(

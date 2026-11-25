@@ -7,9 +7,10 @@ import argparse
 import gzip
 import io
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 
 ATTRIBUTES_BY_KIND = {
@@ -36,6 +37,10 @@ ATTRIBUTES_BY_KIND = {
     "ebs_storage": ("regionCode", "volumeApiName"),
     "nat_gateway": ("regionCode",),
     "public_ipv4": ("regionCode", "group", "usagetype"),
+    "alb_hourly": ("regionCode",),
+    "nlb_hourly": ("regionCode",),
+    "eks_standard_cluster": ("regionCode",),
+    "redshift_node": ("regionCode", "instanceType", "locationType", "operation"),
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
@@ -49,6 +54,10 @@ REQUIRED_CATALOG_KINDS = frozenset(
         "ebs_storage",
         "nat_gateway",
         "public_ipv4",
+        "alb_hourly",
+        "nlb_hourly",
+        "eks_standard_cluster",
+        "redshift_node",
     }
 )
 
@@ -65,6 +74,47 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
     if attributes.get("regionCode") != region:
         return None
     family = product.get("productFamily")
+    instance_type = attributes.get("instanceType")
+    if (
+        family == "Compute Instance"
+        and attributes.get("servicecode") == "AmazonRedshift"
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("operation") == "RunComputeNode:0001"
+        and isinstance(instance_type, str)
+        and re.fullmatch(
+            rf"(?:[A-Z0-9]+-)?Node:{re.escape(instance_type)}",
+            str(attributes.get("usagetype", "")),
+        )
+    ):
+        return "redshift_node"
+    if (
+        family == "Compute"
+        and attributes.get("servicecode") == "AmazonEKS"
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("operation") == "CreateOperation"
+        and attributes.get("tiertype") == "HAStandard"
+        and re.fullmatch(
+            r"(?:[A-Z0-9]+-)?AmazonEKS-Hours:perCluster",
+            str(attributes.get("usagetype", "")),
+        )
+    ):
+        return "eks_standard_cluster"
+    if (
+        family in {"Load Balancer-Application", "Load Balancer-Network"}
+        and re.fullmatch(r"(?:[A-Z0-9]+-)?LoadBalancerUsage", str(attributes.get("usagetype", "")))
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("groupDescription") == (
+            "LoadBalancer hourly usage by Application Load Balancer"
+            if family == "Load Balancer-Application"
+            else "LoadBalancer hourly usage by Network Load Balancer"
+        )
+        and attributes.get("operation") == (
+            "LoadBalancing:Application"
+            if family == "Load Balancer-Application"
+            else "LoadBalancing:Network"
+        )
+    ):
+        return "alb_hourly" if family == "Load Balancer-Application" else "nlb_hourly"
     if (
         attributes.get("servicecode") == "AmazonVPC"
         and attributes.get("group") == "VPCPublicIPv4Address"
@@ -99,7 +149,7 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
     ):
         return "elasticache_instance"
     usage_type = str(attributes.get("usagetype", "")).lower()
-    if family == "Compute":
+    if family == "Compute" and attributes.get("servicecode") == "AmazonECS":
         architecture = str(attributes.get("cpuArchitecture", "")).upper()
         if (
             "fargate-arm-vcpu" in usage_type
@@ -130,6 +180,66 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
     return None
 
 
+def _normalize_region(
+    products: Iterable[tuple[str, dict[str, Any]]],
+    terms: Iterable[tuple[str, dict[str, Any]]],
+    region: str,
+    published_at: str | None,
+) -> list[dict[str, Any]]:
+    selected: dict[str, tuple[str, dict[str, str]]] = {}
+    for sku, product in products:
+        kind = _product_kind(product, region)
+        if kind is None:
+            continue
+        attributes = product.get("attributes", {})
+        selected[sku] = (
+            kind,
+            {
+                key: str(attributes[key])
+                for key in ATTRIBUTES_BY_KIND[kind]
+                if key in attributes
+            },
+        )
+
+    rows: list[dict[str, Any]] = []
+    for sku, sku_terms in terms:
+        selected_product = selected.get(sku)
+        if selected_product is None:
+            continue
+        kind, attributes = selected_product
+        for term in sku_terms.values():
+            for dimension in term.get("priceDimensions", {}).values():
+                unit = dimension.get("unit")
+                normalized_unit = "Hrs" if unit in {"Hrs", "hours", "Hours"} else unit
+                if normalized_unit not in {"Hrs", "GB-Mo"} or dimension.get("beginRange", "0") != "0":
+                    continue
+                if kind == "redshift_node" and dimension.get("endRange") != "Inf":
+                    continue
+                raw_amount = dimension.get("pricePerUnit", {}).get("USD")
+                try:
+                    amount = float(raw_amount)
+                except (TypeError, ValueError):
+                    continue
+                if amount < 0 or amount == float("inf") or amount != amount:
+                    continue
+                rows.append(
+                    {
+                        "kind": kind,
+                        "attributes": attributes,
+                        "sku": sku,
+                        "unit": normalized_unit,
+                        "amount": amount,
+                        "currency": "USD",
+                        "effective_date": term.get("effectiveDate"),
+                        "description": str(dimension.get("description", "")),
+                    }
+                )
+    if published_at:
+        for row in rows:
+            row["source_publication_date"] = published_at
+    return rows
+
+
 def _extract_region(index_path: Path, region: str) -> tuple[list[dict[str, Any]], str | None]:
     try:
         import ijson
@@ -138,55 +248,15 @@ def _extract_region(index_path: Path, region: str) -> tuple[list[dict[str, Any]]
             "The catalog builder requires ijson; install the 'catalog-build' extra."
         ) from exc
 
-    selected: dict[str, tuple[str, dict[str, str]]] = {}
-    with index_path.open("rb") as stream:
-        for sku, product in ijson.kvitems(stream, "products"):
-            kind = _product_kind(product, region)
-            if kind is None:
-                continue
-            attributes = product.get("attributes", {})
-            selected[sku] = (
-                kind,
-                {
-                    key: str(attributes[key])
-                    for key in ATTRIBUTES_BY_KIND[kind]
-                    if key in attributes
-                },
-            )
-
-    rows: list[dict[str, Any]] = []
-    with index_path.open("rb") as stream:
-        for sku, sku_terms in ijson.kvitems(stream, "terms.OnDemand"):
-            selected_product = selected.get(sku)
-            if selected_product is None:
-                continue
-            kind, attributes = selected_product
-            for term in sku_terms.values():
-                for dimension in term.get("priceDimensions", {}).values():
-                    unit = dimension.get("unit")
-                    normalized_unit = "Hrs" if unit in {"Hrs", "hours"} else unit
-                    if normalized_unit not in {"Hrs", "GB-Mo"} or dimension.get("beginRange", "0") != "0":
-                        continue
-                    raw_amount = dimension.get("pricePerUnit", {}).get("USD")
-                    try:
-                        amount = float(raw_amount)
-                    except (TypeError, ValueError):
-                        continue
-                    if amount < 0 or amount == float("inf") or amount != amount:
-                        continue
-                    rows.append(
-                        {
-                            "kind": kind,
-                            "attributes": attributes,
-                            "sku": sku,
-                            "unit": normalized_unit,
-                            "amount": amount,
-                            "currency": "USD",
-                            "effective_date": term.get("effectiveDate"),
-                            "description": str(dimension.get("description", "")),
-                        }
-                    )
-    return rows, _read_publication_date(index_path)
+    published_at = _read_publication_date(index_path)
+    with index_path.open("rb") as product_stream, index_path.open("rb") as term_stream:
+        rows = _normalize_region(
+            ijson.kvitems(product_stream, "products"),
+            ijson.kvitems(term_stream, "terms.OnDemand"),
+            region,
+            published_at,
+        )
+    return rows, published_at
 
 
 def validate_catalog_coverage(
@@ -261,6 +331,9 @@ def main() -> None:
             "AmazonElastiCache",
             "AmazonECS",
             "AmazonVPC",
+            "AWSELB",
+            "AmazonEKS",
+            "AmazonRedshift",
         )
     }
     missing = [str(path) for path in files.values() if not path.is_file()]

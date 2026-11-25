@@ -20,6 +20,18 @@ def test_bundled_catalog_checksum_matches_sidecar():
     assert hashlib.sha256(catalog_path.read_bytes()).hexdigest() == expected
 
 
+def test_bundled_redshift_node_prices_cover_all_configured_regions():
+    regions = json.loads(
+        (Path(__file__).parents[1] / "data" / "aws-price-regions.json").read_text()
+    )
+    for region in regions:
+        pricing = PublicCatalogPricing(region=region, offline=True)
+        quote = pricing.redshift_node_hourly_quote("ra3.xlplus")
+        assert quote is not None, region
+        assert quote.amount > 0
+        assert quote.catalog_publication_date
+
+
 def _catalog_bytes(region="eu-central-1"):
     payload = {
         "schema_version": 1,
@@ -215,6 +227,199 @@ def test_public_catalog_uses_bundled_snapshot_if_network_and_cache_are_missing(
     assert pricing.pricing_errors == {"PublicCatalogBundledFallback"}
 
 
+def test_offline_catalog_uses_bundled_snapshot_without_network_or_cache(monkeypatch, tmp_path):
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    cache_path = tmp_path / "optimizemycosts" / "aws-price-catalog.json.gz"
+    cache_path.parent.mkdir(parents=True)
+    cache_path.write_bytes(_catalog_bytes())
+    pricing = PublicCatalogPricing(region="eu-central-1", cache_dir=tmp_path, offline=True)
+
+    assert pricing.available()
+    quote = pricing.on_demand_hourly_quote("t3.micro")
+    assert quote is not None
+    assert quote.amount > 0
+    assert pricing.catalog_published_at
+    assert not pricing.pricing_errors
+
+
+def test_cli_defaults_to_public_catalog_and_offline_rejects_api(monkeypatch, tmp_path):
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps({
+        "format_version": "1.2",
+        "resource_changes": [{
+            "address": "aws_instance.demo",
+            "mode": "managed",
+            "type": "aws_instance",
+            "change": {
+                "actions": ["create"],
+                "before": None,
+                "after": {"instance_type": "t3.micro"},
+            },
+        }],
+    }))
+    runner = CliRunner()
+    result = runner.invoke(app, ["scan-plan", str(plan_path), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["pricing_source"] == "AWS public Price List catalog"
+    assert payload["findings"][0]["optimized_monthly_cost"] is not None
+
+    for command, path in (("scan", str(tmp_path)), ("scan-plan", str(plan_path))):
+        result = runner.invoke(
+            app, [command, path, "--offline", "--pricing-source", "api"]
+        )
+        assert result.exit_code == 2
+        assert "--offline cannot be used" in result.output
+
+
+def test_offline_plan_reports_unsupported_public_catalog_region(tmp_path):
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps({
+        "format_version": "1.2",
+        "resource_changes": [{
+            "address": "aws_lb.example",
+            "mode": "managed",
+            "type": "aws_lb",
+            "change": {
+                "actions": ["create"],
+                "before": None,
+                "after": {"load_balancer_type": "application"},
+            },
+        }],
+    }))
+    result = CliRunner().invoke(app, [
+        "scan-plan", str(plan_path), "--region", "eu-north-1", "--offline", "--json",
+    ])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert "does not include eu-north-1" in payload["pricing_note"]
+    assert "AWS Pricing API unavailable" not in payload["pricing_note"]
+    assert all(f["estimated_monthly_change"] is None for f in payload["findings"])
+
+
+def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypatch, tmp_path):
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_instance" "web" { instance_type = "t3.micro" count = 2 }
+        resource "aws_instance" "dynamic" { instance_type = var.instance_type }
+        resource "aws_instance" "unknown_count" { instance_type = "t3.micro" count = var.count }
+        resource "aws_instance" "aliased" { instance_type = "t3.micro" provider = aws.other }
+        resource "aws_instance" "dedicated" { instance_type = "t3.micro" tenancy = "dedicated" }
+        resource "aws_instance" "spot" {
+          instance_type = "t3.micro"
+          instance_market_options { market_type = "spot" }
+        }
+        resource "aws_nat_gateway" "nat" {}
+        resource "aws_lb" "alb" { load_balancer_type = "application" count = 2 }
+        resource "aws_lb" "nlb" { load_balancer_type = "network" }
+        resource "aws_lb" "dynamic" { load_balancer_type = var.lb_type }
+        resource "aws_s3_bucket" "data" {}
+        module "child" { source = "./child" }
+    """)
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    resources = {row["address"]: row for row in payload["resources"]}
+    instance = resources["aws_instance.web"]
+    assert instance["status"] == "partial"
+    assert instance["monthly_usd"] == round(
+        instance["catalog_pricing"]["unit_price"] * 730 * 2, 2
+    )
+    assert resources["aws_nat_gateway.nat"]["monthly_usd"] > 0
+    for address, count in (("aws_lb.alb", 2), ("aws_lb.nlb", 1)):
+        lb = resources[address]
+        assert lb["status"] == "partial"
+        assert lb["monthly_usd"] == round(lb["catalog_pricing"]["unit_price"] * 730 * count, 2)
+    for address in ("aws_instance.dynamic", "aws_instance.unknown_count",
+                    "aws_instance.aliased", "aws_instance.dedicated",
+                    "aws_instance.spot", "aws_s3_bucket.data", "aws_lb.dynamic"):
+        assert resources[address]["monthly_usd"] is None
+        assert resources[address]["status"] == "unknown"
+    assert payload["warnings"] == ["main.tf: module calls are not evaluated."]
+    assert payload["catalog_publication_date"]
+
+
+def test_static_estimate_rejects_empty_or_invalid_root(tmp_path):
+    runner = CliRunner()
+    empty = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
+    assert empty.exit_code == 2
+    assert "No Terraform files found" in empty.output
+    (tmp_path / "broken.tf").write_text("resource {")
+    invalid = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
+    assert invalid.exit_code == 2
+    assert "Could not parse broken.tf" in invalid.output
+
+
+def test_static_estimate_prices_rds_and_ebs_only_with_known_inputs(monkeypatch, tmp_path):
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_db_instance" "postgres" {
+          engine = "postgres"
+          instance_class = "db.t3.micro"
+          multi_az = false
+          count = 2
+        }
+        resource "aws_db_instance" "unresolved" {
+          engine = "postgres"
+          instance_class = "db.t3.micro"
+          multi_az = var.multi_az
+        }
+        resource "aws_ebs_volume" "gp2" { type = "gp2" size = 100 }
+        resource "aws_ebs_volume" "gp3" {
+          type = "gp3"
+          size = 100
+          iops = 3000
+          throughput = 125
+          count = 2
+        }
+        resource "aws_ebs_volume" "unknown_performance" { type = "gp3" size = 100 }
+        resource "aws_ebs_volume" "extra_iops" {
+          type = "gp3"
+          size = 100
+          iops = 6000
+          throughput = 125
+        }
+        resource "aws_ebs_volume" "dynamic_size" { type = "gp2" size = var.size }
+        resource "aws_eks_cluster" "regional" { count = 2 }
+        resource "aws_eks_cluster" "outposts" { outpost_config {} }
+    """)
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {r["address"]: r for r in json.loads(result.output)["resources"]}
+    for address, quantity in (
+        ("aws_db_instance.postgres", 1460),
+        ("aws_ebs_volume.gp2", 100),
+        ("aws_ebs_volume.gp3", 200),
+    ):
+        row = rows[address]
+        assert row["status"] == "partial"
+        assert row["catalog_pricing"]["quantity"] == quantity
+        assert row["monthly_usd"] == round(row["catalog_pricing"]["unit_price"] * quantity, 2)
+    for address in ("aws_db_instance.unresolved", "aws_ebs_volume.unknown_performance",
+                    "aws_ebs_volume.extra_iops", "aws_ebs_volume.dynamic_size",
+                    "aws_eks_cluster.outposts"):
+        assert rows[address]["status"] == "unknown"
+        assert rows[address]["monthly_usd"] is None
+    cluster = rows["aws_eks_cluster.regional"]
+    assert cluster["status"] == "scenario"
+    assert cluster["monthly_usd"] == round(cluster["catalog_pricing"]["unit_price"] * 1460, 2)
+    assert "Standard-support scenario" in cluster["reason"]
+
+
 def test_bundled_catalog_has_supported_quotes_for_all_configured_regions(
     monkeypatch, tmp_path
 ):
@@ -255,6 +460,9 @@ def test_bundled_catalog_has_supported_quotes_for_all_configured_regions(
             "EBS": pricing.ebs_storage_quote("gp3", region),
             "NAT Gateway": pricing.nat_gateway_hourly_quote(region),
             "Public IPv4": pricing.public_ipv4_hourly_quote(region),
+            "ALB": pricing.load_balancer_hourly_quote("application", region),
+            "NLB": pricing.load_balancer_hourly_quote("network", region),
+            "EKS standard": pricing.eks_standard_cluster_hourly_quote(region),
             "Fargate x86": pricing.fargate_hourly_quote(
                 256, 512, "X86_64", region
             ),

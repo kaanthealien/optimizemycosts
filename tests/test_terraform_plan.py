@@ -36,6 +36,226 @@ def _change(resource_type, address, actions, before, after):
     }
 
 
+def test_static_and_terraform_plan_agree_on_fixed_components(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_db_instance" "database" {
+          engine = "postgres"
+          instance_class = "db.t3.micro"
+          multi_az = false
+        }
+        resource "aws_ebs_volume" "disk" {
+          type = "gp3"
+          size = 100
+          iops = 3000
+          throughput = 125
+        }
+        resource "aws_lb" "api" { load_balancer_type = "application" }
+    """)
+    plan_path = _write_plan(tmp_path, [
+        _change("aws_db_instance", "aws_db_instance.database", ["create"], None, {
+            "engine": "postgres", "instance_class": "db.t3.micro", "multi_az": False,
+        }),
+        _change("aws_ebs_volume", "aws_ebs_volume.disk", ["create"], None, {
+            "type": "gp3", "size": 100, "iops": 3000, "throughput": 125,
+        }),
+        _change("aws_lb", "aws_lb.api", ["create"], None, {
+            "load_balancer_type": "application",
+        }),
+    ])
+    runner = CliRunner()
+    static = runner.invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    planned = runner.invoke(app, ["scan-plan", str(plan_path), "--offline", "--json"])
+    assert static.exit_code == 0, static.output
+    assert planned.exit_code == 0, planned.output
+    static_rows = {r["address"]: r for r in json.loads(static.output)["resources"]}
+    plan_rows = {
+        r["resource_name"]: r for r in json.loads(planned.output)["findings"]
+        if r["category"] == "cost-change" and r["meta"].get("plan_change")
+    }
+    for address in ("aws_db_instance.database", "aws_ebs_volume.disk", "aws_lb.api"):
+        assert static_rows[address]["monthly_usd"] is not None
+        assert static_rows[address]["monthly_usd"] == plan_rows[address]["optimized_monthly_cost"]
+
+
+def test_redshift_static_and_plan_match_node_hours_and_keep_other_costs_unknown(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_redshift_cluster" "warehouse" {
+          node_type = "ra3.xlplus"
+          cluster_type = "multi-node"
+          number_of_nodes = 2
+          multi_az = false
+          master_password = "do-not-report"
+        }
+        resource "aws_redshift_cluster" "single" {
+          node_type = "ra3.xlplus"
+          cluster_type = "single-node"
+          multi_az = false
+        }
+        resource "aws_redshift_cluster" "unknown" {
+          node_type = "ra3.xlplus"
+          cluster_type = "multi-node"
+          number_of_nodes = var.nodes
+          multi_az = false
+        }
+        resource "aws_redshift_cluster" "multi" {
+          node_type = "ra3.xlplus"
+          cluster_type = "multi-node"
+          number_of_nodes = 2
+          multi_az = true
+        }
+    """)
+    values = {
+        "node_type": "ra3.xlplus", "cluster_type": "multi-node",
+        "number_of_nodes": 2, "multi_az": False, "master_password": "do-not-report",
+    }
+    unknown = _change("aws_redshift_cluster", "aws_redshift_cluster.unknown",
+                      ["update"], values, values)
+    unknown["change"]["after_unknown"] = {"number_of_nodes": True}
+    plan_path = _write_plan(tmp_path, [
+        _change("aws_redshift_cluster", "aws_redshift_cluster.warehouse", ["create"], None, values),
+        _change("aws_redshift_cluster", "aws_redshift_cluster.removed", ["delete"], values, None),
+        _change("aws_redshift_cluster", "aws_redshift_cluster.scale", ["update"], values,
+                {**values, "number_of_nodes": 3}),
+        unknown,
+        _change("aws_redshift_cluster", "aws_redshift_cluster.multi", ["create"], None,
+                {**values, "multi_az": True}),
+        _change("aws_redshift_cluster", "aws_redshift_cluster.region_change", ["update"],
+                {**values, "region": "eu-central-1"}, {**values, "region": "us-east-1"}),
+        _change("aws_redshift_cluster", "aws_redshift_cluster.explicit_region", ["create"],
+                None, {**values, "region": "eu-west-1"}),
+    ])
+    runner = CliRunner()
+    static = runner.invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    planned = runner.invoke(app, ["scan-plan", str(plan_path), "--offline", "--json"])
+    assert static.exit_code == 0, static.output
+    assert planned.exit_code == 0, planned.output
+    assert "do-not-report" not in planned.output
+    static_rows = {r["address"]: r for r in json.loads(static.output)["resources"]}
+    payload = json.loads(planned.output)
+    plan_rows = {r["resource_name"]: r for r in payload["findings"] if r["meta"].get("plan_change")}
+    rate = PublicCatalogPricing(offline=True).redshift_node_hourly_quote("ra3.xlplus")
+    assert rate is not None
+    assert static_rows["aws_redshift_cluster.warehouse"]["monthly_usd"] == round(rate.amount * 730 * 2, 2)
+    assert static_rows["aws_redshift_cluster.single"]["monthly_usd"] == round(rate.amount * 730, 2)
+    assert static_rows["aws_redshift_cluster.unknown"]["monthly_usd"] is None
+    assert static_rows["aws_redshift_cluster.multi"]["monthly_usd"] is None
+    assert static_rows["aws_redshift_cluster.warehouse"]["catalog_pricing"]["catalog_publication_date"] == rate.catalog_publication_date
+    assert plan_rows["aws_redshift_cluster.warehouse"]["optimized_monthly_cost"] == static_rows["aws_redshift_cluster.warehouse"]["monthly_usd"]
+    assert plan_rows["aws_redshift_cluster.removed"]["optimized_monthly_cost"] == 0.0
+    assert plan_rows["aws_redshift_cluster.scale"]["estimated_monthly_change"] == round(
+        round(rate.amount * 730 * 3, 2) - round(rate.amount * 730 * 2, 2), 2
+    )
+    assert plan_rows["aws_redshift_cluster.unknown"]["optimized_monthly_cost"] is None
+    assert plan_rows["aws_redshift_cluster.multi"]["optimized_monthly_cost"] is None
+    assert plan_rows["aws_redshift_cluster.region_change"]["estimated_monthly_change"] is None
+    west_rate = PublicCatalogPricing(offline=True).redshift_node_hourly_quote("ra3.xlplus", "eu-west-1")
+    assert west_rate is not None
+    assert plan_rows["aws_redshift_cluster.explicit_region"]["region"] == "eu-west-1"
+    assert plan_rows["aws_redshift_cluster.explicit_region"]["optimized_monthly_cost"] == round(west_rate.amount * 730 * 2, 2)
+    assert sum(r["meta"].get("pricing_support") == "usage-based-unpriced" for r in payload["findings"]) == 7
+    assert payload["unsupported_aws_resource_changes"] == 0
+
+
+def test_terragrunt_fixture_cli_uses_bundled_prices_without_network(monkeypatch):
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    path = Path(__file__).parent / "fixtures" / "terraform" / "terragrunt-mock-plan.json"
+    result = CliRunner().invoke(app, ["scan-plan", str(path), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {
+        r["resource_name"]: r for r in json.loads(result.output)["findings"]
+        if r["category"] == "cost-change"
+    }
+    pricing = PublicCatalogPricing(region="eu-central-1", offline=True)
+    ec2 = pricing.on_demand_hourly_quote("t3.micro")
+    ebs = pricing.ebs_storage_quote("gp3")
+    nat = pricing.nat_gateway_hourly_quote()
+    assert ec2 is not None and ebs is not None and nat is not None
+    assert rows["module.ec2.aws_instance.this"]["optimized_monthly_cost"] == round(ec2.amount * 730, 2)
+    assert rows["module.ec2.aws_instance.this.root_block_device[0]"]["optimized_monthly_cost"] == round(ebs.amount * 20, 2)
+    assert rows["module.vpc.aws_nat_gateway.this"]["optimized_monthly_cost"] == round(nat.amount * 730, 2)
+    assert rows["module.vpc.aws_cloudwatch_log_group.flow_logs"]["optimized_monthly_cost"] is None
+
+
+def test_load_balancer_plan_changes_price_fixed_component_and_leave_usage_unknown(tmp_path):
+    unknown_change = _change("aws_lb", "aws_lb.unknown", ["update"],
+                             {"load_balancer_type": "application"},
+                             {"load_balancer_type": "application"})
+    unknown_change["change"]["after_unknown"] = {"load_balancer_type": True}
+    plan_path = _write_plan(tmp_path, [
+        _change("aws_lb", "aws_lb.created", ["create"], None,
+                {"load_balancer_type": "application", "tags": {"secret": "not-for-report"}}),
+        _change("aws_lb", "aws_lb.removed", ["delete"],
+                {"load_balancer_type": "network"}, None),
+        _change("aws_lb", "aws_lb.switched", ["delete", "create"],
+                {"load_balancer_type": "application"}, {"load_balancer_type": "network"}),
+        unknown_change,
+        _change("aws_lb", "aws_lb.gateway", ["create"], None,
+                {"load_balancer_type": "gateway"}),
+        _change("aws_lb", "aws_lb.same", ["update"],
+                {"load_balancer_type": "network"}, {"load_balancer_type": "network"}),
+    ])
+    findings = TerraformPlanScanner().scan([plan_path])
+
+    class Pricing:
+        region = "eu-central-1"
+        pricing_checked_at = None
+        catalog_published_at = None
+        source_name = "Test catalog"
+
+        @staticmethod
+        def available():
+            return True
+
+        @staticmethod
+        def load_balancer_hourly_quote(lb_type, region):
+            return CatalogPrice(
+                amount={"application": 0.02, "network": 0.03}[lb_type],
+                currency="USD", unit="Hrs", effective_date="2026-01-01",
+                description="test", sku=lb_type,
+            )
+
+    enrich_findings(findings, Pricing())
+    fixed = {f.resource_name: f for f in findings if f.meta.get("plan_change")}
+    assert (fixed["aws_lb.created"].current_monthly_cost, fixed["aws_lb.created"].optimized_monthly_cost) == (0.0, 14.6)
+    assert (fixed["aws_lb.removed"].current_monthly_cost, fixed["aws_lb.removed"].optimized_monthly_cost) == (21.9, 0.0)
+    assert fixed["aws_lb.switched"].estimated_monthly_change == 7.3
+    assert fixed["aws_lb.switched"].meta["catalog_pricing"]["before"]["sku"] == "application"
+    assert fixed["aws_lb.switched"].meta["catalog_pricing"]["after"]["sku"] == "network"
+    assert fixed["aws_lb.unknown"].optimized_monthly_cost is None
+    assert fixed["aws_lb.gateway"].optimized_monthly_cost is None
+    assert "aws_lb.same" not in fixed
+    usage = [f for f in findings if f.meta.get("pricing_support") == "usage-based-unpriced"]
+    assert len(usage) == 6
+    assert all(f.estimated_monthly_change is None for f in usage)
+    assert "not-for-report" not in repr(findings)
+
+
+def test_load_balancer_plan_cli_prices_bundled_catalog_and_applies_threshold(tmp_path, monkeypatch):
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    plan = _write_plan(tmp_path, [
+        _change("aws_lb", "module.network.aws_lb.api", ["create"], None,
+                {"load_balancer_type": "application"}),
+    ])
+    result = CliRunner().invoke(
+        app, ["scan-plan", str(plan), "--offline", "--json", "--fail-on-cost-increase", "1"]
+    )
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.output)
+    assert payload["unsupported_aws_resource_changes"] == 0
+    fixed = next(f for f in payload["findings"] if f["meta"].get("plan_change"))
+    usage = next(f for f in payload["findings"] if f["meta"].get("pricing_support") == "usage-based-unpriced")
+    assert fixed["estimated_monthly_change"] == round(
+        fixed["meta"]["catalog_pricing"]["after"]["unit_price"] * 730, 2
+    )
+    assert usage["estimated_monthly_change"] is None
+
+
 def test_plan_scanner_finds_ec2_price_changes_without_copying_secrets(tmp_path):
     plan_path = _write_plan(
         tmp_path,
@@ -1161,7 +1381,7 @@ def test_scan_plan_cli_reports_price_api_failures_without_raw_error_details(tmp_
     monkeypatch.setattr("optimizemycosts.cli.AWSPricing", BrokenPricing)
     result = CliRunner().invoke(
         app,
-        ["scan-plan", str(plan_path), "--json"],
+        ["scan-plan", str(plan_path), "--pricing-source", "api", "--json"],
     )
 
     assert result.exit_code == 0, result.output

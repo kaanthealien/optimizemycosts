@@ -151,6 +151,30 @@ Tam workflow örneği için [examples/github-actions-usage.yml](./examples/githu
 
 ## Kaynak kodunu tarama
 
+Terraform planı olmadan ilk maliyet envanteri için:
+
+```bash
+uv run optimizemycosts estimate examples/ --offline --json
+```
+
+`estimate` yalnızca belirtilen kök dizindeki `.tf` dosyalarını okur. Şimdilik
+sabit değerli kaynak ve adetler için EC2 Linux shared-tenancy On-Demand işlem,
+NAT Gateway, RDS instance, EBS depolama ve bölgesel ALB/NLB sabit ücret
+bileşenlerini fiyatlandırır. EKS standart destek cluster saati, cluster’ın
+gerçek destek durumunu belirlemeden senaryo olarak gösterilir.
+Redshift provisioned single-AZ işlem node saatleri de kısmi hesaplanır; node
+tipi, cluster tipi, `multi_az = false` ve multi-node sayısı sabit olmalıdır.
+Snapshot'tan geri yükleme ve kaynakta açık region çözümlenmez.
+RDS için sabit desteklenen engine, class ve `multi_az`; gp3 için açıkça temel IOPS ve
+throughput değerleri gerekir. `aws_lb` için
+`load_balancer_type` değeri açıkça `application` veya `network` olmalıdır. Diğer AWS
+kaynakları, dinamik adetler, ifadeler ve açıkça provider atanmış kaynaklar
+bilinmeyen olarak gösterilir; dedicated veya çözümlenemeyen EC2 tenancy ve
+instance market seçenekleri ve EKS Outposts cluster'ları da desteklenmez.
+Modüller çözümlenmez. `--region` ile seçilen
+bölge bir varsayımdır, provider bölgesi çözümlenmez. Fiyatlandırılan kaynaklar
+da kısmidir: depolama, trafik ve diğer ücretler eksik olabilir. Toplam üretilmez.
+
 Projeyi desteklenen Terraform, Docker ve uygulama kodu bulguları için tarayın:
 
 ```bash
@@ -186,11 +210,13 @@ kimlik bilgisi gerektirmez:
 |---|---|
 | `aws_instance` | Linux/Shared On-Demand hesaplama; seçili Graviton alternatifleri |
 | `aws_db_instance` | Desteklenen MySQL, PostgreSQL ve MariaDB On-Demand instance fiyatları |
+| `aws_redshift_cluster` | Single-AZ provisioned işlem node saatleri; managed storage, snapshot ve concurrency scaling bilinmiyor |
 | `aws_elasticache_replication_group` | Redis, Memcached ve Valkey node saatlik ücretleri |
 | `aws_ecs_service` | Linux Fargate CPU ve bellek × planlanan istenen görev sayısı |
 | `aws_ecs_task_definition` | Doğrudan ücret yok; görev CPU/belleği bağlı servis tahmininde kullanılır |
 | `aws_ebs_volume` ve EC2 inline volume’leri | gp2/gp3 depolama |
 | `aws_nat_gateway` | Sabit saatlik bileşen; veri işleme ücreti tahmin edilmez |
+| `aws_lb` | Bölgesel ALB/NLB sabit saatlik bileşeni; kapasite birimleri ve ilişkili kullanım bilinmiyor |
 | `aws_eip` | AWS’e ait public IPv4 saatlik ücreti; BYOIP/özel pool fiyatı varsayılmaz |
 | `aws_cloudwatch_log_group` | Kullanıma bağlıdır; log hacmi yoksa bilinmiyor olarak işaretlenir |
 | VPC, subnet, route, security group, internet gateway, ECS cluster, IAM ve seçili yardımcı kaynaklar | Kaynağın doğrudan ücreti yoktur; ilişkili servis ve kullanım maliyetleri ayrıdır |
@@ -199,13 +225,204 @@ Bu tablo kısmi bir kapsam listesidir; tüm AWS kaynaklarının veya maliyet
 bileşenlerinin desteklendiği anlamına gelmez. Desteklenmeyen kaynaklar ayrıca
 bildirilir.
 
+## AWS tekliflerini ihtiyaç oldukça inceleme
+
+Genel katalog, AWS hesabı veya API anahtarı olmadan güncel AWS public
+indekslerinden teklif kodlarını ve konumları keşfeder. Tüm servisleri değil,
+yalnızca istenen teklif/konumu indirip indeksler:
+
+```bash
+uv run optimizemycosts catalog services --search "Quick Sight"
+uv run optimizemycosts catalog regions AmazonQuickSight
+uv run optimizemycosts catalog prices AmazonQuickSight --region eu-central-1 --limit 5
+uv run optimizemycosts catalog inventory ./terraform --region eu-central-1 --fetch
+uv run optimizemycosts catalog inventory plan.json --plan --region eu-central-1 --fetch
+```
+
+`prices`, fiyat kademeleri dahil ham AWS ürünlerini ve fiyat koşullarını
+döndürür; **aylık maliyet tahmini değildir**. Sonuçları `--sku`,
+`--product-family`, tekrarlanabilir `--attribute KEY=VALUE`, `--limit` ve
+`--offset` ile daraltabilirsiniz. AWS teklif kodları servis adlarıyla bire bir
+örtüşmeyebilir ve her teklif her konumda yayınlanmayabilir. Bir teklifin
+bulunması, Terraform maliyet veya tavsiye modelinin de bulunduğu anlamına gelmez.
+
+`inventory`, kökteki `.tf` kaynaklarını veya `--plan` ile bir Terraform/
+Terragrunt plan JSON'undaki yönetilen kaynakları, modül adresleri dahil tarar.
+İsme dayalı adaylar **doğrulanmamıştır**; `--map aws_type=OfferCode` ile
+eşleştirme belirtilebilir. `--fetch` tek adaylı teklifleri açıkça indirir ve
+başarısız indirmeleri sıfır olmayan çıkış koduyla bildirir. HCL modül çağrıları,
+provider bölgeleri ve dinamik kaynak adetleri çözümlenmez; planlarda provider
+alias bölgeleri de çözümlenmez. Kaynak bölgesi bilinmediğinde seçilen bölge
+bir varsayımdır. Bilinmeyen veya değişen kaynak bölgeleri indirilmez.
+
+Sıkıştırılmış SQLite kataloğu teklif/konum bazında
+`${XDG_CACHE_HOME:-~/.cache}/optimizemycosts/offer-catalog-v2/` altında
+saklanır. İndeks ve teklifler 24 saat önbelleklenir; `--offline` yalnızca
+mevcut kayıtları kullanır ve eski kayıtlar için uyarır. Yenileme başarısızsa
+eski veri uyarıyla kullanılabilir. İlk indirme, geçici AWS JSON dosyası ve
+SQLite indeksi için disk alanı gerektirir; 2 GiB üzerindeki indirmeler
+reddedilir. Docker'da önbelleği korumak için container UID 1001'in yazabildiği
+kalıcı volume gerekir. Mevcut `aws-regional` maliyet modelleri uyumlu genel
+katalog önbelleğini kullanabilir; diğer ham teklifler henüz modellenmemiştir.
+Haftalık CI tüm lazy kataloğu değil, desteklenen paketli fiyatları yeniler;
+genel katalog ihtiyaç olduğunda yenilenir.
+
+### Offline teklif kataloğu oluşturma
+
+Seçili teklif ve konumları önceden indirin veya tüm teklifleri ve her birinin
+yayınlanmış konumlarını açıkça seçin:
+
+```bash
+uv run optimizemycosts catalog preload \
+  --service AmazonQuickSight --service AmazonS3 --region eu-central-1
+uv run optimizemycosts catalog preload --all-services --all-regions
+uv run optimizemycosts catalog prices AmazonQuickSight --region eu-central-1 --offline
+```
+
+Ön indirme AWS public dosyalarını kimlik bilgisi olmadan indirir; Terraform
+kodunu veya planı okumaz ve göndermez. Sonrasında `--offline` katalog
+sorguları ve `--pricing-source aws-regional --offline` tahminleri yerel
+kayıtları kullanır; tahminler yine yukarıdaki destekli modellerle sınırlıdır.
+Tam indirme önemli miktarda bant genişliği, zaman ve disk alanı gerektirebilir;
+gerçek boyut AWS verisine bağlıdır. Teklif başına varsayılan 2 GiB indirme
+sınırı `--max-offer-gib` ile değiştirilebilir. İndeksleme sırasında hem geçici
+JSON hem SQLite dosyası için disk alanı gerekir.
+
+Ön indirme servis ve bölge indekslerini yeniler, sürümlü URL'leri doğrular ve
+değişmeyen SQLite dosyalarını tekrar kullanır. Kesintiden sonra devam etmek
+veya değişen sürümleri yenilemek için aynı komutu tekrar çalıştırın. İndirmeler
+sıralı yapılır ve sınırlı sayıda yeniden denenir. İlerleme stderr'e, JSON
+sonuçları ve konum bazlı hatalar stdout'a yazılır. Hata veya seçilen konumun
+bir serviste bulunmaması sıfır olmayan çıkış kodu üretir; tamamlanmış kayıtlar
+kullanılabilir kalır. Eski veri başarılı yenileme olarak raporlanmaz. Tüm
+kataloğun oluştuğunu varsaymadan önce sonucu kontrol edin.
+
+Kapsam, AWS public teklif indekslerinin yayınladığı bölgesel teklif
+dosyalarıdır. Bu dosyalardaki ürünler ve koşul tipleri korunur; ayrı Savings
+Plans fiyat listeleri, hesaba özel fiyatlar ve teklif dışındaki diğer veriler
+henüz dahil değildir. AWS her servis/konum çiftini yayınlamayabilir. Mevcut
+haftalık workflow bu tam kataloğu indirmez; düzenli güncelleme için ön indirme
+komutunu kalıcı depolaması olan bir makinede zamanlayabilirsiniz. SQLite
+dosyaları Docker çalıştırmaları arasında UID 1001'in yazabildiği bir volume
+ile kullanılabilir.
+
+### Yerel SQLite dağıtım prototipi
+
+Üretici, AWS JSON dosyalarını bir kez indirip SQLite'a dönüştürür. Önceden
+indirilmiş kayıtları dağıtım dizinine aktarın ve yalnızca bu dizini yerelde
+servis edin:
+
+```bash
+uv run optimizemycosts catalog preload --service AmazonEC2 --region eu-central-1
+uv run optimizemycosts catalog export "$HOME/omc-catalog-export"
+python -m http.server 8765 --bind 127.0.0.1 --directory "$HOME/omc-catalog-export"
+```
+
+Başka bir terminalde istemci, analiz sırasında yalnızca ihtiyaç duyduğu hazır
+SQLite parçasını indirir:
+
+```bash
+uv run optimizemycosts estimate ./terraform --pricing-source distributed \
+  --catalog-url http://127.0.0.1:8765 --json
+uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
+  --catalog-url http://127.0.0.1:8765 --json
+uv run optimizemycosts catalog prices AmazonEC2 --region eu-central-1 \
+  --catalog-url http://127.0.0.1:8765 --limit 1
+```
+
+`--catalog-url` yerine `OPTIMIZEMYCOSTS_CATALOG_URL` da kullanılabilir.
+İstemci Terraform kodunu veya planı göndermez ve AWS'ye ham JSON isteği
+yapmaz; katalog sunucusu istenen parça hash'ini ve istemci IP'sini görebilir.
+İndirilmiş parçalar aynı URL ile `--offline` kullanılarak ağsız okunabilir.
+Eksik veya bozuk parçalar bilinmeyen maliyet olarak bildirilir; sessizce
+AWS'ye geçiş yapılmaz. Kaynak eşleştirmeleri ve maliyet hesapları mevcut
+desteklenen modellerle sınırlıdır.
+
+Export yalnızca kaynak önbellekte bulunan parçaları yayınlar; tüm AWS'nin
+indirildiğini varsaymaz. Yenilemek için önce `preload`, ardından aynı dizine
+`export` çalıştırın. İçerik adresli eski parçalar mevcut istemciler için
+korunur; otomatik temizlik henüz yoktur. Manifest 24 saat önbelleklenir,
+parçalar SHA-256 ve SQLite metadata ile doğrulanır; her parça en fazla 2 GiB
+olabilir. Hash, indirilen dosyanın manifestle eşleştiğini doğrular, ancak
+manifest imzalanmadığından kaynağın güvenilir olduğunu kanıtlamaz. HTTPS veya
+yalnızca localhost HTTP kabul edilir. Bu yerel prototip; genel hosting ve
+haftalık otomatik yayın henüz kurulmuş değildir.
+
+#### Docker ile kalıcı katalog
+
+Yerel imajı oluşturup EC2 ve RDS için bir bölgeyi önceden indirin:
+
+```bash
+docker build -t optimizemycosts:catalog-local .
+docker run --rm \
+  --mount type=volume,source=optimizemycosts-aws-catalog,target=/home/omc/.cache \
+  optimizemycosts:catalog-local \
+  catalog preload --service AmazonEC2 --service AmazonRDS --region us-east-1
+```
+
+Docker yeni volume'u otomatik oluşturur. İmaj, önbellek dizinini container
+kullanıcısı UID 1001'e ait oluşturur; mevcut bir volume kullanıyorsanız yazma
+izinlerini ayrıca doğrulayın. Aynı volume'u sonraki çalıştırmalarda bağlayın:
+
+```bash
+docker run --rm --network none \
+  --mount type=volume,source=optimizemycosts-aws-catalog,target=/home/omc/.cache,readonly \
+  optimizemycosts:catalog-local \
+  catalog prices AmazonEC2 --region us-east-1 --limit 1 --offline
+```
+
+`--network none` bu sorgunun ağ erişimini tamamen kapatır. Volume, container
+silinse veya imaj yeniden oluşturulsa da kalır; `docker volume rm` veri siler.
+Tüm teklif ve konumları indirmek için ilk komuttaki `catalog preload`
+argümanlarını `--all-services --all-regions` ile değiştirin. Bu büyük bir
+indirmedir; tüm katalog önceden imajın içinde bulunmaz.
+
 ## Fiyat kaynakları ve tahmin sınırları
 
 - `--pricing-source public`, paketli kataloğu kullanır; gerektiğinde public
-  kataloğu HTTPS üzerinden yeniler ve yerelde 24 saat önbelleğe alır. AWS hesap
-  kimlik bilgisi gerekmez.
+  kataloğu HTTPS üzerinden yeniler ve yerelde 24 saat önbelleğe alır. Bu
+  varsayılan seçenektir ve AWS hesap kimlik bilgisi gerektirmez.
+- `--pricing-source aws-regional`, `estimate`, `scan` ve `scan-plan` için
+  isteğe bağlıdır. Desteklenen bir fiyat gerektiğinde yalnızca ilgili servis ve
+  bölgenin resmî AWS public offer dosyasını indirir. İstek URL'si servis ve
+  bölgeyi belirtir; AWS kimlik bilgisi veya proje kodu gönderilmez. İşlenen destekli fiyatlar
+  `${XDG_CACHE_HOME:-~/.cache}/optimizemycosts/regional-v1/` altında 24 saat
+  önbelleklenir. Yenileme başarısızsa eski önbellek uyarıyla kullanılabilir;
+  bulunamayan veya desteklenmeyen fiyatlar bilinmiyor olarak kalır.
+- `--offline` fiyat için ağ isteği yapmaz: `public` paketli kataloğu,
+  `aws-regional` ise yalnızca önceden indirilmiş bölgesel önbelleği kullanır.
+  Eksik bölgesel önbellek sıfır değil, bilinmiyor olarak bildirilir.
 - `--pricing-source api`, kimlik doğrulamalı AWS Price List API’sini sorgular.
+- AWS profili kullanmak için `--pricing-source api --profile <ad>` seçin.
+- `--offline`, `--pricing-source api` ile birlikte kullanılamaz.
 - `--pricing-source none`, fiyat kullanmadan yapısal tarama yapar.
+
+Örnek:
+
+```bash
+uv run optimizemycosts estimate ./terraform --region eu-central-1 \
+  --pricing-source aws-regional --json
+```
+
+Bölgesel kaynak şimdilik paketli katalogla aynı seçili fiyat bileşenlerini
+modeller; tüm AWS servislerini veya fiyat boyutlarını desteklemez. AWS her
+servisi veya bölgeyi aynı formatta sunmaz. İlk istekte ilgili bölgesel servis
+dosyasının tamamı indirilir (EC2 yüzlerce MB olabilir), geçici olarak diske
+yazılır ve akış halinde işlenir; 2 GiB üzerindeki indirmeler reddedilir.
+Yalnızca sıkıştırılmış normalize sonuç saklanır. Container çalıştırmaları
+arasında önbelleği kullanmak için yazılabilir, kalıcı bir volume gerekir.
+Yayın tarihi fiyat bazında belirtilir; servislerin katalog tarihleri farklı olabilir.
+
+Otomatik public katalog yenilemesi için ayarlı URL herkese açık olmalıdır;
+private depodaki dosyaya anonim erişilemez. Gerekirse
+`OPTIMIZEMYCOSTS_AWS_CATALOG_URL` ile erişilebilir bir katalog URL’si belirtin
+veya paketli katalog için `--offline` kullanın.
+
+[Katalog workflow’u](./.github/workflows/update-aws-price-catalog.yml)
+desteklenen bölgesel fiyatları haftalık yeniler, kataloğu ve testleri doğrular,
+ardından Docker yayın workflow’unu başlatır. Başlatılan derleme ayrı çalışır;
+yayın hataları için o çalışmanın sonucunu kontrol edin. Offline kullanımda yeni
+katalog için güncel imajın çekilmesi gerekir.
 
 Saatlik yinelenen ücretlerde, uygun olduğu yerde **ayda 730 saat** varsayılır.
 Raporlar mevcut fiyat kaynağı bilgilerini (SKU ve katalog tarihi gibi) içerir.
@@ -217,7 +434,8 @@ backup ve diğer kullanıma bağlı ücretler hariç olabilir. Tahminin olmamas�
 ## Gizlilik ve güvenlik
 
 Yerel taramalar kaynak kodunu veya plan JSON’unu OptimizeMyCosts’a yüklemez.
-Public fiyat modu AWS’nin public fiyat kataloğunu ister; API modu, ayarlı AWS
+Public fiyat modu, AWS public fiyatlarından üretilen proje kataloğunu indirebilir;
+bölgesel mod public servis/bölge dosyalarını doğrudan AWS'den indirir; API modu, ayarlı AWS
 kimlik bilgilerinizle fiyat sorguları gönderir. İsteğe bağlı GitHub workflow’u,
 pull request’e eklenmiş planları GitHub Actions içinde işler.
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, NoReturn, Optional
 
 import typer
 from rich.console import Console
@@ -23,6 +23,11 @@ from optimizemycosts.config import DEFAULT_REGION
 from optimizemycosts.enrich import enrich_findings
 from optimizemycosts.models import Category, Finding
 from optimizemycosts.pricing.aws import AWSPricing, PublicCatalogPricing
+from optimizemycosts.pricing.catalog_distribution import DistributedCatalog, export_catalog
+from optimizemycosts.pricing.catalog_preload import preload_catalog
+from optimizemycosts.pricing.distributed import DistributedCatalogPricing
+from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
+from optimizemycosts.pricing.regional import RegionalCatalogPricing
 from optimizemycosts.pricing.llm import (
     DEFAULT_INPUT_TOKENS,
     DEFAULT_OUTPUT_TOKENS,
@@ -42,6 +47,8 @@ from optimizemycosts.scanner import (
     TerraformPlanScanner,
     TerraformScanner,
 )
+from optimizemycosts.scanner.static_cost import estimate_root_module
+from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_root_module
 
 app = typer.Typer(
     name="optimizemycosts",
@@ -50,12 +57,230 @@ app = typer.Typer(
     add_completion=False,
 )
 console = Console()
+catalog_app = typer.Typer(help="Discover and inspect AWS public Price List offers.")
+app.add_typer(catalog_app, name="catalog")
 
 ALL_SCANNERS = {
     "terraform": TerraformScanner,
     "docker": DockerScanner,
     "code": CodeScanner,
 }
+
+
+def _catalog_error(exc: OfferCatalogError) -> NoReturn:
+    typer.secho(str(exc), fg="red", err=True)
+    raise typer.Exit(code=2) from exc
+
+
+@catalog_app.command("services")
+def catalog_services(
+    search: str = typer.Option("", "--search", help="Filter offer codes, case-insensitively."),
+    offline: bool = typer.Option(False, "--offline", help="Use cached AWS indexes only."),
+) -> None:
+    """List AWS offer codes; availability does not imply a cost model."""
+    catalog = OfferCatalog(offline=offline)
+    try:
+        index = catalog.services()
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    normalized_search = "".join(char for char in search.lower() if char.isalnum())
+    offers = sorted(
+        code for code in index["offers"] if normalized_search in code.lower()
+    )
+    typer.echo(json.dumps({
+        "publication_date": index.get("publicationDate"),
+        "offer_codes": offers,
+        "count": len(offers),
+        "warnings": catalog.warnings,
+    }, indent=2))
+
+
+@catalog_app.command("regions")
+def catalog_regions(
+    service: str = typer.Argument(..., help="Exact AWS offer code, for example AmazonQuickSight."),
+    offline: bool = typer.Option(False, "--offline", help="Use cached AWS indexes only."),
+) -> None:
+    """List the locations published by AWS for an offer."""
+    catalog = OfferCatalog(offline=offline)
+    try:
+        index = catalog.regions(service)
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps({
+        "offer_code": service,
+        "publication_date": index.get("publicationDate"),
+        "regions": sorted(index["regions"]),
+        "warnings": catalog.warnings,
+    }, indent=2))
+
+
+@catalog_app.command("prices")
+def catalog_prices(
+    service: str = typer.Argument(..., help="Exact AWS offer code."),
+    region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="AWS price-list location code."),
+    sku: Optional[str] = typer.Option(None, "--sku", help="Exact AWS product SKU."),
+    product_family: Optional[str] = typer.Option(None, "--product-family"),
+    attribute: Optional[list[str]] = typer.Option(None, "--attribute", help="Exact product attribute, KEY=VALUE; repeatable."),
+    limit: int = typer.Option(20, "--limit", min=1, max=100),
+    offset: int = typer.Option(0, "--offset", min=0),
+    offline: bool = typer.Option(False, "--offline", help="Use cached AWS indexes and offers only."),
+    catalog_url: Optional[str] = typer.Option(
+        None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
+        help="Read a distributed catalog instead of downloading AWS JSON.",
+    ),
+) -> None:
+    """Show raw AWS product and price terms, not a monthly cost estimate."""
+    attributes = {}
+    for item in attribute or []:
+        key, separator, value = item.partition("=")
+        if not separator or not key or key in attributes:
+            typer.secho("Each --attribute must be a unique KEY=VALUE.", fg="red", err=True)
+            raise typer.Exit(code=2)
+        attributes[key] = value
+    try:
+        catalog = (
+            DistributedCatalog(catalog_url, offline=offline)
+            if catalog_url else OfferCatalog(offline=offline)
+        )
+        result = catalog.prices(
+            service, region, sku=sku, product_family=product_family,
+            attributes=attributes, limit=limit, offset=offset,
+        )
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@catalog_app.command("preload")
+def catalog_preload(
+    service: Optional[list[str]] = typer.Option(None, "--service", help="AWS offer code; repeatable."),
+    all_services: bool = typer.Option(False, "--all-services", help="Select every published offer code."),
+    region: Optional[list[str]] = typer.Option(None, "--region", "-r", help="AWS location; repeatable."),
+    all_regions: bool = typer.Option(False, "--all-regions", help="Select all locations listed for each offer."),
+    max_offer_gib: int = typer.Option(
+        2, "--max-offer-gib", min=1, help="Maximum uncompressed download per offer, in GiB."
+    ),
+) -> None:
+    """Download selected public AWS offers into the offline SQLite cache."""
+    if bool(service) == all_services or bool(region) == all_regions:
+        typer.secho(
+            "Select --service or --all-services, and --region or --all-regions.",
+            fg="red", err=True,
+        )
+        raise typer.Exit(code=2)
+    catalog = OfferCatalog(retries=2, request_delay=0.1, max_offer_bytes=max_offer_gib * 1024**3)
+
+    def report(row: dict[str, str]) -> None:
+        location = f"/{row['region']}" if "region" in row else ""
+        typer.echo(f"{row['offer_code']}{location}: {row['status']}", err=True)
+
+    try:
+        result = preload_catalog(catalog, None if all_services else service, None if all_regions else region, progress=report)
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["counts"]["error"] or result["counts"]["not_listed"]:
+        raise typer.Exit(code=2)
+
+
+@catalog_app.command("export")
+def catalog_export(
+    output: Path = typer.Argument(..., help="Local catalog distribution directory."),
+) -> None:
+    """Export already cached SQLite offers for local distribution."""
+    try:
+        result = export_catalog(OfferCatalog(offline=True), output)
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2))
+
+
+@catalog_app.command("inventory")
+def catalog_inventory(
+    path: Path = typer.Argument(Path("."), help="Terraform root module directory or plan JSON with --plan."),
+    region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="Assumed AWS location."),
+    plan: bool = typer.Option(False, "--plan", help="Read Terraform/Terragrunt plan JSON instead of HCL."),
+    fetch: bool = typer.Option(False, "--fetch", help="Download and index unambiguous candidates."),
+    mapping: Optional[list[str]] = typer.Option(
+        None, "--map", help="Override a resource mapping as aws_type=OfferCode; repeatable."
+    ),
+    offline: bool = typer.Option(False, "--offline", help="Use cached AWS indexes and offers only."),
+) -> None:
+    """Find offer candidates; candidates are not cost models."""
+    if not (path.is_file() if plan else path.is_dir()):
+        typer.secho(f"Input not found or wrong type: {path}", fg="red", err=True)
+        raise typer.Exit(code=2)
+    mappings = {}
+    for item in mapping or []:
+        key, separator, value = item.partition("=")
+        if not separator or not key or not value or key in mappings:
+            typer.secho("Each --map must be a unique aws_type=OfferCode.", fg="red", err=True)
+            raise typer.Exit(code=2)
+        mappings[key] = value
+    catalog = OfferCatalog(offline=offline)
+    try:
+        if plan:
+            result = inventory_plan(path, catalog, region, mappings, fetch=fetch)
+        else:
+            result = inventory_root_module(path, catalog, region, mappings, fetch=fetch)
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if any(offer["status"] == "error" for offer in result["offers"]):
+        raise typer.Exit(code=2)
+
+
+@app.command("estimate")
+def estimate(
+    path: Path = typer.Argument(Path("."), help="Terraform root module directory."),
+    region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="Assumed AWS region."),
+    offline: bool = typer.Option(False, "--offline", help="Use the bundled or cached regional catalog without network access."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
+    pricing_source: Literal["public", "aws-regional", "distributed"] = typer.Option(
+        "public", "--pricing-source",
+        help="Bundled catalog, AWS regional offers, or distributed SQLite shards.",
+    ),
+    catalog_url: Optional[str] = typer.Option(
+        None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
+        help="Base URL for the distributed catalog.",
+    ),
+) -> None:
+    """Estimate selected components directly from literal Terraform resources."""
+    if not path.is_dir():
+        typer.secho(f"Directory not found: {path}", fg="red", err=True)
+        raise typer.Exit(code=2)
+    pricing = _create_pricing(pricing_source, region, None, offline, catalog_url)
+    if pricing is None:
+        raise RuntimeError("Pricing source selection returned no provider.")
+    if not pricing.available():
+        typer.secho(_pricing_query_warning(pricing), fg="red", err=True)
+        raise typer.Exit(code=2)
+    try:
+        result = estimate_root_module(path, pricing)
+    except ValueError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    result["pricing_note"] = _pricing_query_warning(pricing) if pricing.pricing_errors else ""
+    if json_output:
+        typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    table = Table(title="Static Terraform component estimates (partial)")
+    table.add_column("Resource")
+    table.add_column("USD/month", justify="right")
+    table.add_column("Status")
+    table.add_column("Limitations")
+    for resource in result["resources"]:
+        amount = resource["monthly_usd"]
+        table.add_row(
+            resource["address"], f"${amount:.2f}" if amount is not None else "unknown",
+            resource["status"], resource["reason"]
+        )
+    console.print(table)
+    for text in result["assumptions"] + result["warnings"]:
+        console.print(f"[yellow]{text}[/yellow]")
+    console.print(f"Catalog publication date: {result['catalog_publication_date'] or 'unknown'}")
+    if result["pricing_note"]:
+        console.print(result["pricing_note"])
 
 
 def _version_callback(value: bool) -> None:
@@ -84,19 +309,38 @@ def _display_plan_path(path: Path) -> str:
 
 
 def _create_pricing(
-    source: Literal["api", "public", "none"],
+    source: Literal["api", "public", "aws-regional", "distributed", "none"],
     region: str,
     profile: Optional[str],
+    offline: bool = False,
+    catalog_url: Optional[str] = None,
 ) -> AWSPricing | PublicCatalogPricing | None:
     if source == "api":
         return AWSPricing(region=region, profile=profile)
     if source == "public":
-        return PublicCatalogPricing(region=region)
+        return PublicCatalogPricing(region=region, offline=offline)
+    if source == "aws-regional":
+        return RegionalCatalogPricing(region=region, offline=offline)
+    if source == "distributed":
+        if not catalog_url:
+            typer.secho("--pricing-source distributed requires --catalog-url.", fg="red", err=True)
+            raise typer.Exit(code=2)
+        try:
+            return DistributedCatalogPricing(catalog_url, region=region, offline=offline)
+        except OfferCatalogError as exc:
+            _catalog_error(exc)
     return None
 
 
 def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
     services = ", ".join(sorted(pricing.pricing_errors))
+    if isinstance(pricing, DistributedCatalogPricing):
+        return f"Distributed catalog warnings: {services}. Missing prices remain unknown."
+    if isinstance(pricing, RegionalCatalogPricing):
+        return (
+            f"AWS regional catalog warnings: {services}. Missing prices remain unknown; "
+            "stale or refresh-failed entries use the cached snapshot."
+        )
     if isinstance(pricing, PublicCatalogPricing):
         if "PublicCatalogRegion" in pricing.pricing_errors:
             return (
@@ -127,6 +371,12 @@ def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
     )
 
 
+def _report_catalog_date(pricing: AWSPricing | None) -> str | None:
+    if isinstance(pricing, RegionalCatalogPricing) and len(pricing.publication_dates) > 1:
+        return None
+    return getattr(pricing, "catalog_published_at", None)
+
+
 @app.callback()
 def main(
     version: bool = typer.Option(
@@ -154,10 +404,17 @@ def scan(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of a rich report."),
     skip_pricing: bool = typer.Option(False, "--skip-pricing", help="Alias for --pricing-source none."),
-    pricing_source: Literal["api", "public", "none"] = typer.Option(
-        "api",
+    pricing_source: Literal["api", "public", "aws-regional", "distributed", "none"] = typer.Option(
+        "public",
         "--pricing-source",
-        help="Price source: authenticated AWS API, credential-free public catalog, or none.",
+        help="Price source: AWS API, bundled catalog, AWS regional offers, distributed shards, or none.",
+    ),
+    catalog_url: Optional[str] = typer.Option(
+        None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
+        help="Base URL for the distributed catalog.",
+    ),
+    offline: bool = typer.Option(
+        False, "--offline", help="Use the bundled or cached regional catalog without network access."
     ),
     output_format: Literal["terminal", "json", "markdown", "csv", "sarif"] = typer.Option(
         "terminal",
@@ -174,6 +431,13 @@ def scan(
     if not path.exists():
         typer.secho(f"Path not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
+    if offline and pricing_source == "api" and not skip_pricing:
+        typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
+        raise typer.Exit(code=2)
+    distributed_pricing = (
+        _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        if pricing_source == "distributed" and not skip_pricing else None
+    )
 
     selected = list(ALL_SCANNERS.keys())
     if scanners:
@@ -200,7 +464,7 @@ def scan(
         or (f.category == Category.NETWORKING and f.resource_type == "aws_nat_gateway")
         for f in findings
     ):
-        aws_pricing = _create_pricing(pricing_source, region, profile)
+        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         pricing_used = enrich_findings(findings, aws_pricing)
@@ -227,7 +491,7 @@ def scan(
             json_output=False,
             pricing_checked_at=pricing_checked_at,
             pricing_source=getattr(aws_pricing, "source_name", None),
-            catalog_published_at=getattr(aws_pricing, "catalog_published_at", None),
+            catalog_published_at=_report_catalog_date(aws_pricing),
             pricing_note=pricing_note,
         )
     else:
@@ -238,7 +502,7 @@ def scan(
             json_output=True,
             pricing_checked_at=pricing_checked_at,
             pricing_source=getattr(aws_pricing, "source_name", None),
-            catalog_published_at=getattr(aws_pricing, "catalog_published_at", None),
+            catalog_published_at=_report_catalog_date(aws_pricing),
             pricing_note=pricing_note,
         )
         payload = json.loads(report_text or "{}")
@@ -280,10 +544,17 @@ def scan_plan(
     profile: Optional[str] = typer.Option(None, "--profile", "-p", help="AWS profile for live pricing."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of a rich report."),
     skip_pricing: bool = typer.Option(False, "--skip-pricing", help="Alias for --pricing-source none."),
-    pricing_source: Literal["api", "public", "none"] = typer.Option(
-        "api",
+    pricing_source: Literal["api", "public", "aws-regional", "distributed", "none"] = typer.Option(
+        "public",
         "--pricing-source",
-        help="Price source: authenticated AWS API, credential-free public catalog, or none.",
+        help="Price source: AWS API, bundled catalog, AWS regional offers, distributed shards, or none.",
+    ),
+    catalog_url: Optional[str] = typer.Option(
+        None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
+        help="Base URL for the distributed catalog.",
+    ),
+    offline: bool = typer.Option(
+        False, "--offline", help="Use the bundled or cached regional catalog without network access."
     ),
     output_format: Literal["terminal", "json", "markdown", "csv", "sarif"] = typer.Option(
         "terminal",
@@ -297,6 +568,13 @@ def scan_plan(
     ),
 ) -> None:
     """Review local Terraform/Terragrunt plan JSON files without creating plans."""
+    if offline and pricing_source == "api" and not skip_pricing:
+        typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
+        raise typer.Exit(code=2)
+    distributed_pricing = (
+        _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        if pricing_source == "distributed" and not skip_pricing else None
+    )
     scanner = TerraformPlanScanner(region=region)
     try:
         findings = scanner.scan(plan_files)
@@ -314,7 +592,7 @@ def scan_plan(
         )
         for f in findings
     ):
-        aws_pricing = _create_pricing(pricing_source, region, profile)
+        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         if aws_pricing.available():
@@ -323,8 +601,12 @@ def scan_plan(
                 pricing_note = _pricing_query_warning(aws_pricing)
         else:
             pricing_note = (
-                "AWS Pricing API unavailable. Check credentials, API permissions, and "
-                "network access; unknown prices remain unset."
+                _pricing_query_warning(aws_pricing)
+                if isinstance(aws_pricing, PublicCatalogPricing)
+                else (
+                    "AWS Pricing API unavailable. Check credentials, API permissions, and "
+                    "network access; unknown prices remain unset."
+                )
             )
 
     pricing_checked_at = (
@@ -345,7 +627,7 @@ def scan_plan(
             json_output=False,
             pricing_checked_at=pricing_checked_at,
             pricing_source=getattr(aws_pricing, "source_name", None),
-            catalog_published_at=getattr(aws_pricing, "catalog_published_at", None),
+            catalog_published_at=_report_catalog_date(aws_pricing),
             unsupported_aws_resource_changes=scanner.unsupported_resource_changes,
             scan_mode="terraform-plan-json",
             pricing_note=pricing_note,
@@ -359,7 +641,7 @@ def scan_plan(
             json_output=True,
             pricing_checked_at=pricing_checked_at,
             pricing_source=getattr(aws_pricing, "source_name", None),
-            catalog_published_at=getattr(aws_pricing, "catalog_published_at", None),
+            catalog_published_at=_report_catalog_date(aws_pricing),
             unsupported_aws_resource_changes=scanner.unsupported_resource_changes,
             scan_mode="terraform-plan-json",
             pricing_note=pricing_note,

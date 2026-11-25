@@ -715,6 +715,8 @@ class TerraformPlanScanner:
                     "aws_ecs_task_definition",
                     "aws_ecs_service",
                     "aws_eip",
+                    "aws_lb",
+                    "aws_redshift_cluster",
                 }:
                     self.unsupported_resource_changes += 1
                     findings.append(
@@ -755,6 +757,89 @@ class TerraformPlanScanner:
                 after = change_data.get("after")
                 before = before if isinstance(before, dict) else None
                 after = after if isinstance(after, dict) else None
+                if resource_type == "aws_redshift_cluster":
+                    unknown = change_data.get("after_unknown")
+                    unknown = unknown if isinstance(unknown, dict) else {}
+                    before_region = (before.get("region") or resource_region) if before else None
+                    after_region = (after.get("region") or resource_region) if after else None
+                    known_regions = {
+                        value for value in (before_region, after_region)
+                        if isinstance(value, str) and value
+                    }
+                    if len(known_regions) == 1:
+                        resource_region = next(iter(known_regions))
+                    if before is not None and len(known_regions) > 1:
+                        before = dict(before)
+                        before["node_type"] = None
+                    if after is not None:
+                        after = dict(after)
+                        for key in ("node_type", "cluster_type", "number_of_nodes", "multi_az"):
+                            if unknown.get(key) is True:
+                                after[key] = None
+                        if unknown.get("region") is True or len(known_regions) > 1:
+                            after["node_type"] = None
+                        if len(known_regions) > 1 or any(
+                            unknown.get(key) is True
+                            for key in ("node_type", "cluster_type", "number_of_nodes", "multi_az", "region")
+                        ):
+                            after["_redshift_pricing_unknown"] = True
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"Redshift usage costs for '{address}' are unknown",
+                            description=(
+                                "Managed storage, snapshots, concurrency scaling, and other "
+                                "usage-based charges are not determined from the plan."
+                            ),
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            recommendation="Estimate managed storage and other usage separately.",
+                            evidence=f"{address}; actions={','.join(actions)}; usage quantities are unknown",
+                            assumptions=["Only provisioned compute node-hours are estimated separately."],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "usage-based-unpriced",
+                                "documentation_url": "https://aws.amazon.com/redshift/pricing/",
+                            },
+                        )
+                    )
+                if resource_type == "aws_lb":
+                    unknown = change_data.get("after_unknown")
+                    if after is not None and isinstance(unknown, dict) and unknown.get("load_balancer_type") is True:
+                        after = dict(after)
+                        after.pop("load_balancer_type", None)
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"Load balancer usage cost for '{address}' is unknown",
+                            description=(
+                                "Load balancer capacity-unit and related usage charges "
+                                "cannot be determined from the plan."
+                            ),
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            recommendation="Estimate capacity units and related usage separately.",
+                            evidence=f"{address}; actions={','.join(actions)}; capacity-unit usage is unknown",
+                            assumptions=[
+                                "The fixed-hour estimate does not include usage-based charges."
+                            ],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "usage-based-unpriced",
+                                "documentation_url": "https://aws.amazon.com/elasticloadbalancing/pricing/",
+                            },
+                        )
+                    )
                 if resource_type == "aws_eip" and after is not None:
                     expressions = resource_expressions.get(address, {})
                     pool_values_missing = not after.get(
@@ -1083,6 +1168,22 @@ class TerraformPlanScanner:
             before_size = after_size = None
             before_iops = after_iops = None
             before_throughput = after_throughput = None
+        elif resource_type == "aws_redshift_cluster":
+            before_type = before_values.get("node_type")
+            after_type = after_values.get("node_type")
+            before_size = _redshift_node_count(before_values)
+            after_size = _redshift_node_count(after_values)
+            engine_before = engine_after = None
+            multi_az_before = _known_bool(before_values.get("multi_az"))
+            multi_az_after = _known_bool(after_values.get("multi_az"))
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            fields = ("node_type", "cluster_type", "number_of_nodes", "multi_az")
+            changed = (
+                any(before_values.get(key) != after_values.get(key) for key in fields)
+                or before_exists != after_exists
+                or after_values.get("_redshift_pricing_unknown") is True
+            )
         elif resource_type == "aws_ebs_volume":
             before_type = before_values.get("type")
             after_type = after_values.get("type")
@@ -1110,6 +1211,15 @@ class TerraformPlanScanner:
             before_iops = after_iops = None
             before_throughput = after_throughput = None
             changed = before_exists != after_exists
+        elif resource_type == "aws_lb":
+            before_type = before_values.get("load_balancer_type")
+            after_type = after_values.get("load_balancer_type")
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = before_type != after_type or before_exists != after_exists
         elif resource_type == "aws_eip":
             before_type = "Public IPv4 address" if before_exists else None
             after_type = "Public IPv4 address" if after_exists else None
@@ -1207,12 +1317,19 @@ class TerraformPlanScanner:
             )
         elif resource_type == "aws_nat_gateway":
             details = f"NAT Gateway {before_label} -> {after_label}"
+        elif resource_type == "aws_lb":
+            details = f"load balancer type {before_label} -> {after_label}"
         elif resource_type == "aws_eip":
             details = f"Public IPv4 address {before_label} -> {after_label}"
         elif resource_type == "aws_elasticache_replication_group":
             details = (
                 f"ElastiCache {engine_before or 'unknown'} nodes "
                 f"{before_label} x {before_size or 'unknown'} -> "
+                f"{after_label} x {after_size or 'unknown'}"
+            )
+        elif resource_type == "aws_redshift_cluster":
+            details = (
+                f"Redshift nodes {before_label} x {before_size or 'unknown'} -> "
                 f"{after_label} x {after_size or 'unknown'}"
             )
         elif resource_type == "aws_ecs_task_definition":
@@ -1236,6 +1353,8 @@ class TerraformPlanScanner:
             "after_instance_type": after_type,
             "before_exists": before_exists,
             "after_exists": after_exists,
+            "before_lb_type": before_type if resource_type == "aws_lb" else None,
+            "after_lb_type": after_type if resource_type == "aws_lb" else None,
             "engine_before": engine_before,
             "engine_after": engine_after,
             "multi_az_before": multi_az_before,
@@ -1359,6 +1478,10 @@ class TerraformPlanScanner:
                 else None
             ),
         }
+        if resource_type == "aws_redshift_cluster":
+            fields = ("node_type", "cluster_type", "number_of_nodes", "multi_az")
+            meta["before_redshift_values"] = {key: before_values.get(key) for key in fields}
+            meta["after_redshift_values"] = {key: after_values.get(key) for key in fields}
         evidence = f"{address}; actions={','.join(actions)}; {details}"
         if resource_type == "aws_ebs_volume":
             cost_scope = "EBS storage component only"
@@ -1373,6 +1496,12 @@ class TerraformPlanScanner:
                 "Assumes 730 running hours per month.",
                 "NAT data processing, cross-AZ transfer, taxes, and discounts are excluded; public IPv4 addresses are priced separately when represented in the plan.",
             ]
+        elif resource_type == "aws_lb":
+            cost_scope = "regional ALB/NLB fixed hourly component only"
+            assumptions = [
+                "Assumes a regional load balancer running 730 hours per month; Outposts pricing is not included.",
+                "Capacity units, data transfer, taxes, discounts, and deployment overlap are excluded.",
+            ]
         elif resource_type == "aws_eip":
             cost_scope = "one AWS-owned public IPv4 address only"
             assumptions = [
@@ -1386,6 +1515,13 @@ class TerraformPlanScanner:
                 "Assumes 730 running hours per month for each planned cache node.",
                 "Cluster mode uses its planned shard and replica count; unknown node counts are not estimated.",
                 "Backups, data transfer, taxes, and discounts are excluded.",
+            ]
+        elif resource_type == "aws_redshift_cluster":
+            cost_scope = "single-AZ provisioned compute node-hours only"
+            assumptions = [
+                "Assumes 730 running hours per month per On-Demand compute node.",
+                "Multi-AZ and unknown cluster configurations are not priced.",
+                "Managed storage, snapshots, concurrency scaling, taxes, and discounts are excluded.",
             ]
         elif resource_type == "aws_ecs_task_definition":
             cost_scope = "one Linux Fargate task's CPU and memory only"
@@ -1433,6 +1569,18 @@ def _known_bool(value: Any) -> bool | None:
         return value
     if isinstance(value, str) and value.lower() in {"true", "false"}:
         return value.lower() == "true"
+    return None
+
+
+def _redshift_node_count(values: dict) -> int | None:
+    if values.get("multi_az") is not False:
+        return None
+    cluster_type = values.get("cluster_type")
+    count = values.get("number_of_nodes")
+    if cluster_type == "single-node" and (count is None or type(count) is int and count == 1):
+        return 1
+    if cluster_type == "multi-node" and type(count) is int and count >= 2:
+        return count
     return None
 
 
