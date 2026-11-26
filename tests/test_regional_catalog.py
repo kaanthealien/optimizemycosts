@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -12,6 +13,8 @@ import pytest
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
+from optimizemycosts.pricing.catalog_oci import _export_oci_catalog
+from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
@@ -594,6 +597,7 @@ def test_oci_export_preserves_selectable_shards_and_existing_snapshot(monkeypatc
     result = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["offers"] == 2
+    assert len(list((export / "objects").iterdir())) == 2
     assert json.loads((layout / "oci-layout").read_text()) == {"imageLayoutVersion": "1.0.0"}
 
     def blob(descriptor):
@@ -621,6 +625,98 @@ def test_oci_export_preserves_selectable_shards_and_existing_snapshot(monkeypatc
     shard.write_bytes(b"broken")
     failed = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
     assert failed.exit_code == 2
+    assert (layout / "index.json").read_bytes() == old_index
+
+
+@pytest.mark.parametrize("cross_device", [False, True])
+def test_temporary_export_is_consumed_without_touching_source_cache(monkeypatch, tmp_path, cross_device):
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    producer = tmp_path / "producer"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+    export, layout = tmp_path / "temporary-export", tmp_path / "oci"
+    result = CliRunner().invoke(app, ["catalog", "export", str(export)])
+    assert result.exit_code == 0, result.output
+    legacy = tmp_path / "legacy-oci"
+    original = CliRunner().invoke(app, ["catalog", "export-oci", str(export), str(legacy)])
+    assert original.exit_code == 0, original.output
+    manifest = json.loads((export / "manifest.json").read_text())
+    digest = manifest["offers"]["AmazonEC2"]["eu-central-1"]["sha256"]
+    shard = export / "objects" / f"{digest}.sqlite3"
+    original_inode = shard.stat().st_ino
+    cache = OfferCatalog(cache_dir=producer).root / "offers" / "AmazonEC2" / "eu-central-1.sqlite3"
+    cache_digest = hashlib.sha256(cache.read_bytes()).hexdigest()
+    original_replace = os.replace
+    attempted_moves = []
+
+    def replace(src, dst):
+        if str(src) == str(shard):
+            attempted_moves.append((src, dst))
+            if cross_device:
+                raise OSError(errno.EXDEV, "Cross-device link")
+        return original_replace(src, dst)
+
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_oci.os.replace", replace)
+    result = _export_oci_catalog(export, layout, consume=True)
+    blob = layout / "blobs" / "sha256" / digest
+    assert result["offers"] == 1 and len(attempted_moves) == 1
+    assert result["digest"] == json.loads(original.stdout)["digest"]
+    assert (layout / "index.json").read_bytes() == (legacy / "index.json").read_bytes()
+    assert hashlib.sha256(blob.read_bytes()).hexdigest() == digest == cache_digest
+    assert cache.is_file()
+    assert not shard.exists()
+    if cross_device:
+        assert blob.stat().st_ino != original_inode
+    else:
+        assert blob.stat().st_ino == original_inode
+
+
+def test_consumed_export_rejects_mutation_and_preserves_index(monkeypatch, tmp_path):
+    _create_export_fixture(tmp_path, "AmazonRDS")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    initial, updated, layout = tmp_path / "initial", tmp_path / "updated", tmp_path / "oci"
+    assert runner.invoke(app, ["catalog", "export", str(initial)]).exit_code == 0
+    assert runner.invoke(app, ["catalog", "export-oci", str(initial), str(layout)]).exit_code == 0
+    old_index = (layout / "index.json").read_bytes()
+
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    assert runner.invoke(app, ["catalog", "export", str(updated)]).exit_code == 0
+    manifest = json.loads((updated / "manifest.json").read_text())
+    digest = manifest["offers"]["AmazonEC2"]["eu-central-1"]["sha256"]
+    shard = updated / "objects" / f"{digest}.sqlite3"
+    original_replace = os.replace
+
+    def replace(src, dst):
+        if str(src) == str(shard):
+            with shard.open("ab") as file:
+                file.write(b"changed")
+        return original_replace(src, dst)
+
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_oci.os.replace", replace)
+    with pytest.raises(OfferCatalogError, match="Catalog shard changed during export"):
+        _export_oci_catalog(updated, layout, consume=True)
+    assert (layout / "index.json").read_bytes() == old_index
+    assert not (layout / "blobs" / "sha256" / digest).exists()
+
+
+def test_prepare_oci_rejects_changed_cache_version_and_preserves_index(monkeypatch, tmp_path):
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    producer = tmp_path / "producer"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+    runner = CliRunner()
+    export, layout = tmp_path / "export", tmp_path / "oci"
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    assert runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)]).exit_code == 0
+    old_index = (layout / "index.json").read_bytes()
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_prepare.preload_catalog", lambda *args, **kwargs: {
+        "counts": {"error": 0, "not_listed": 0},
+        "results": [{
+            "offer_code": "AmazonEC2", "region": "eu-central-1",
+            "version": "20260203000000", "status": "unchanged",
+        }],
+    })
+    with pytest.raises(OfferCatalogError, match="Cached version changed after AWS index refresh"):
+        prepare_oci_catalog(OfferCatalog(cache_dir=producer), layout, ["AmazonEC2"], ["eu-central-1"])
     assert (layout / "index.json").read_bytes() == old_index
 
 

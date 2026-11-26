@@ -265,7 +265,14 @@ reuse a compatible generic cache, but other raw offers remain unmodeled.
 Weekly CI refreshes the bundled supported prices, not the entire lazy catalog;
 the latter refreshes when requested.
 
-### Build an offline offer catalog
+### Optional: preload an offline offer catalog
+
+This is a producer/direct-AWS workflow, not a required step for the intended
+end-user experience. The planned GHCR distribution will fetch prebuilt shards
+as needed; that automatic default is not yet available. Today the default
+`public` pricing source uses the limited bundled catalog. Distributed catalogs
+require an explicit `--pricing-source distributed` and catalog URL; offline
+use requires the needed shards to be cached on persistent storage.
 
 Preload selected offers and locations, or explicitly select every offer and
 its published locations:
@@ -289,6 +296,10 @@ need disk space.
 Preload refreshes the service and region indexes, validates versioned URLs and
 reuses unchanged SQLite files. Run it again to resume an interrupted run or
 refresh changed versions. Downloads are sequential, with limited retries.
+Use `--workers 2` through `--workers 8` to process locations of the same
+service concurrently; the default is one worker. Parallel downloads increase
+network, memory and temporary disk usage and may encounter AWS throttling.
+Do not run multiple producers against the same cache or output concurrently.
 Progress goes to stderr; JSON results and per-location failures go to stdout.
 Failures or explicitly selected locations not listed for a service return a
 nonzero exit code; previously completed entries remain usable. Stale data is
@@ -366,9 +377,12 @@ Only successfully checked, currently listed entries are included; services
 with empty AWS region indexes are reported as `empty`. Any failed or explicitly
 unlisted selection prevents the OCI index from being replaced. The cache may
 contain updates from before the failure, so rerunning resumes from those.
-The temporary export and OCI layout need additional disk space, approximately
-two copies of the catalog on top of the producer cache during preparation;
-old OCI blobs are retained. The command does not publish to a registry.
+The temporary export is moved into the OCI layout shard by shard, rather than
+keeping two new full copies. Allow approximately one additional catalog copy
+beyond the producer cache, plus retained old OCI blobs, download/indexing
+temporary files and overhead. When the export and output are on different
+filesystems, copying may temporarily require space for one additional shard.
+The command does not publish to a registry.
 
 The layout contains a catalog index, one OCI artifact manifest per service and
 one SQLite blob per location. Only exported shards are included. A repeat
@@ -408,7 +422,7 @@ full publication requires explicitly checking the `publish` input. A manual
 updating `latest`. It then checks that the application downloads only the
 requested region and can read it offline, using workflow credentials. Select
 only one input. The original single-region ORAS round trip succeeded on GHCR;
-the new application-client verification still needs to run on GitHub. The test
+the two-region application-client verification also succeeded on GHCR. The test
 creates a package and candidate tag and does not change their visibility.
 New GHCR packages default to private; check an existing smoke package's
 visibility before running it. Do not enable full publication
@@ -416,8 +430,11 @@ until the private-package access, runner disk and GitHub usage limits are
 acceptable. A new GHCR package may be private; visibility is not changed by
 the workflow.
 
-The workflow caches the producer's public AWS data, but GitHub may evict the
-cache or it may exceed available quota, requiring a full AWS download later.
+The workflow uses four workers and attempts to save completed cache entries
+even if preparation fails. Cancellation or runner failure can prevent saving;
+GitHub may also evict the cache or it may exceed available quota, requiring a
+full AWS download later. Full-catalog runtime and runner disk needs have not
+been verified.
 Candidate tags and old OCI blobs are not automatically deleted. Standard
 public-repository runners are currently free; private-repository usage has
 limits and may incur charges. The example URL is not a ready-to-use endpoint.

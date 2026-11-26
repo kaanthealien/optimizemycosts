@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -40,6 +41,11 @@ def validate_oci_output(output: Path) -> None:
 
 def export_oci_catalog(source: Path, output: Path) -> dict:
     """Create an OCI layout from an existing, validated catalog export."""
+    return _export_oci_catalog(source, output, consume=False)
+
+
+def _export_oci_catalog(source: Path, output: Path, *, consume: bool) -> dict:
+    """Consume only disposable exports; never pass a persistent source with consume=True."""
     source = source.expanduser().resolve()
     output = output.expanduser().resolve()
     if source.is_relative_to(output) or output.is_relative_to(source):
@@ -105,6 +111,9 @@ def export_oci_catalog(source: Path, output: Path) -> dict:
                 shard = source / "objects" / f"{digest}.sqlite3"
                 if not shard.resolve().is_relative_to(source / "objects"):
                     raise ValueError("Invalid catalog shard path.")
+                dest = blobs / digest
+                if consume and not shard.exists() and dest.is_file():
+                    shard = dest
                 if shard.stat().st_size != entry["size"] or _digest(shard) != digest:
                     raise ValueError(f"Invalid catalog shard {service}/{region}.")
                 metadata = OfferCatalog._cache_metadata(shard, service, region)
@@ -113,24 +122,37 @@ def export_oci_catalog(source: Path, output: Path) -> dict:
                 with closing(sqlite3.connect(f"{shard.as_uri()}?mode=ro", uri=True)) as db:
                     if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                         raise ValueError(f"Invalid SQLite shard {service}/{region}.")
-                dest = blobs / digest
                 if dest.exists():
                     if dest.stat().st_size != entry["size"] or _digest(dest) != digest:
                         raise ValueError(f"Existing OCI blob {digest} is corrupt.")
                 else:
-                    temporary = None
-                    try:
-                        with tempfile.NamedTemporaryFile(dir=blobs, delete=False) as out, shard.open("rb") as src:
-                            temporary = Path(out.name)
-                            for chunk in iter(lambda: src.read(1024 * 1024), b""):
-                                out.write(chunk)
-                        if temporary.stat().st_size != entry["size"] or _digest(temporary) != digest:
+                    moved = False
+                    if consume:
+                        try:
+                            os.replace(shard, dest)
+                            moved = True
+                        except OSError as exc:
+                            if exc.errno != errno.EXDEV:
+                                raise
+                        if moved and (dest.stat().st_size != entry["size"] or _digest(dest) != digest):
+                            dest.unlink()
                             raise ValueError(f"Catalog shard changed during export: {service}/{region}.")
-                        os.replace(temporary, dest)
+                    if not moved:
                         temporary = None
-                    finally:
-                        if temporary is not None:
-                            temporary.unlink(missing_ok=True)
+                        try:
+                            with tempfile.NamedTemporaryFile(dir=blobs, delete=False) as out, shard.open("rb") as src:
+                                temporary = Path(out.name)
+                                for chunk in iter(lambda: src.read(1024 * 1024), b""):
+                                    out.write(chunk)
+                            if temporary.stat().st_size != entry["size"] or _digest(temporary) != digest:
+                                raise ValueError(f"Catalog shard changed during export: {service}/{region}.")
+                            os.replace(temporary, dest)
+                            temporary = None
+                        finally:
+                            if temporary is not None:
+                                temporary.unlink(missing_ok=True)
+                        if consume:
+                            shard.unlink()
                 layers.append({
                     "mediaType": _SHARD,
                     "digest": f"sha256:{digest}",
