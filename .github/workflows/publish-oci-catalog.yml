@@ -15,6 +15,11 @@ on:
         type: boolean
         default: false
         required: true
+      prepare_only:
+        description: Prepare all offers without publishing to GHCR
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -29,16 +34,19 @@ jobs:
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       ((github.event_name == 'schedule' && vars.OMC_CATALOG_PUBLISH_ENABLED == 'true') ||
-       (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.verify)))
+       (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.verify || inputs.prepare_only)))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
       CATALOG_CACHE_PREFIX: ${{ github.event_name == 'workflow_dispatch' && inputs.verify && 'aws-oci-catalog-smoke-v2' || 'aws-oci-catalog-v2' }}
     steps:
       - name: Reject conflicting requests
-        if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.verify
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          ((inputs.publish && inputs.verify) || (inputs.publish && inputs.prepare_only) ||
+           (inputs.verify && inputs.prepare_only))
         run: |
-          echo "Select either publish or verify, not both." >&2
+          echo "Select only one of publish, verify, or prepare_only." >&2
           exit 1
 
       - uses: actions/checkout@v7
@@ -82,8 +90,10 @@ jobs:
             echo "exit_code=$status" >> "$GITHUB_OUTPUT"
             exit "$status"
           else
+            SECONDS=0
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
               --all-services --all-regions --workers 4 > "$RUNNER_TEMP/omc-catalog-report.json"
+            echo "elapsed_seconds=$SECONDS" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Save producer cache, including partial progress
@@ -92,6 +102,47 @@ jobs:
         with:
           path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
           key: ${{ env.CATALOG_CACHE_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Report full preparation
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.prepare_only && steps.prepare.outcome == 'success'
+        env:
+          ELAPSED_SECONDS: ${{ steps.prepare.outputs.elapsed_seconds }}
+        run: |
+          uv run python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "omc-catalog-report.json").read_text())
+          rows = report["preload"]["results"]
+          selected = [row for row in rows if row["status"] in {"downloaded", "unchanged"}]
+          assert report["oci"] is not None
+          print(f"Prepared {len(selected)} service/location shards for "
+                f"{len({row['offer_code'] for row in selected})} offers and "
+                f"{len({row['region'] for row in selected})} locations.")
+          print(f"Statuses: {report['preload']['counts']}; elapsed: {os.environ['ELAPSED_SECONDS']} seconds.")
+          PY
+          du -sh "$RUNNER_TEMP/omc-catalog-cache" "$RUNNER_TEMP/omc-catalog-oci"
+          df -h "$RUNNER_TEMP"
+
+      - name: Report full preparation errors
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.prepare_only && steps.prepare.outcome == 'failure'
+        run: |
+          uv run python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["RUNNER_TEMP"]) / "omc-catalog-report.json"
+          if not path.is_file() or path.stat().st_size == 0:
+              print("No structured report was produced; inspect the preparation step logs.")
+          else:
+              report = json.loads(path.read_text())
+              print(f"Statuses: {report['preload']['counts']}")
+              for row in report["preload"]["results"]:
+                  if row["status"] in {"error", "not_listed"}:
+                      print(f"{row['offer_code']}/{row.get('region', '-')}: {row['error']}")
+          PY
 
       - name: Verify the expected partial preparation failure
         if: github.event_name == 'workflow_dispatch' && inputs.verify
@@ -165,16 +216,19 @@ jobs:
           PY
 
       - name: Install ORAS
+        if: github.event_name != 'workflow_dispatch' || !inputs.prepare_only
         uses: oras-project/setup-oras@v2
         with:
           version: 1.4.0
 
       - name: Authenticate to GHCR
+        if: github.event_name != 'workflow_dispatch' || !inputs.prepare_only
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Upload and verify candidate
+        if: github.event_name != 'workflow_dispatch' || !inputs.prepare_only
         id: candidate
         env:
           SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
@@ -232,7 +286,7 @@ jobs:
           PY
 
       - name: Promote complete catalog
-        if: github.event_name != 'workflow_dispatch' || !inputs.verify
+        if: github.event_name != 'workflow_dispatch' || (!inputs.verify && !inputs.prepare_only)
         env:
           CANDIDATE: ${{ steps.candidate.outputs.reference }}
         run: oras tag "$CANDIDATE" latest

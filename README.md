@@ -421,6 +421,12 @@ package, verifies its root digest and only then updates `latest`. The full
 publication has not been run on GitHub. Its weekly schedule is disabled unless the
 repository variable `OMC_CATALOG_PUBLISH_ENABLED` is set to `true`; manual
 full publication requires explicitly checking the `publish` input. A manual
+`prepare_only` dispatch builds the full catalog without authenticating to GHCR,
+uploading a package or changing `latest`; it reports shard counts, preparation
+time and disk usage after preparation, and attempts to save its producer cache
+for a later run. It still
+downloads AWS price lists and consumes runner time, disk space and private
+Actions usage. A manual
 `verify` dispatch instead publishes two QuickSight regions to a separate
 `-aws-catalog-smoke` package, copies it back and verifies the digest without
 updating `latest`. It then checks that the application downloads only the
@@ -432,8 +438,8 @@ both SQLite shards and retries with the valid locations. Unchanged versions
 must be reused. Both successful-preparation and failure-and-resume cache tests
 have passed on GitHub. The latter tests an unlisted
 location, not an interrupted download or runner termination. Select only one
-input. The single-region ORAS round trip and the two-region application-client
-verification succeeded on GHCR. The test
+of `publish`, `prepare_only` and `verify`. The single-region ORAS round trip
+and the two-region application-client verification succeeded on GHCR. The test
 creates a package and candidate tag and does not change their visibility.
 New GHCR packages default to private; check an existing smoke package's
 visibility before running it. Do not enable full publication
