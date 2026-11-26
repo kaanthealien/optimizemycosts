@@ -16,6 +16,7 @@ def preload_catalog(
     regions: list[str] | None,
     *,
     progress: Callable[[dict[str, str]], None] | None = None,
+    allow_empty_regions: bool = False,
 ) -> dict[str, Any]:
     if catalog.offline:
         raise OfferCatalogError("Preloading requires network access to the AWS public indexes.")
@@ -42,7 +43,11 @@ def preload_catalog(
             continue
         targets = sorted(locations if regions is None else set(regions))
         if not targets:
-            record({"offer_code": service, "status": "error", "error": "AWS region index is empty."})
+            record({
+                "offer_code": service,
+                "status": "empty" if allow_empty_regions and regions is None else "error",
+                "error": "AWS region index is empty.",
+            })
         for region in targets:
             if region not in locations:
                 record({
@@ -74,7 +79,8 @@ def preload_catalog(
         "results": results,
         "counts": {
             status: sum(row["status"] == status for row in results)
-            for status in ("downloaded", "unchanged", "not_listed", "error")
+            for status in ("downloaded", "unchanged", "not_listed", "error", "empty")
+            if status != "empty" or allow_empty_regions
         },
         "warnings": catalog.warnings,
     }

@@ -27,6 +27,13 @@ _MODELED_OFFERS = {
     "aws_redshift_cluster": "AmazonRedshift",
 }
 
+_RELATED_OFFERS = {
+    "aws_s3_bucket": "AmazonS3",
+    "aws_lambda_function": "AWSLambda",
+    "aws_cloudwatch_log_group": "AmazonCloudWatch",
+    "aws_opensearch_domain": "AmazonES",
+}
+
 
 def _offer_candidates(resource_type: str, offers: set[str]) -> list[str]:
     tokens = resource_type.removeprefix("aws_").split("_")
@@ -48,9 +55,10 @@ def _validate_mappings(catalog: OfferCatalog, mappings: dict[str, str]) -> set[s
 
 
 def _resource_mapping(resource_type: str, offers: set[str], mappings: dict[str, str]) -> tuple[str, list[str]]:
-    selected = mappings.get(resource_type) or _MODELED_OFFERS.get(resource_type)
-    if selected and selected in offers:
-        return ("explicit" if resource_type in mappings else "modeled"), [selected]
+    for label, source in (("explicit", mappings), ("modeled", _MODELED_OFFERS), ("related", _RELATED_OFFERS)):
+        selected = source.get(resource_type)
+        if selected and selected in offers:
+            return label, [selected]
     candidates = _offer_candidates(resource_type, offers)
     return ("name-candidate" if len(candidates) == 1 else "unresolved"), candidates
 

@@ -249,7 +249,10 @@ bulunması, Terraform maliyet veya tavsiye modelinin de bulunduğu anlamına gel
 `inventory`, kökteki `.tf` kaynaklarını veya `--plan` ile bir Terraform/
 Terragrunt plan JSON'undaki yönetilen kaynakları, modül adresleri dahil tarar.
 İsme dayalı adaylar **doğrulanmamıştır**; `--map aws_type=OfferCode` ile
-eşleştirme belirtilebilir. `--fetch` tek adaylı teklifleri açıkça indirir ve
+eşleştirme belirtilebilir. `related` eşleştirmeleri S3 bucket, Lambda function,
+CloudWatch log group ve OpenSearch domain kaynaklarını ilgili servis tekliflerine
+bağlar; kaynak bazlı maliyet modeli veya teklifin her fiyatının kaynağa
+uygulanabilir olduğunu göstermez. `--fetch` tek adaylı teklifleri açıkça indirir ve
 başarısız indirmeleri sıfır olmayan çıkış koduyla bildirir. HCL modül çağrıları,
 provider bölgeleri ve dinamik kaynak adetleri çözümlenmez; planlarda provider
 alias bölgeleri de çözümlenmez. Kaynak bölgesi bilinmediğinde seçilen bölge
@@ -347,6 +350,80 @@ olabilir. Hash, indirilen dosyanın manifestle eşleştiğini doğrular, ancak
 manifest imzalanmadığından kaynağın güvenilir olduğunu kanıtlamaz. HTTPS veya
 yalnızca localhost HTTP kabul edilir. Bu yerel prototip; genel hosting ve
 haftalık otomatik yayın henüz kurulmuş değildir.
+
+Export'u yerel bir OCI image layout olarak hazırlamak için:
+
+```bash
+uv run optimizemycosts catalog export-oci "$HOME/omc-catalog-export" "$HOME/omc-catalog-oci"
+```
+
+Üretici, seçili teklifleri yenileyip OCI snapshot'ını tek komutla da
+hazırlayabilir:
+
+```bash
+uv run optimizemycosts catalog prepare-oci "$HOME/omc-catalog-oci" \
+  --service AmazonQuickSight --region eu-central-1
+# Her servis ve yayınlanmış konum için açık tercih:
+uv run optimizemycosts catalog prepare-oci "$HOME/omc-catalog-oci" \
+  --all-services --all-regions
+```
+
+Üretici AWS sürümlerini kontrol eder ve değişmeyen SQLite dosyalarını yeniden
+indirmez. Yalnızca başarıyla kontrol edilmiş ve halen listelenen kayıtlar
+snapshot'a eklenir; AWS bölge indeksi boş olan servisler `empty` olarak
+raporlanır. İndirme hatası veya açıkça seçilen bir konumun listelenmemesi OCI
+indeksinin değiştirilmesini engeller. Başarısızlıktan önce yenilenmiş önbellek
+kayıtları korunur; aynı komut tekrar çalıştırılabilir. Hazırlık sırasında
+üretici önbelleğine ek olarak geçici export ve OCI layout için yaklaşık iki
+katalog kopyası kadar alan gerekir; eski OCI blob'ları korunur. Komut registry'ye
+yayın yapmaz.
+
+Layout bir katalog indeksi, her servis için bir OCI artifact manifesti ve her
+konum için bir SQLite blob içerir. Yalnızca export edilmiş parçalar eklenir.
+Tekrar çalıştırıldığında doğrulanmış blob'lar kullanılır, eski blob'lar korunur
+ve doğrulama başarılıysa layout indeksi atomik olarak değiştirilir. Bu komut
+registry'ye yayın yapmaz.
+
+Dağıtım istemcisi **public** GHCR kataloğunu OCI URL ile de okuyabilir.
+Aşağıdaki adres örnektir; şu anda yayınlanmış bir katalog değildir:
+
+```bash
+uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
+  --catalog-url oci+https://ghcr.io/example-owner/omc-catalog:latest --json
+```
+
+Public GHCR için anonim indirme token'ı otomatik alınır; kullanıcıdan GitHub
+veya AWS anahtarı istenmez. Private registry kimlik doğrulaması desteklenmez.
+Yerel test için `oci+http://127.0.0.1:PORT/repository:tag` kullanılabilir.
+İstemci indeksi, seçilen servis manifestini ve yalnızca gerekli SQLite
+parçasını indirir. İndeks 24 saat önbelleklenir; servis manifesti ve parça
+SHA-256 ile doğrulanır. Önbellekteki kayıtlar offline kullanılabilir. Registry
+istenen repo, parça hash'i ve istemci IP'sini görür; Terraform kodu veya planı
+gönderilmez. Katalog indeksi imzalı değildir; hash'ler yayıncının kimliğini
+değil, parçanın indeksle tutarlılığını doğrular.
+
+İsteğe bağlı [OCI katalog yayın workflow'u](.github/workflows/publish-oci-catalog.yml)
+tüm yayınlanmış konumları hazırlar, ayrı GHCR paketine aday sürümü yükler,
+kök digest'i doğrular ve ancak sonra `latest` etiketini günceller. GitHub'da
+henüz çalıştırılmamış veya doğrulanmamıştır. Haftalık zamanlama, repo değişkeni
+`OMC_CATALOG_PUBLISH_ENABLED` değeri `true` yapılmadıkça kapalıdır; elle
+tam yayın için `publish` onayı gerekir. Elle seçilen `verify` ise bir
+QuickSight bölgesini ayrı bir `-aws-catalog-smoke` paketine yükler, geri indirip
+digest'i doğrular ve `latest` etiketini değiştirmez. İki seçenekten yalnızca
+biri seçilmelidir. Bu test workflow kimlik bilgileriyle registry gidiş-dönüşünü
+doğrular; katalog istemcisinin private erişimini test etmez. Paket ve aday
+etiket oluşturur, görünürlüğü değiştirmez. Yeni GHCR paketleri varsayılan olarak
+private'tır; mevcut bir test paketinin görünürlüğünü çalıştırmadan önce kontrol
+edin. Private paket erişimi, runner disk alanı ve GitHub kullanım limitleri
+uygun görülmeden tam yayını etkinleştirmeyin. Bu istemci yalnızca public GHCR
+okuyabilir.
+
+Workflow public AWS verisinin üretici önbelleğini saklar; GitHub önbelleği
+silebilir veya kota yetersiz kalabilir, bu durumda sonradan tam AWS indirmesi
+gerekir. Aday etiketler ve eski OCI blob'ları otomatik silinmez. Public repo
+standart runner'ları şu anda ücretsizdir; private repo kullanımında limit ve
+olası ücret vardır. Örnek URL kullanıma hazır bir endpoint değildir.
+Yukarıdaki HTTP(S) dağıtımı da desteklenmeye devam eder.
 
 #### Docker ile kalıcı katalog
 

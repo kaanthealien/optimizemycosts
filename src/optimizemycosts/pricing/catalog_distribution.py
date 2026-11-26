@@ -58,7 +58,9 @@ def _validate_manifest(data: object) -> dict:
     return data
 
 
-def export_catalog(catalog: OfferCatalog, output: Path) -> dict:
+def export_catalog(
+    catalog: OfferCatalog, output: Path, *, selected_versions: dict[tuple[str, str], str] | None = None,
+) -> dict:
     output = output.expanduser().resolve()
     if output.is_relative_to(catalog.root) or catalog.root.is_relative_to(output):
         raise OfferCatalogError("Export directory must be separate from the source cache.")
@@ -71,7 +73,16 @@ def export_catalog(catalog: OfferCatalog, output: Path) -> dict:
             _validate_manifest(json.loads((output / "manifest.json").read_bytes()))
         except (OSError, ValueError) as exc:
             raise OfferCatalogError(f"Could not read existing export manifest: {exc}") from exc
-    sources = sorted((catalog.root / "offers").glob("*/*.sqlite3"))
+    if selected_versions is None:
+        sources = sorted((catalog.root / "offers").glob("*/*.sqlite3"))
+    else:
+        for service, region in selected_versions:
+            if not _CODE.fullmatch(service) or not _REGION.fullmatch(region):
+                raise OfferCatalogError("Invalid selected source cache path.")
+        sources = [
+            catalog.root / "offers" / service / f"{region}.sqlite3"
+            for service, region in sorted(selected_versions)
+        ]
     if not sources:
         raise OfferCatalogError("No cached offers to export; run catalog preload first.")
     objects = output / "objects"
@@ -96,6 +107,8 @@ def export_catalog(catalog: OfferCatalog, output: Path) -> dict:
             version = metadata.get("version", "")
             if not re.fullmatch(r"[0-9]{1,32}", version):
                 raise ValueError("Missing or invalid AWS version.")
+            if selected_versions is not None and version != selected_versions[(service, region)]:
+                raise ValueError("Cached version changed after AWS index refresh.")
             size = path.stat().st_size
             if not 0 < size <= _MAX_SHARD:
                 raise ValueError("SQLite shard exceeds the distribution size limit.")
@@ -118,6 +131,9 @@ def export_catalog(catalog: OfferCatalog, output: Path) -> dict:
                 finally:
                     if temporary is not None:
                         temporary.unlink(missing_ok=True)
+            copied_metadata = catalog._cache_metadata(dest, service, region)
+            if copied_metadata != metadata:
+                raise ValueError("Source cache metadata changed during export.")
             offers.setdefault(service, {})[region] = {
                 "sha256": digest, "size": size, "version": version,
                 "publication_date": metadata["publicationDate"],
@@ -210,13 +226,20 @@ class DistributedCatalog:
         except (httpx.HTTPError, OSError, ValueError) as exc:
             raise OfferCatalogError(f"Could not load distributed catalog manifest: {type(exc).__name__}: {exc}") from exc
 
-    def fetch(self, service: str, region: str) -> Path:
-        if not _CODE.fullmatch(service) or not _REGION.fullmatch(region):
-            raise OfferCatalogError("Invalid service or region.")
+    def _entry(self, service: str, region: str) -> dict:
         manifest = self.manifest()
         entry = manifest["offers"].get(service, {}).get(region)
         if entry is None:
             raise OfferCatalogError(f"Distributed catalog does not contain {service}/{region}.")
+        return entry
+
+    def _download_shard(self, entry: dict, output) -> None:
+        self._download(f"{self.base_url}/objects/{entry['sha256']}.sqlite3", output, entry["size"])
+
+    def fetch(self, service: str, region: str) -> Path:
+        if not _CODE.fullmatch(service) or not _REGION.fullmatch(region):
+            raise OfferCatalogError("Invalid service or region.")
+        entry = self._entry(service, region)
         checked_at = datetime.fromisoformat(entry["checked_at"])
         if datetime.now(timezone.utc) - checked_at > timedelta(hours=24):
             self.warnings.append(f"Distributed offer {service}/{region} has not been checked in 24 hours.")
@@ -234,7 +257,7 @@ class DistributedCatalog:
             try:
                 with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
                     temporary = Path(out.name)
-                    self._download(f"{self.base_url}/objects/{entry['sha256']}.sqlite3", out, entry["size"])
+                    self._download_shard(entry, out)
                 if temporary.stat().st_size != entry["size"] or _digest(temporary) != entry["sha256"]:
                     raise ValueError("Shard size or SHA-256 mismatch.")
                 metadata = self.catalog._cache_metadata(temporary, service, region)
@@ -259,6 +282,16 @@ class DistributedCatalog:
             service, region, sku=sku, product_family=product_family,
             attributes=attributes, limit=limit, offset=offset,
         )
+
+
+def open_distributed_catalog(
+    url: str, *, cache_dir: Path | None = None, offline: bool = False,
+) -> DistributedCatalog:
+    if url.startswith(("oci+https://", "oci+http://")):
+        from optimizemycosts.pricing.catalog_registry import RegistryCatalog
+
+        return RegistryCatalog(url, cache_dir=cache_dir, offline=offline)
+    return DistributedCatalog(url, cache_dir=cache_dir, offline=offline)
 
 
 class _DistributedOfferReader(OfferCatalog):

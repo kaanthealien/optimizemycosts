@@ -1,0 +1,118 @@
+name: Publish AWS OCI catalog
+
+on:
+  schedule:
+    - cron: "0 9 * * 2"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Build all AWS regional offers and publish the catalog
+        type: boolean
+        default: false
+        required: true
+      verify:
+        description: Test a small catalog in a separate package (does not update latest)
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: aws-oci-catalog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      ((github.event_name == 'schedule' && vars.OMC_CATALOG_PUBLISH_ENABLED == 'true') ||
+       (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.verify)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Reject conflicting requests
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.verify
+        run: |
+          echo "Select either publish or verify, not both." >&2
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Set up Python
+        run: uv python install 3.11
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Validate producer and consumer
+        run: uv run pytest -q tests/test_offer_catalog.py tests/test_regional_catalog.py
+
+      - name: Restore AWS catalog cache
+        if: github.event_name != 'workflow_dispatch' || !inputs.verify
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
+          key: aws-oci-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: aws-oci-catalog-v2-
+
+      - name: Prepare catalog
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/omc-catalog-cache
+          SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
+        run: |
+          if [ "$SMOKE_TEST" = "true" ]; then
+            uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
+              --service AmazonQuickSight --region us-east-1 > "$RUNNER_TEMP/omc-catalog-report.json"
+          else
+            uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
+              --all-services --all-regions > "$RUNNER_TEMP/omc-catalog-report.json"
+          fi
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@v2
+        with:
+          version: 1.4.0
+
+      - name: Authenticate to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Upload and verify candidate
+        id: candidate
+        env:
+          SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
+        run: |
+          if [ "$SMOKE_TEST" = "true" ]; then
+            repository="ghcr.io/${GITHUB_REPOSITORY,,}-aws-catalog-smoke"
+          else
+            repository="ghcr.io/${GITHUB_REPOSITORY,,}-aws-catalog"
+          fi
+          candidate="$repository:run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          oras cp --from-oci-layout "$RUNNER_TEMP/omc-catalog-oci:latest" "$candidate"
+          oras manifest fetch --descriptor "$candidate" > "$RUNNER_TEMP/omc-candidate-descriptor.json"
+          uv run python -c 'import json, os; from pathlib import Path; p = Path(os.environ["RUNNER_TEMP"]); expected = json.loads((p / "omc-catalog-report.json").read_text())["oci"]["digest"]; actual = json.loads((p / "omc-candidate-descriptor.json").read_text())["digest"]; assert actual == expected, "Published catalog digest differs from the prepared snapshot"'
+          echo "reference=$candidate" >> "$GITHUB_OUTPUT"
+
+      - name: Verify private catalog round trip
+        if: github.event_name == 'workflow_dispatch' && inputs.verify
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.reference }}
+        run: |
+          oras cp --to-oci-layout "$CANDIDATE" "$RUNNER_TEMP/omc-catalog-roundtrip:check"
+          oras manifest fetch --oci-layout --descriptor "$RUNNER_TEMP/omc-catalog-roundtrip:check" > "$RUNNER_TEMP/omc-roundtrip-descriptor.json"
+          uv run python -c 'import json, os; from pathlib import Path; p = Path(os.environ["RUNNER_TEMP"]); expected = json.loads((p / "omc-catalog-report.json").read_text())["oci"]["digest"]; actual = json.loads((p / "omc-roundtrip-descriptor.json").read_text())["digest"]; assert actual == expected, "Downloaded catalog digest differs from the prepared snapshot"'
+
+      - name: Promote complete catalog
+        if: github.event_name != 'workflow_dispatch' || !inputs.verify
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.reference }}
+        run: oras tag "$CANDIDATE" latest

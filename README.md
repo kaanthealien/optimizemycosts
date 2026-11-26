@@ -243,7 +243,10 @@ or recommendation models exist for it.
 
 `inventory` scans root `.tf` resources or, with `--plan`, managed resources in
 one Terraform/Terragrunt plan JSON, including module addresses. It reports
-name-based candidates as **unverified**; `--map aws_type=OfferCode` overrides
+name-based candidates as **unverified**. The `related` mappings associate S3
+buckets, Lambda functions, CloudWatch log groups and OpenSearch domains with
+their service offers; they do not imply a resource-level cost model or that
+every offer price applies to the resource. `--map aws_type=OfferCode` overrides
 one mapping. `--fetch` explicitly downloads unique candidates and reports
 individual failures with a nonzero exit code. HCL module calls, provider regions,
 and dynamic resource counts are not resolved; plan provider aliases are not
@@ -340,6 +343,79 @@ per-shard limit. Hashes verify agreement with the manifest, not authenticity:
 the manifest is not signed. Only HTTPS or localhost HTTP URLs are accepted.
 This is a local prototype; public hosting and scheduled weekly publication
 are not configured.
+
+To prepare the export as a local OCI image layout:
+
+```bash
+uv run optimizemycosts catalog export-oci "$HOME/omc-catalog-export" "$HOME/omc-catalog-oci"
+```
+
+Alternatively, a catalog producer can refresh selected offers and build a
+snapshot in one command:
+
+```bash
+uv run optimizemycosts catalog prepare-oci "$HOME/omc-catalog-oci" \
+  --service AmazonQuickSight --region eu-central-1
+# Explicit opt-in to every service and its published locations:
+uv run optimizemycosts catalog prepare-oci "$HOME/omc-catalog-oci" \
+  --all-services --all-regions
+```
+
+The producer checks AWS versions and reuses unchanged cached SQLite files.
+Only successfully checked, currently listed entries are included; services
+with empty AWS region indexes are reported as `empty`. Any failed or explicitly
+unlisted selection prevents the OCI index from being replaced. The cache may
+contain updates from before the failure, so rerunning resumes from those.
+The temporary export and OCI layout need additional disk space, approximately
+two copies of the catalog on top of the producer cache during preparation;
+old OCI blobs are retained. The command does not publish to a registry.
+
+The layout contains a catalog index, one OCI artifact manifest per service and
+one SQLite blob per location. Only exported shards are included. A repeat
+reuses verified blobs, retains old blobs and atomically replaces the layout
+index after successful validation. The command does not publish to a registry.
+
+The distributed client can also read a **public** GHCR catalog using an OCI
+URL. This is an example URL, not a catalog that is currently published:
+
+```bash
+uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
+  --catalog-url oci+https://ghcr.io/example-owner/omc-catalog:latest --json
+```
+
+Public GHCR uses an automatically obtained anonymous pull token; no GitHub
+or AWS key is required. Private registry authentication is not supported.
+For local testing, `oci+http://127.0.0.1:PORT/repository:tag` is also accepted.
+The client fetches the index, the selected service manifest and only the
+requested SQLite shard. Indexes are cached for 24 hours; service manifests and
+shards are checked against their SHA-256 digests. Cached entries can be used
+offline. The registry sees the requested repository, shard hash and client IP,
+not the Terraform source or plan. The catalog index is not signed: hashes
+provide integrity relative to that index, not publisher authentication.
+
+An opt-in [OCI catalog publishing workflow](.github/workflows/publish-oci-catalog.yml)
+prepares all published locations, uploads a candidate to a separate GHCR
+package, verifies its root digest and only then updates `latest`. It has not
+been run or verified on GitHub. Its weekly schedule is disabled unless the
+repository variable `OMC_CATALOG_PUBLISH_ENABLED` is set to `true`; manual
+full publication requires explicitly checking the `publish` input. A manual
+`verify` dispatch instead publishes one QuickSight region to a separate
+`-aws-catalog-smoke` package, copies it back and verifies the digest without
+updating `latest`. Select only one input. This tests the registry round trip
+using workflow credentials, not private access by the catalog client; it
+creates a package and candidate tag and does not change their visibility.
+New GHCR packages default to private; check an existing smoke package's
+visibility before running it. Do not enable full publication
+until the private-package access, runner disk and GitHub usage limits are
+acceptable. A new GHCR package may be private, and this client supports public
+GHCR reads only; visibility is not changed by the workflow.
+
+The workflow caches the producer's public AWS data, but GitHub may evict the
+cache or it may exceed available quota, requiring a full AWS download later.
+Candidate tags and old OCI blobs are not automatically deleted. Standard
+public-repository runners are currently free; private-repository usage has
+limits and may incur charges. The example URL is not a ready-to-use endpoint.
+The original HTTP(S) distribution remains supported.
 
 #### Persistent catalog with Docker
 

@@ -12,7 +12,7 @@ from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogErro
 
 
 REGION = "eu-central-1"
-SERVICES = ("AmazonQuickSight", "AmazonS3", "AmazonES", "AWSELB")
+SERVICES = ("AmazonQuickSight", "AmazonS3", "AmazonES", "AWSELB", "AWSLambda", "AmazonCloudWatch")
 
 
 def _indexes(service):
@@ -165,6 +165,9 @@ def test_inventory_fetches_unique_candidates_only_and_reports_unresolved(monkeyp
         resource "aws_s3_bucket" "second" {}
         resource "aws_quicksight_analysis" "report" {}
         resource "aws_opensearch_domain" "search" {}
+        resource "aws_lambda_function" "function" {}
+        resource "aws_cloudwatch_log_group" "logs" {}
+        resource "aws_unknown_service" "unresolved" {}
         resource "aws_s3_bucket" "provider_alias" { provider = aws.other }
         resource "aws_s3_bucket" "zero" { count = 0 }
         resource "aws_s3_bucket" "dynamic" { count = var.count }
@@ -176,23 +179,30 @@ def test_inventory_fetches_unique_candidates_only_and_reports_unresolved(monkeyp
     rows = {r["address"]: r for r in payload["resources"]}
     assert rows["aws_quicksight_analysis.report"]["offer_candidates"] == ["AmazonQuickSight"]
     assert rows["aws_quicksight_analysis.report"]["mapping"] == "name-candidate"
-    assert rows["aws_opensearch_domain.search"]["mapping"] == "unresolved"
+    assert rows["aws_opensearch_domain.search"]["mapping"] == "related"
+    assert rows["aws_opensearch_domain.search"]["offer_candidates"] == ["AmazonES"]
+    assert rows["aws_lambda_function.function"]["offer_candidates"] == ["AWSLambda"]
+    assert rows["aws_cloudwatch_log_group.logs"]["offer_candidates"] == ["AmazonCloudWatch"]
+    assert rows["aws_s3_bucket.first"]["mapping"] == "related"
+    assert rows["aws_unknown_service.unresolved"]["mapping"] == "unresolved"
     assert rows["aws_s3_bucket.provider_alias"]["fetch_skipped_reason"]
     assert rows["aws_s3_bucket.zero"]["fetch_skipped_reason"]
     assert rows["aws_s3_bucket.dynamic"]["fetch_skipped_reason"]
-    assert {row["offer_code"] for row in payload["offers"]} == {"AmazonS3", "AmazonQuickSight"}
+    assert {row["offer_code"] for row in payload["offers"]} == {
+        "AmazonS3", "AmazonQuickSight", "AmazonES", "AWSLambda", "AmazonCloudWatch",
+    }
     offer_calls = [url for url in calls if f"/{REGION}/index.json" in url]
-    assert len(offer_calls) == 2
+    assert len(offer_calls) == 5
     assert any("not cost estimates" in warning for warning in payload["warnings"])
 
     result = CliRunner().invoke(app, [
         "catalog", "inventory", str(source), "--fetch",
-        "--map", "aws_opensearch_domain=AmazonES",
+        "--map", "aws_opensearch_domain=AmazonS3",
     ])
     assert result.exit_code == 0, result.output
     rows = {r["address"]: r for r in json.loads(result.output)["resources"]}
     assert rows["aws_opensearch_domain.search"]["mapping"] == "explicit"
-    assert rows["aws_opensearch_domain.search"]["offer_candidates"] == ["AmazonES"]
+    assert rows["aws_opensearch_domain.search"]["offer_candidates"] == ["AmazonS3"]
     assert sum("/AmazonES/current/" in url and f"/{REGION}/index.json" in url for url in calls) == 1
 
 
@@ -219,6 +229,13 @@ def test_plan_inventory_handles_modules_and_unknown_regions_without_leaking_valu
                     "after": {"region": REGION}, "after_unknown": {"region": True},
                 },
             },
+            {
+                "mode": "managed", "type": "aws_opensearch_domain",
+                "address": "module.search.aws_opensearch_domain.domain",
+                "change": {
+                    "actions": ["create"], "before": None, "after": {"region": REGION},
+                },
+            },
         ],
     }))
     result = CliRunner().invoke(app, ["catalog", "inventory", str(plan), "--plan", "--fetch"])
@@ -227,8 +244,10 @@ def test_plan_inventory_handles_modules_and_unknown_regions_without_leaking_valu
     payload = json.loads(result.output)
     rows = {r["address"]: r for r in payload["resources"]}
     assert rows["module.analytics.aws_quicksight_analysis.report"]["offer_candidates"] == ["AmazonQuickSight"]
+    assert rows["module.search.aws_opensearch_domain.domain"]["mapping"] == "related"
+    assert rows["module.search.aws_opensearch_domain.domain"]["offer_candidates"] == ["AmazonES"]
     assert rows["aws_s3_bucket.unknown"]["fetch_skipped_reason"] == "Resource region is unknown."
-    assert [offer["offer_code"] for offer in payload["offers"]] == ["AmazonQuickSight"]
+    assert [offer["offer_code"] for offer in payload["offers"]] == ["AmazonES", "AmazonQuickSight"]
     assert not any("/AmazonS3/" in url for url in calls)
 
 
@@ -443,3 +462,87 @@ def test_preload_retries_partial_download_and_rejects_untrusted_version_url(monk
     assert result.exit_code == 2
     assert "Invalid or missing versioned URL" in result.stdout
     assert not any("example.invalid" in url for url in calls)
+
+
+def test_prepare_oci_reuses_versions_excludes_unlisted_and_preserves_snapshot(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.time.sleep", lambda _: None)
+    state = {
+        "services": ["AmazonS3", "AmazonQuickSight", "AWSSupplyChain"],
+        "version": "20260102000000",
+        "fail": False,
+    }
+    calls = []
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        calls.append(url)
+        if url.endswith("/aws/index.json"):
+            payload = {"offers": {code: {"offerCode": code} for code in state["services"]}}
+        elif url.endswith("/region_index.json"):
+            service = url.split("/")[-3]
+            locations = {} if service == "AWSSupplyChain" else {REGION: {
+                "regionCode": REGION,
+                "currentVersionUrl": f"/offers/v1.0/aws/{service}/{state['version']}/{REGION}/index.json",
+            }}
+            payload = {"regions": locations}
+        else:
+            if state["fail"]:
+                raise httpx.ConnectError("network down")
+            service = url.split("/")[-4]
+            payload = _offer(service)
+            payload["version"] = state["version"]
+        yield _Response(json.dumps(payload).encode())
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", stream)
+    output = tmp_path / "oci"
+    args = ["catalog", "prepare-oci", str(output), "--all-services", "--all-regions"]
+    runner = CliRunner()
+    first = runner.invoke(app, args)
+    assert first.exit_code == 0, first.output
+    report = json.loads(first.stdout)
+    assert report["preload"]["counts"]["downloaded"] == 2
+    assert report["preload"]["counts"]["empty"] == 1
+    assert report["oci"]["offers"] == 2
+    assert len([url for url in calls if f"/{REGION}/index.json" in url]) == 2
+
+    state["services"].remove("AmazonQuickSight")
+    second = runner.invoke(app, args)
+    assert second.exit_code == 0, second.output
+    report = json.loads(second.stdout)
+    assert report["preload"]["counts"]["unchanged"] == 1
+    assert report["oci"]["offers"] == 1
+    assert len([url for url in calls if f"/{REGION}/index.json" in url]) == 2
+    index = json.loads((output / "index.json").read_bytes())
+    catalog = json.loads((output / "blobs" / "sha256" / index["manifests"][0]["digest"][7:]).read_bytes())
+    assert [row["annotations"]["io.optimizemycosts.catalog.service"] for row in catalog["manifests"]] == ["AmazonS3"]
+    old_index = (output / "index.json").read_bytes()
+
+    state.update(version="20260203000000", fail=True)
+    failed = runner.invoke(app, args)
+    assert failed.exit_code == 2
+    report = json.loads(failed.stdout)
+    assert report["oci"] is None
+    assert report["preload"]["counts"]["error"] == 1
+    assert (output / "index.json").read_bytes() == old_index
+    assert not list(tmp_path.glob("omc-catalog-export-*"))
+
+    state["fail"] = False
+    resumed = runner.invoke(app, args)
+    assert resumed.exit_code == 0, resumed.output
+    assert json.loads(resumed.stdout)["preload"]["counts"]["downloaded"] == 1
+    assert (output / "index.json").read_bytes() != old_index
+
+
+def test_prepare_oci_rejects_invalid_destination_before_network(monkeypatch, tmp_path):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    output = tmp_path / "important"
+    output.mkdir()
+    (output / "keep").write_text("unchanged")
+    result = CliRunner().invoke(app, [
+        "catalog", "prepare-oci", str(output), "--all-services", "--all-regions",
+    ])
+    assert result.exit_code == 2
+    assert calls == []
+    assert (output / "keep").read_text() == "unchanged"
