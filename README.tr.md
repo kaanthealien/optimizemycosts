@@ -437,8 +437,13 @@ değiştirmeden hazırlar; parça sayısını, hazırlık süresini ve hazırlı
 disk kullanımını raporlar, üretici önbelleğini sonraki çalıştırma için
 kaydetmeyi dener. AWS fiyat
 listeleri yine indirilir; runner süresi, disk alanı ve private Actions kotası
-kullanılır. `publish`, `verify` ve `prepare_only` seçeneklerinden yalnızca biri
-seçilmelidir. Ardından verify workflow kimlik bilgileriyle istemcinin yalnızca
+kullanılır. `verify_full` ise tüm kataloğu ayrı bir `-aws-catalog-candidate`
+paketine çalıştırmaya özel etiketle yükler, kök digest'i doğrular ve seçmeli
+OpenSearch fiyatlaması ile çevrimdışı CLI tahminini sınar. Katalog tamamını
+tekrar indirmez veya `latest` etiketini güncellemez. Aday paket oluşturabilir
+ve tam kataloğu yükler; mevcut bir aday paketin görünürlüğünü önce kontrol
+edin. `publish`, `verify`, `verify_full` ve `prepare_only` seçeneklerinden
+yalnızca biri seçilmelidir. Ardından verify workflow kimlik bilgileriyle istemcinin yalnızca
 istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
 ORAS gidiş-dönüşü ve iki bölgeli istemci doğrulaması GHCR'de başarılı oldu.
 Test ayrıca boş ve ayrı bir test önbelleğiyle başlar; iki geçerli konumun
@@ -457,7 +462,9 @@ uygun görülmeden tam yayını etkinleştirmeyin.
 Workflow dört worker kullanır ve hazırlık başarısız olsa bile tamamlanan
 önbelleği kaydetmeye çalışır. İptal veya runner hatası kaydı engelleyebilir;
 GitHub önbelleği silebilir ya da kota yetersiz kalabilir. Bu durumlarda tam AWS
-indirmesi tekrar gerekebilir. Tam katalog süresi ve runner disk ihtiyacı henüz
+indirmesi tekrar gerekebilir. GitHub'daki tam `prepare_only` çalışması yaklaşık
+20 dakikada başarılı oldu; hazırlık ve önbellek kaydından sonra runner'da
+6,3 GB boş alan kaldı. Tam katalog yükleme süresi ve disk kullanımı henüz
 doğrulanmadı. Aday etiketler ve eski OCI blob'ları otomatik silinmez. Public repo
 standart runner'ları şu anda ücretsizdir; private repo kullanımında limit ve
 olası ücret vardır. Örnek URL kullanıma hazır bir endpoint değildir.

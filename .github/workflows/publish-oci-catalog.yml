@@ -20,6 +20,11 @@ on:
         type: boolean
         default: false
         required: true
+      verify_full:
+        description: Upload and test a full catalog in a separate candidate package
+        type: boolean
+        default: false
+        required: true
 
 permissions:
   contents: read
@@ -34,7 +39,7 @@ jobs:
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       ((github.event_name == 'schedule' && vars.OMC_CATALOG_PUBLISH_ENABLED == 'true') ||
-       (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.verify || inputs.prepare_only)))
+       (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.verify || inputs.prepare_only || inputs.verify_full)))
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -44,9 +49,10 @@ jobs:
         if: >-
           github.event_name == 'workflow_dispatch' &&
           ((inputs.publish && inputs.verify) || (inputs.publish && inputs.prepare_only) ||
-           (inputs.verify && inputs.prepare_only))
+           (inputs.publish && inputs.verify_full) || (inputs.verify && inputs.prepare_only) ||
+           (inputs.verify && inputs.verify_full) || (inputs.prepare_only && inputs.verify_full))
         run: |
-          echo "Select only one of publish, verify, or prepare_only." >&2
+          echo "Select only one of publish, verify, prepare_only, or verify_full." >&2
           exit 1
 
       - uses: actions/checkout@v7
@@ -104,7 +110,7 @@ jobs:
           key: ${{ env.CATALOG_CACHE_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Report full preparation
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.prepare_only && steps.prepare.outcome == 'success'
+        if: always() && github.event_name == 'workflow_dispatch' && (inputs.prepare_only || inputs.verify_full) && steps.prepare.outcome == 'success'
         env:
           ELAPSED_SECONDS: ${{ steps.prepare.outputs.elapsed_seconds }}
         run: |
@@ -126,7 +132,7 @@ jobs:
           df -h "$RUNNER_TEMP"
 
       - name: Report full preparation errors
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.prepare_only && steps.prepare.outcome == 'failure'
+        if: always() && github.event_name == 'workflow_dispatch' && (inputs.prepare_only || inputs.verify_full) && steps.prepare.outcome == 'failure'
         run: |
           uv run python - <<'PY'
           import json
@@ -232,17 +238,23 @@ jobs:
         id: candidate
         env:
           SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
+          FULL_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_full }}
         run: |
           if [ "$SMOKE_TEST" = "true" ]; then
             repository="ghcr.io/${GITHUB_REPOSITORY,,}-aws-catalog-smoke"
+          elif [ "$FULL_TEST" = "true" ]; then
+            repository="ghcr.io/${GITHUB_REPOSITORY,,}-aws-catalog-candidate"
           else
             repository="ghcr.io/${GITHUB_REPOSITORY,,}-aws-catalog"
           fi
           candidate="$repository:run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          df -h "$RUNNER_TEMP"
           oras cp --from-oci-layout "$RUNNER_TEMP/omc-catalog-oci:latest" "$candidate"
+          df -h "$RUNNER_TEMP"
           oras manifest fetch --descriptor "$candidate" > "$RUNNER_TEMP/omc-candidate-descriptor.json"
           uv run python -c 'import json, os; from pathlib import Path; p = Path(os.environ["RUNNER_TEMP"]); expected = json.loads((p / "omc-catalog-report.json").read_text())["oci"]["digest"]; actual = json.loads((p / "omc-candidate-descriptor.json").read_text())["digest"]; assert actual == expected, "Published catalog digest differs from the prepared snapshot"'
           echo "reference=$candidate" >> "$GITHUB_OUTPUT"
+          echo "Verified candidate: $candidate"
 
       - name: Verify private catalog round trip
         if: github.event_name == 'workflow_dispatch' && inputs.verify
@@ -285,8 +297,70 @@ jobs:
           print("Selected shard and offline cache verified.")
           PY
 
+      - name: Verify full catalog selective pricing and offline estimate
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_full
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.reference }}
+          OPTIMIZEMYCOSTS_GHCR_USERNAME: ${{ github.actor }}
+          OPTIMIZEMYCOSTS_GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv run python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          from unittest.mock import patch
+          from optimizemycosts.pricing.distributed import DistributedCatalogPricing
+          from optimizemycosts.pricing.regional import RegionalCatalogPricing
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          url = "oci+https://" + os.environ["CANDIDATE"]
+          cache = root / "omc-full-consumer-cache"
+          region = "eu-central-1"
+          node_type = "m6g.large.search"
+          producer = RegionalCatalogPricing(region=region, cache_dir=root / "omc-catalog-cache", offline=True)
+          expected = producer.opensearch_node_hourly_quote(node_type)
+          assert expected is not None, producer.pricing_errors
+          pricing = DistributedCatalogPricing(url, region=region, cache_dir=cache)
+          with patch.object(pricing.distribution, "_registry_download", wraps=pricing.distribution._registry_download) as download:
+              quote = pricing.opensearch_node_hourly_quote(node_type)
+              paths = [call.args[0] for call in download.call_args_list]
+          assert quote is not None, pricing.pricing_errors
+          assert (quote.amount, quote.currency, quote.sku, quote.catalog_publication_date) == (
+              expected.amount, expected.currency, expected.sku, expected.catalog_publication_date
+          )
+          assert len(paths) == 3 and paths[0].startswith("manifests/")
+          assert paths[1].startswith("manifests/sha256:") and paths[2].startswith("blobs/sha256:")
+          offline = DistributedCatalogPricing(url, region=region, cache_dir=cache, offline=True)
+          with patch("optimizemycosts.pricing.catalog_registry.httpx.stream", side_effect=AssertionError("network in offline mode")):
+              offline_quote = offline.opensearch_node_hourly_quote(node_type)
+          assert offline_quote is not None and (offline_quote.amount, offline_quote.sku) == (quote.amount, quote.sku)
+
+          source = root / "omc-full-estimate"
+          source.mkdir()
+          (source / "main.tf").write_text(
+              'resource "aws_opensearch_domain" "example" {\n'
+              '  cluster_config {\n'
+              '    instance_type = "m6g.large.search"\n'
+              '    instance_count = 2\n'
+              '  }\n'
+              '}\n'
+          )
+          result = subprocess.run(
+              ["optimizemycosts", "estimate", str(source), "--region", region,
+               "--pricing-source", "distributed", "--catalog-url", url, "--offline", "--json"],
+              env={**os.environ, "XDG_CACHE_HOME": str(cache)}, capture_output=True, text=True,
+          )
+          if result.returncode:
+              raise RuntimeError(f"Offline estimate failed ({result.returncode}): {result.stderr}")
+          row = json.loads(result.stdout)["resources"][0]
+          assert row["status"] == "partial" and row["catalog_pricing"]["sku"] == quote.sku
+          assert row["monthly_usd"] == round(quote.amount * 730 * 2, 2)
+          print("Full candidate: selective OpenSearch pricing and offline CLI estimate verified.")
+          PY
+
       - name: Promote complete catalog
-        if: github.event_name != 'workflow_dispatch' || (!inputs.verify && !inputs.prepare_only)
+        if: github.event_name != 'workflow_dispatch' || (!inputs.verify && !inputs.prepare_only && !inputs.verify_full)
         env:
           CANDIDATE: ${{ steps.candidate.outputs.reference }}
         run: oras tag "$CANDIDATE" latest

@@ -427,6 +427,12 @@ time and disk usage after preparation, and attempts to save its producer cache
 for a later run. It still
 downloads AWS price lists and consumes runner time, disk space and private
 Actions usage. A manual
+`verify_full` dispatch prepares all offers, uploads a run-tagged candidate to
+the separate `-aws-catalog-candidate` package, checks its root digest and
+verifies selective OpenSearch pricing and an offline CLI estimate. It does not
+download the entire catalog again or promote `latest`. It may create the
+candidate package and uploads the complete catalog; check an existing package's
+visibility first. A manual
 `verify` dispatch instead publishes two QuickSight regions to a separate
 `-aws-catalog-smoke` package, copies it back and verifies the digest without
 updating `latest`. It then checks that the application downloads only the
@@ -438,7 +444,7 @@ both SQLite shards and retries with the valid locations. Unchanged versions
 must be reused. Both successful-preparation and failure-and-resume cache tests
 have passed on GitHub. The latter tests an unlisted
 location, not an interrupted download or runner termination. Select only one
-of `publish`, `prepare_only` and `verify`. The single-region ORAS round trip
+of `publish`, `prepare_only`, `verify_full` and `verify`. The single-region ORAS round trip
 and the two-region application-client verification succeeded on GHCR. The test
 creates a package and candidate tag and does not change their visibility.
 New GHCR packages default to private; check an existing smoke package's
@@ -450,8 +456,9 @@ the workflow.
 The workflow uses four workers and attempts to save completed cache entries
 even if preparation fails. Cancellation or runner failure can prevent saving;
 GitHub may also evict the cache or it may exceed available quota, requiring a
-full AWS download later. Full-catalog runtime and runner disk needs have not
-been verified.
+full AWS download later. A full `prepare_only` run succeeded on GitHub in
+about 20 minutes, with 6.3 GB of runner disk free after preparation and cache
+saving. Full-catalog upload time and disk usage have not been verified.
 Candidate tags and old OCI blobs are not automatically deleted. Standard
 public-repository runners are currently free; private-repository usage has
 limits and may incur charges. The example URL is not a ready-to-use endpoint.

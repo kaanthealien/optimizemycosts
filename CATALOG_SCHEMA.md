@@ -114,13 +114,18 @@ by default and full publication has not
 been run on GitHub. Manual `prepare_only` builds the complete layout without
 GHCR authentication or publication, reports counts, preparation time and disk
 usage after preparation, and attempts to save the producer cache; it still
-consumes AWS bandwidth and runner resources. A separate manual `verify` mode publishes a two-region
+consumes AWS bandwidth and runner resources. A full preparation completed on
+GitHub; the full upload has not been tested. Manual `verify_full` uploads a
+run-tagged full catalog to a separate candidate package, verifies its root
+digest, and checks selective OpenSearch pricing and an offline CLI estimate
+without downloading every shard again. It can create that package and does not
+change its visibility. A separate manual `verify` mode publishes a two-region
 smoke catalog to a different package and checks both an ORAS round trip and
 selective private reads by the application, using workflow credentials. It also
 checks that an unlisted location causes a partial preparation to fail, saves
 and restores the isolated cache, then checks version-aware reuse on retry.
 Successful-preparation and failure-and-resume cache checks passed on GitHub;
 the failure scenario does not simulate a download interruption or runner
-termination. Neither `prepare_only` nor `verify` promotes `latest`, and only
-one manual mode can be selected. The earlier single-region
+termination. Neither `prepare_only`, `verify_full` nor `verify` promotes
+`latest`, and only one manual mode can be selected. The earlier single-region
 ORAS round trip and two-region application-client verification succeeded on GHCR.
