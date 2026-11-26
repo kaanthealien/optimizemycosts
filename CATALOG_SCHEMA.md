@@ -39,6 +39,9 @@ Capacity units and other load balancer charges are not included.
 extended-support, node, and usage-based charges are separate.
 `redshift_node` covers flat regional provisioned compute-node hourly rates;
 managed storage, snapshots, and concurrency scaling are separate.
+`opensearch_node` covers flat regional standard instance hours, excluding
+extended-support SKUs. The resource adapter prices only configured data nodes;
+other node types, storage and extended support remain separate.
 
 ## Generic offer cache
 
@@ -113,7 +116,7 @@ smoke catalog to a different package and checks both an ORAS round trip and
 selective private reads by the application, using workflow credentials. It also
 checks that an unlisted location causes a partial preparation to fail, saves
 and restores the isolated cache, then checks version-aware reuse on retry.
-Successful-preparation cache restore was verified on GitHub; the new failure
-scenario has not yet run there and does not simulate a download interruption
-or runner termination. It never promotes `latest`. The earlier single-region
+Successful-preparation and failure-and-resume cache checks passed on GitHub;
+the failure scenario does not simulate a download interruption or runner
+termination. It never promotes `latest`. The earlier single-region
 ORAS round trip and two-region application-client verification succeeded on GHCR.

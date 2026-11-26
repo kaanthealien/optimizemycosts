@@ -32,6 +32,16 @@ def test_bundled_redshift_node_prices_cover_all_configured_regions():
         assert quote.catalog_publication_date
 
 
+def test_bundled_opensearch_data_node_prices_cover_all_configured_regions():
+    regions = json.loads(
+        (Path(__file__).parents[1] / "data" / "aws-price-regions.json").read_text()
+    )
+    for region in regions:
+        quote = PublicCatalogPricing(region=region, offline=True).opensearch_node_hourly_quote("m6g.large.search")
+        assert quote is not None, region
+        assert quote.amount > 0 and quote.catalog_publication_date
+
+
 def _catalog_bytes(region="eu-central-1"):
     payload = {
         "schema_version": 1,

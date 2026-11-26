@@ -117,6 +117,39 @@ def test_redshift_api_uses_only_flat_compute_node_dimensions(monkeypatch):
     assert filters["operation"] == "RunComputeNode:0001"
 
 
+def test_opensearch_api_excludes_extended_support_and_tiered_prices(monkeypatch):
+    def product(sku, usage, end_range, price):
+        return json.dumps({
+            "product": {
+                "sku": sku,
+                "productFamily": "Amazon OpenSearch Service Instance",
+                "attributes": {
+                    "servicecode": "AmazonES", "regionCode": "eu-central-1",
+                    "locationType": "AWS Region", "instanceType": "m6g.large.search",
+                    "operation": "ESDomain", "usagetype": usage,
+                },
+            },
+            "terms": {"OnDemand": {"term": {"priceDimensions": {
+                "dimension": {
+                    "unit": "Hrs", "beginRange": "0", "endRange": end_range,
+                    "pricePerUnit": {"USD": price},
+                }
+            }}}},
+        })
+
+    client = StubClient([
+        product("node", "EUC1-ESInstance:m6g.large", "Inf", "0.12"),
+        product("extended", "EUC1-EnhancedOSExtendedSupport:m6g.large", "Inf", "0.2"),
+        product("tiered", "EUC1-ESInstance:m6g.large", "100", "0.01"),
+    ])
+    pricing = AWSPricing(region="eu-central-1")
+    monkeypatch.setattr(pricing, "_get_client", lambda: client)
+    quote = pricing.opensearch_node_hourly_quote("m6g.large.search")
+    assert quote is not None
+    assert (quote.sku, quote.amount) == ("node", 0.12)
+    assert {item["Field"]: item["Value"] for item in client.filters}["operation"] == "ESDomain"
+
+
 def test_elasticache_pricing_excludes_extended_support_skus(monkeypatch):
     def product(sku, usage_type, amount):
         return json.dumps(

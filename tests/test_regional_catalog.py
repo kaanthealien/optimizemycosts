@@ -17,6 +17,7 @@ from optimizemycosts.pricing.catalog_oci import _export_oci_catalog
 from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
+from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
 
 
@@ -361,6 +362,53 @@ def test_redshift_regional_offer_in_an_additional_region_and_offline_cache(monke
     offline = RegionalCatalogPricing(region=region, cache_dir=tmp_path, offline=True)
     assert offline.redshift_node_hourly_quote("ra3.xlplus").amount == 1.25
     assert len(calls) == 1
+
+
+def test_opensearch_regional_and_distributed_catalog_prices_work_offline(monkeypatch, tmp_path):
+    region = "eu-north-1"
+    payload = json.loads(_offer(service="AmazonES", region=region))
+    payload["version"] = "20261125000000"
+    payload["products"] = {"node": {
+        "sku": "node", "productFamily": "Amazon OpenSearch Service Instance",
+        "attributes": {
+            "servicecode": "AmazonES", "regionCode": region, "locationType": "AWS Region",
+            "instanceType": "m6g.large.search", "operation": "ESDomain",
+            "usagetype": "EUN1-ESInstance:m6g.large",
+        },
+    }}
+    payload["terms"]["OnDemand"] = {"node": {"term": {"priceDimensions": {"dimension": {
+        "unit": "Hrs", "beginRange": "0", "endRange": "Inf", "pricePerUnit": {"USD": "0.12"},
+    }}}}}
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        yield _Response(json.dumps(payload).encode())
+
+    with monkeypatch.context() as regional_patch:
+        regional_patch.setattr("optimizemycosts.pricing.regional.httpx.stream", stream)
+        regional = RegionalCatalogPricing(region=region, cache_dir=tmp_path / "regional")
+        assert regional.opensearch_node_hourly_quote("m6g.large.search").amount == 0.12
+        offline = RegionalCatalogPricing(region=region, cache_dir=tmp_path / "regional", offline=True)
+        assert offline.opensearch_node_hourly_quote("m6g.large.search").amount == 0.12
+
+    producer = tmp_path / "producer"
+    catalog = OfferCatalog(cache_dir=producer)
+    database = catalog.root / "offers" / "AmazonES" / f"{region}.sqlite3"
+    database.parent.mkdir(parents=True)
+    raw = tmp_path / "offer.json"
+    raw.write_text(json.dumps(payload))
+    OfferCatalog._build_database(raw, database, "AmazonES", region)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+    export = tmp_path / "export"
+    result = CliRunner().invoke(app, ["catalog", "export", str(export)])
+    assert result.exit_code == 0, result.output
+    requests = []
+    with _serve_catalog(export, requests) as url:
+        distributed = DistributedCatalogPricing(url, region=region, cache_dir=tmp_path / "consumer")
+        quote = distributed.opensearch_node_hourly_quote("m6g.large.search")
+        assert quote is not None and quote.amount == 0.12
+    offline = DistributedCatalogPricing(url, region=region, cache_dir=tmp_path / "consumer", offline=True)
+    assert offline.opensearch_node_hourly_quote("m6g.large.search").amount == 0.12
 
 
 def test_plan_scan_uses_lazy_catalog(monkeypatch, tmp_path):

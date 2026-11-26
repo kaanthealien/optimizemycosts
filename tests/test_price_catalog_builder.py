@@ -424,6 +424,35 @@ def test_builder_selects_only_flat_regional_redshift_compute_node_prices(tmp_pat
     assert rows[0]["source_publication_date"] == "2026-11-20T03:48:50Z"
 
 
+def test_builder_selects_only_standard_flat_opensearch_instance_rates(tmp_path):
+    region = "eu-central-1"
+    attributes = {
+        "servicecode": "AmazonES", "regionCode": region, "locationType": "AWS Region",
+        "instanceType": "m6g.large.search", "operation": "ESDomain",
+        "usagetype": "EUC1-ESInstance:m6g.large",
+    }
+    family = "Amazon OpenSearch Service Instance"
+    products = [
+        _product("node", family, attributes, 0.1, "Hrs"),
+        _product("extended", family, {**attributes, "usagetype": "EUC1-EnhancedOSExtendedSupport:m6g.large"}, 0.2, "Hrs"),
+        _product("wrong-instance", family, {**attributes, "usagetype": "EUC1-ESInstance:m6g.xlarge"}, 0.3, "Hrs"),
+        _product("outposts", family, {**attributes, "locationType": "AWS Outposts"}, 0.4, "Hrs"),
+        _product("tiered", family, attributes, 0.01, "Hrs"),
+    ]
+    for product in products:
+        sku = product["product"]["sku"]
+        dimension = product["terms"]["OnDemand"][sku][f"{sku}.term"]["priceDimensions"][f"{sku}.dimension"]
+        dimension["endRange"] = "100" if sku == "tiered" else "Inf"
+    offer_path = tmp_path / "AmazonES.json"
+    _write_offer(offer_path, products)
+    output = tmp_path / "catalog.json.gz"
+    build_catalog({(region, "AmazonES"): offer_path}, output)
+    rows = json.loads(gzip.decompress(output.read_bytes()))["prices"]
+    assert [(row["sku"], row["kind"], row["amount"]) for row in rows] == [
+        ("node", "opensearch_node", 0.1)
+    ]
+
+
 def test_catalog_coverage_validation_rejects_missing_regional_price_kinds():
     with pytest.raises(ValueError, match="eu-central-1:.*ec2_instance"):
         validate_catalog_coverage([], ["eu-central-1"])

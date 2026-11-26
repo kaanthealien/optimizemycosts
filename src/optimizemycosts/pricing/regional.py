@@ -25,7 +25,7 @@ from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogErro
 
 _SERVICES = frozenset({
     "AmazonEC2", "AmazonRDS", "AmazonElastiCache", "AmazonECS",
-    "AmazonVPC", "AWSELB", "AmazonEKS", "AmazonRedshift",
+    "AmazonVPC", "AWSELB", "AmazonEKS", "AmazonRedshift", "AmazonES",
 })
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+")
 _MAX_OFFER_BYTES = 2 * 1024 * 1024 * 1024

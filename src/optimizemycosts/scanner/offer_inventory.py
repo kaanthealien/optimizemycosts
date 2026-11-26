@@ -25,13 +25,13 @@ _MODELED_OFFERS = {
     "aws_lb": "AWSELB",
     "aws_eks_cluster": "AmazonEKS",
     "aws_redshift_cluster": "AmazonRedshift",
+    "aws_opensearch_domain": "AmazonES",
 }
 
 _RELATED_OFFERS = {
     "aws_s3_bucket": "AmazonS3",
     "aws_lambda_function": "AWSLambda",
     "aws_cloudwatch_log_group": "AmazonCloudWatch",
-    "aws_opensearch_domain": "AmazonES",
 }
 
 

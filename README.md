@@ -163,6 +163,9 @@ hours are shown as a scenario, not a determination of the cluster's current
 support status. Redshift provisioned single-AZ compute-node hours are partial;
 the node type, cluster type, `multi_az = false`, and multi-node count must be
 literal. Snapshot restores and explicit resource regions are not resolved.
+OpenSearch estimates only data-node hours when `instance_type` and
+`instance_count` are literal; dedicated main, warm and coordinator nodes,
+storage and extended support remain unpriced.
 RDS requires a literal supported engine, class, and `multi_az`;
 gp3 requires explicit baseline IOPS and throughput. An `aws_lb` must specify a literal `load_balancer_type`
 of `application` or `network`. All other AWS resources, dynamic
@@ -207,6 +210,7 @@ AWS credentials:
 | `aws_instance` | Linux/Shared On-Demand compute; selected Graviton alternatives |
 | `aws_db_instance` | Supported MySQL, PostgreSQL, and MariaDB On-Demand instance rates |
 | `aws_redshift_cluster` | Single-AZ provisioned compute node-hours; managed storage, snapshots, and concurrency scaling are unknown |
+| `aws_opensearch_domain` | On-Demand data-node hours only; other node types, storage, and extended support remain unknown |
 | `aws_elasticache_replication_group` | Redis, Memcached, and Valkey node-hours |
 | `aws_ecs_service` | Linux Fargate CPU and memory × planned desired count |
 | `aws_ecs_task_definition` | No direct charge; task CPU and memory inform linked service estimates |
@@ -425,8 +429,8 @@ test starts from an empty, isolated smoke cache and deliberately selects an
 unlisted location alongside two valid ones. It checks that preparation fails
 without publishing a partial snapshot, saves and restores the cache, compares
 both SQLite shards and retries with the valid locations. Unchanged versions
-must be reused. The earlier successful-preparation cache test ran on GitHub;
-this new failure-and-resume scenario has not yet run there. It tests an unlisted
+must be reused. Both successful-preparation and failure-and-resume cache tests
+have passed on GitHub. The latter tests an unlisted
 location, not an interrupted download or runner termination. Select only one
 input. The single-region ORAS round trip and the two-region application-client
 verification succeeded on GHCR. The test
