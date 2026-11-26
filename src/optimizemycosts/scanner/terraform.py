@@ -9,6 +9,7 @@ filled in later by the pricing layer.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -717,6 +718,7 @@ class TerraformPlanScanner:
                     "aws_eip",
                     "aws_lb",
                     "aws_redshift_cluster",
+                    "aws_opensearch_domain",
                 }:
                     self.unsupported_resource_changes += 1
                     findings.append(
@@ -757,6 +759,64 @@ class TerraformPlanScanner:
                 after = change_data.get("after")
                 before = before if isinstance(before, dict) else None
                 after = after if isinstance(after, dict) else None
+                if resource_type == "aws_opensearch_domain":
+                    unknown = change_data.get("after_unknown")
+                    unknown = unknown if isinstance(unknown, dict) else {}
+                    unknown_cluster = unknown.get("cluster_config")
+                    if isinstance(unknown_cluster, list):
+                        unknown_cluster = unknown_cluster[0] if len(unknown_cluster) == 1 else True
+                    cluster_unknown = (
+                        unknown_cluster is True
+                        or isinstance(unknown_cluster, dict) and any(
+                            unknown_cluster.get(key) is not None and unknown_cluster.get(key) is not False
+                            for key in ("instance_type", "instance_count")
+                        )
+                        or unknown_cluster is not None and not isinstance(unknown_cluster, (bool, dict))
+                    )
+                    before_region = (
+                        before.get("region") if before.get("region") is not None else resource_region
+                    ) if before is not None else None
+                    after_region = (
+                        after.get("region") if after.get("region") is not None else resource_region
+                    ) if after is not None else None
+                    region_change = before is not None and after is not None and before_region != after_region
+                    def valid_region(value: Any) -> bool:
+                        return isinstance(value, str) and bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", value))
+                    if before is not None and (region_change or not valid_region(before_region)):
+                        before = {**before, "cluster_config": None}
+                    if after is not None and (
+                        region_change or not valid_region(after_region)
+                        or unknown.get("region") is not None and unknown.get("region") is not False
+                        or cluster_unknown
+                    ):
+                        after = {**after, "cluster_config": None, "_opensearch_pricing_unknown": True}
+                    if valid_region(after_region if after is not None else before_region):
+                        resource_region = after_region if after is not None else before_region
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"OpenSearch additional costs for '{address}' are unknown",
+                            description=(
+                                "Dedicated main, warm and coordinator nodes, storage, extended support, "
+                                "and other usage charges are not estimated."
+                            ),
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            recommendation="Estimate additional nodes, storage and other usage separately.",
+                            evidence=f"{address}; actions={','.join(actions)}; additional charges are unknown",
+                            assumptions=["Only data-node hours are estimated separately."],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "usage-based-unpriced",
+                                "documentation_url": "https://aws.amazon.com/opensearch-service/pricing/",
+                            },
+                        )
+                    )
                 if resource_type == "aws_redshift_cluster":
                     unknown = change_data.get("after_unknown")
                     unknown = unknown if isinstance(unknown, dict) else {}
@@ -1184,6 +1244,18 @@ class TerraformPlanScanner:
                 or before_exists != after_exists
                 or after_values.get("_redshift_pricing_unknown") is True
             )
+        elif resource_type == "aws_opensearch_domain":
+            before_type, before_size = _opensearch_data_nodes(before_values)
+            after_type, after_size = _opensearch_data_nodes(after_values)
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = (
+                before_type != after_type or before_size != after_size
+                or before_exists != after_exists
+                or after_values.get("_opensearch_pricing_unknown") is True
+            )
         elif resource_type == "aws_ebs_volume":
             before_type = before_values.get("type")
             after_type = after_values.get("type")
@@ -1330,6 +1402,11 @@ class TerraformPlanScanner:
         elif resource_type == "aws_redshift_cluster":
             details = (
                 f"Redshift nodes {before_label} x {before_size or 'unknown'} -> "
+                f"{after_label} x {after_size or 'unknown'}"
+            )
+        elif resource_type == "aws_opensearch_domain":
+            details = (
+                f"OpenSearch data nodes {before_label} x {before_size or 'unknown'} -> "
                 f"{after_label} x {after_size or 'unknown'}"
             )
         elif resource_type == "aws_ecs_task_definition":
@@ -1482,6 +1559,9 @@ class TerraformPlanScanner:
             fields = ("node_type", "cluster_type", "number_of_nodes", "multi_az")
             meta["before_redshift_values"] = {key: before_values.get(key) for key in fields}
             meta["after_redshift_values"] = {key: after_values.get(key) for key in fields}
+        elif resource_type == "aws_opensearch_domain":
+            meta["before_opensearch_config"] = {"instance_type": before_type, "instance_count": before_size}
+            meta["after_opensearch_config"] = {"instance_type": after_type, "instance_count": after_size}
         evidence = f"{address}; actions={','.join(actions)}; {details}"
         if resource_type == "aws_ebs_volume":
             cost_scope = "EBS storage component only"
@@ -1522,6 +1602,12 @@ class TerraformPlanScanner:
                 "Assumes 730 running hours per month per On-Demand compute node.",
                 "Multi-AZ and unknown cluster configurations are not priced.",
                 "Managed storage, snapshots, concurrency scaling, taxes, and discounts are excluded.",
+            ]
+        elif resource_type == "aws_opensearch_domain":
+            cost_scope = "OpenSearch data-node hours only"
+            assumptions = [
+                "Assumes 730 running hours per month per On-Demand data node.",
+                "Dedicated main, warm and coordinator nodes, storage, extended support, taxes, and discounts are excluded.",
             ]
         elif resource_type == "aws_ecs_task_definition":
             cost_scope = "one Linux Fargate task's CPU and memory only"
@@ -1570,6 +1656,21 @@ def _known_bool(value: Any) -> bool | None:
     if isinstance(value, str) and value.lower() in {"true", "false"}:
         return value.lower() == "true"
     return None
+
+
+def _opensearch_data_nodes(values: dict) -> tuple[str | None, int | None]:
+    block = _scalar(values.get("cluster_config"))
+    if not isinstance(block, dict):
+        return None, None
+    node_type = _scalar(block.get("instance_type"))
+    count = _scalar(block.get("instance_count"))
+    if (
+        not isinstance(node_type, str)
+        or not re.fullmatch(r"[a-z0-9]+\.[a-z0-9]+\.search", node_type)
+        or type(count) is not int or count < 1
+    ):
+        return None, None
+    return node_type, count
 
 
 def _redshift_node_count(values: dict) -> int | None:

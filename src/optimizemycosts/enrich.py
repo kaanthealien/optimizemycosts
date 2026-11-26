@@ -10,7 +10,7 @@ import re
 
 from optimizemycosts.models import Category, Currency, Finding
 from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
-from optimizemycosts.scanner.terraform import _redshift_node_count
+from optimizemycosts.scanner.terraform import _opensearch_data_nodes, _redshift_node_count
 
 
 def _monthly_plan_price(
@@ -73,6 +73,18 @@ def _monthly_plan_price(
         ):
             return None, None, None
         quote = pricing.redshift_node_hourly_quote(node_type, region)
+        quantity = 730 * node_count
+        return (
+            round(quote.amount * quantity, 2) if quote and quote.currency == "USD" else None,
+            quote,
+            quantity,
+        )
+
+    if resource_type == "aws_opensearch_domain":
+        node_type, node_count = _opensearch_data_nodes(values)
+        if node_type is None or node_count is None:
+            return None, None, None
+        quote = pricing.opensearch_node_hourly_quote(node_type, region)
         quantity = 730 * node_count
         return (
             round(quote.amount * quantity, 2) if quote and quote.currency == "USD" else None,
@@ -458,6 +470,11 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                     before_values.update(f.meta["before_redshift_values"])
                 if after_values is not None:
                     after_values.update(f.meta["after_redshift_values"])
+            elif f.resource_type == "aws_opensearch_domain":
+                if before_values is not None:
+                    before_values["cluster_config"] = f.meta["before_opensearch_config"]
+                if after_values is not None:
+                    after_values["cluster_config"] = f.meta["after_opensearch_config"]
             elif f.resource_type == "aws_ecs_task_definition":
                 if before_values is not None:
                     before_values.update(

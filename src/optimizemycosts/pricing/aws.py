@@ -146,12 +146,13 @@ class AWSPricing:
                     product_attributes = product.get("product", {}).get(
                         "attributes", {}
                     )
-                    if service_code == "AmazonRedshift":
+                    if service_code in {"AmazonRedshift", "AmazonES"}:
                         requested_region = next(
                             (item["Value"] for item in filters if item["Field"] == "regionCode"),
                             self.region,
                         )
-                        if _product_kind(product.get("product", {}), requested_region) != "redshift_node":
+                        expected_kind = "redshift_node" if service_code == "AmazonRedshift" else "opensearch_node"
+                        if _product_kind(product.get("product", {}), requested_region) != expected_kind:
                             continue
                     if (
                         service_code == "AmazonElastiCache"
@@ -169,7 +170,7 @@ class AWSPricing:
                                 continue
                             if dimension.get("beginRange", "0") != "0":
                                 continue
-                            if service_code == "AmazonRedshift" and dimension.get("endRange") != "Inf":
+                            if service_code in {"AmazonRedshift", "AmazonES"} and dimension.get("endRange") != "Inf":
                                 continue
                             description = str(dimension.get("description", ""))
                             if "unused capacity reservation" in description.lower():
@@ -290,6 +291,22 @@ class AWSPricing:
                 {"Field": "productFamily", "Value": "Compute Instance"},
                 {"Field": "locationType", "Value": "AWS Region"},
                 {"Field": "operation", "Value": "RunComputeNode:0001"},
+            ],
+            units=("Hrs",),
+        )
+
+    def opensearch_node_hourly_quote(
+        self, node_type: str, region: Optional[str] = None
+    ) -> Optional[CatalogPrice]:
+        """Return a standard OpenSearch data-node On-Demand hourly rate."""
+        return self._catalog_price(
+            "AmazonES",
+            [
+                {"Field": "regionCode", "Value": region or self.region},
+                {"Field": "instanceType", "Value": node_type},
+                {"Field": "productFamily", "Value": "Amazon OpenSearch Service Instance"},
+                {"Field": "locationType", "Value": "AWS Region"},
+                {"Field": "operation", "Value": "ESDomain"},
             ],
             units=("Hrs",),
         )
@@ -890,6 +907,7 @@ class PublicCatalogPricing(AWSPricing):
             },
             "AmazonEKS": {"Compute": "eks_standard_cluster"},
             "AmazonRedshift": {"Compute Instance": "redshift_node"},
+            "AmazonES": {"Amazon OpenSearch Service Instance": "opensearch_node"},
         }
         family_filter = next(
             (item["Value"] for item in filters if item["Field"] == "productFamily"),

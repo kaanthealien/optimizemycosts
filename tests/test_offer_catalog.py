@@ -182,7 +182,7 @@ def test_inventory_fetches_unique_candidates_only_and_reports_unresolved(monkeyp
     rows = {r["address"]: r for r in payload["resources"]}
     assert rows["aws_quicksight_analysis.report"]["offer_candidates"] == ["AmazonQuickSight"]
     assert rows["aws_quicksight_analysis.report"]["mapping"] == "name-candidate"
-    assert rows["aws_opensearch_domain.search"]["mapping"] == "related"
+    assert rows["aws_opensearch_domain.search"]["mapping"] == "modeled"
     assert rows["aws_opensearch_domain.search"]["offer_candidates"] == ["AmazonES"]
     assert rows["aws_lambda_function.function"]["offer_candidates"] == ["AWSLambda"]
     assert rows["aws_cloudwatch_log_group.logs"]["offer_candidates"] == ["AmazonCloudWatch"]
@@ -247,7 +247,7 @@ def test_plan_inventory_handles_modules_and_unknown_regions_without_leaking_valu
     payload = json.loads(result.output)
     rows = {r["address"]: r for r in payload["resources"]}
     assert rows["module.analytics.aws_quicksight_analysis.report"]["offer_candidates"] == ["AmazonQuickSight"]
-    assert rows["module.search.aws_opensearch_domain.domain"]["mapping"] == "related"
+    assert rows["module.search.aws_opensearch_domain.domain"]["mapping"] == "modeled"
     assert rows["module.search.aws_opensearch_domain.domain"]["offer_candidates"] == ["AmazonES"]
     assert rows["aws_s3_bucket.unknown"]["fetch_skipped_reason"] == "Resource region is unknown."
     assert [offer["offer_code"] for offer in payload["offers"]] == ["AmazonES", "AmazonQuickSight"]

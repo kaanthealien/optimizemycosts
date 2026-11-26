@@ -41,6 +41,7 @@ ATTRIBUTES_BY_KIND = {
     "nlb_hourly": ("regionCode",),
     "eks_standard_cluster": ("regionCode",),
     "redshift_node": ("regionCode", "instanceType", "locationType", "operation"),
+    "opensearch_node": ("regionCode", "instanceType", "locationType", "operation"),
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
@@ -58,6 +59,7 @@ REQUIRED_CATALOG_KINDS = frozenset(
         "nlb_hourly",
         "eks_standard_cluster",
         "redshift_node",
+        "opensearch_node",
     }
 )
 
@@ -75,6 +77,19 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         return None
     family = product.get("productFamily")
     instance_type = attributes.get("instanceType")
+    if (
+        family == "Amazon OpenSearch Service Instance"
+        and attributes.get("servicecode") == "AmazonES"
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("operation") == "ESDomain"
+        and isinstance(instance_type, str)
+        and re.fullmatch(r"[a-z0-9]+\.[a-z0-9]+\.search", instance_type)
+        and re.fullmatch(
+            rf"(?:[A-Z0-9]+-)?ESInstance:{re.escape(instance_type.removesuffix('.search'))}",
+            str(attributes.get("usagetype", "")),
+        )
+    ):
+        return "opensearch_node"
     if (
         family == "Compute Instance"
         and attributes.get("servicecode") == "AmazonRedshift"
@@ -213,7 +228,7 @@ def _normalize_region(
                 normalized_unit = "Hrs" if unit in {"Hrs", "hours", "Hours"} else unit
                 if normalized_unit not in {"Hrs", "GB-Mo"} or dimension.get("beginRange", "0") != "0":
                     continue
-                if kind == "redshift_node" and dimension.get("endRange") != "Inf":
+                if kind in {"redshift_node", "opensearch_node"} and dimension.get("endRange") != "Inf":
                     continue
                 raw_amount = dimension.get("pricePerUnit", {}).get("USD")
                 try:
@@ -334,6 +349,7 @@ def main() -> None:
             "AWSELB",
             "AmazonEKS",
             "AmazonRedshift",
+            "AmazonES",
         )
     }
     missing = [str(path) for path in files.values() if not path.is_file()]

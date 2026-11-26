@@ -156,6 +156,73 @@ def test_redshift_static_and_plan_match_node_hours_and_keep_other_costs_unknown(
     assert payload["unsupported_aws_resource_changes"] == 0
 
 
+def test_opensearch_data_node_estimates_are_partial_and_unknown_values_stay_unknown(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_opensearch_domain" "search" {
+          count = 2
+          cluster_config {
+            instance_type = "m6g.large.search"
+            instance_count = 2
+            dedicated_master_enabled = true
+          }
+        }
+        resource "aws_opensearch_domain" "unknown" {
+          cluster_config {
+            instance_type = "m6g.large.search"
+            instance_count = var.nodes
+          }
+        }
+    """)
+    values = {"cluster_config": [{
+        "instance_type": "m6g.large.search", "instance_count": 2,
+        "dedicated_master_enabled": True, "master_user_password": "do-not-report",
+    }]}
+    unknown = _change("aws_opensearch_domain", "aws_opensearch_domain.unknown", ["update"], values, values)
+    unknown["change"]["after_unknown"] = {"cluster_config": [{"instance_count": True}]}
+    unknown_region = _change("aws_opensearch_domain", "aws_opensearch_domain.unknown_region", ["create"], None, values)
+    unknown_region["change"]["after_unknown"] = {"region": True}
+    plan_path = _write_plan(tmp_path, [
+        _change("aws_opensearch_domain", "aws_opensearch_domain.search", ["create"], None, values),
+        _change("aws_opensearch_domain", "aws_opensearch_domain.removed", ["delete"], values, None),
+        _change("aws_opensearch_domain", "aws_opensearch_domain.scale", ["update"], values, {
+            "cluster_config": [{"instance_type": "m6g.large.search", "instance_count": 3}],
+        }),
+        unknown,
+        unknown_region,
+        _change("aws_opensearch_domain", "aws_opensearch_domain.region_change", ["update"],
+                {**values, "region": "eu-central-1"}, {**values, "region": "us-east-1"}),
+        _change("aws_opensearch_domain", "aws_opensearch_domain.invalid_region", ["create"], None,
+                {**values, "region": 123}),
+        _change("aws_opensearch_domain", "aws_opensearch_domain.west", ["create"], None,
+                {**values, "region": "eu-west-1"}),
+    ])
+    runner = CliRunner()
+    static = runner.invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    planned = runner.invoke(app, ["scan-plan", str(plan_path), "--offline", "--json"])
+    assert static.exit_code == 0, static.output
+    assert planned.exit_code == 0, planned.output
+    assert "do-not-report" not in planned.output
+    static_rows = {row["address"]: row for row in json.loads(static.output)["resources"]}
+    payload = json.loads(planned.output)
+    plan_rows = {row["resource_name"]: row for row in payload["findings"] if row["meta"].get("plan_change")}
+    rate = PublicCatalogPricing(offline=True).opensearch_node_hourly_quote("m6g.large.search")
+    assert rate is not None
+    assert static_rows["aws_opensearch_domain.search"]["monthly_usd"] == round(rate.amount * 730 * 4, 2)
+    assert static_rows["aws_opensearch_domain.unknown"]["monthly_usd"] is None
+    assert plan_rows["aws_opensearch_domain.search"]["optimized_monthly_cost"] == round(rate.amount * 730 * 2, 2)
+    assert plan_rows["aws_opensearch_domain.removed"]["optimized_monthly_cost"] == 0.0
+    assert plan_rows["aws_opensearch_domain.scale"]["estimated_monthly_change"] == round(
+        round(rate.amount * 730 * 3, 2) - round(rate.amount * 730 * 2, 2), 2
+    )
+    for name in ("unknown", "unknown_region", "region_change", "invalid_region"):
+        assert plan_rows[f"aws_opensearch_domain.{name}"]["optimized_monthly_cost"] is None
+    west = PublicCatalogPricing(offline=True).opensearch_node_hourly_quote("m6g.large.search", "eu-west-1")
+    assert west is not None
+    assert plan_rows["aws_opensearch_domain.west"]["optimized_monthly_cost"] == round(west.amount * 730 * 2, 2)
+    assert sum(row["meta"].get("pricing_support") == "usage-based-unpriced" for row in payload["findings"]) == 8
+    assert payload["unsupported_aws_resource_changes"] == 0
+
+
 def test_terragrunt_fixture_cli_uses_bundled_prices_without_network(monkeypatch):
     def unexpected_network(*args, **kwargs):
         raise AssertionError("offline mode must not access the network")

@@ -4,6 +4,7 @@
 
 - On-demand AWS service/region catalog for existing price components ✅
 - Redshift provisioned single-AZ compute-node hours in static and plan estimates ✅
+- OpenSearch data-node hours in static and plan estimates ✅
 - Generic indexed service catalog and raw usage tiers ✅
 - Local content-addressed SQLite distribution prototype ✅
 - Hosted catalog distribution, signed manifests, and weekly publication

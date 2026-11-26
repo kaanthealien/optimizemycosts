@@ -165,6 +165,9 @@ gerçek destek durumunu belirlemeden senaryo olarak gösterilir.
 Redshift provisioned single-AZ işlem node saatleri de kısmi hesaplanır; node
 tipi, cluster tipi, `multi_az = false` ve multi-node sayısı sabit olmalıdır.
 Snapshot'tan geri yükleme ve kaynakta açık region çözümlenmez.
+OpenSearch için yalnızca `instance_type` ve `instance_count` sabitse veri node
+saatleri hesaplanır; dedicated main, warm ve coordinator node'lar, depolama ve
+extended support ücretleri bilinmez.
 RDS için sabit desteklenen engine, class ve `multi_az`; gp3 için açıkça temel IOPS ve
 throughput değerleri gerekir. `aws_lb` için
 `load_balancer_type` değeri açıkça `application` veya `network` olmalıdır. Diğer AWS
@@ -211,6 +214,7 @@ kimlik bilgisi gerektirmez:
 | `aws_instance` | Linux/Shared On-Demand hesaplama; seçili Graviton alternatifleri |
 | `aws_db_instance` | Desteklenen MySQL, PostgreSQL ve MariaDB On-Demand instance fiyatları |
 | `aws_redshift_cluster` | Single-AZ provisioned işlem node saatleri; managed storage, snapshot ve concurrency scaling bilinmiyor |
+| `aws_opensearch_domain` | Yalnızca On-Demand veri node saatleri; diğer node türleri, depolama ve extended support bilinmiyor |
 | `aws_elasticache_replication_group` | Redis, Memcached ve Valkey node saatlik ücretleri |
 | `aws_ecs_service` | Linux Fargate CPU ve bellek × planlanan istenen görev sayısı |
 | `aws_ecs_task_definition` | Doğrudan ücret yok; görev CPU/belleği bağlı servis tahmininde kullanılır |
@@ -435,8 +439,8 @@ Test ayrıca boş ve ayrı bir test önbelleğiyle başlar; iki geçerli konumun
 yanında listelenmeyen bir konum seçerek hazırlığın kısmi snapshot yayınlamadan
 başarısız olduğunu kontrol eder. Önbelleği kaydedip geri yükler, iki SQLite
 parçasını karşılaştırır ve yalnızca geçerli konumlarla tekrar dener. Değişmeyen
-sürümler yeniden kullanılmalıdır. Önceki başarılı hazırlık önbellek testi
-GitHub'da geçti; bu yeni hata ve devam senaryosu henüz orada çalıştırılmadı.
+sürümler yeniden kullanılmalıdır. Başarılı hazırlık ve hata sonrası devam
+önbellek testleri GitHub'da geçti.
 Senaryo listelenmeyen konumu sınar; yarıda kesilen indirmeyi veya runner
 sonlanmasını simüle etmez. Test paket ve aday
 etiket oluşturur, görünürlüğü değiştirmez. Yeni GHCR paketleri varsayılan olarak

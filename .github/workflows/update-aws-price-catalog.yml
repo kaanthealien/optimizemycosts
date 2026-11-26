@@ -32,7 +32,7 @@ jobs:
           mkdir -p .catalog-input
           while IFS= read -r region; do
             mkdir -p ".catalog-input/$region"
-            for service in AmazonEC2 AmazonRDS AmazonElastiCache AmazonECS AmazonVPC AWSELB AmazonEKS AmazonRedshift; do
+            for service in AmazonEC2 AmazonRDS AmazonElastiCache AmazonECS AmazonVPC AWSELB AmazonEKS AmazonRedshift AmazonES; do
               curl --fail --location --retry 3 \
                 "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/$service/current/$region/index.json" \
                 --output ".catalog-input/$region/$service.json"

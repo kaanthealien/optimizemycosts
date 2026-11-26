@@ -176,6 +176,28 @@ def estimate_root_module(root: Path, pricing: PublicCatalogPricing) -> dict:
                         row["reason"] = (
                             "A known single-AZ cluster type, node count and matching price are required."
                         )
+            elif resource_type == "aws_opensearch_domain":
+                if "region" in attributes or "dynamic" in attributes:
+                    row["reason"] = "Explicit region and dynamic blocks are not supported."
+                else:
+                    price, quote, quantity = _monthly_plan_price(pricing, resource_type, attributes, pricing.region)
+                    if price is not None and quote is not None and quantity is not None:
+                        row["status"] = "partial"
+                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
+                        row["reason"] = (
+                            "On-Demand data-node hours only; dedicated main, warm and coordinator nodes, "
+                            "storage, extended support and other charges are excluded."
+                        )
+                        row["catalog_pricing"] = {
+                            "sku": quote.sku,
+                            "unit": quote.unit,
+                            "unit_price": quote.amount,
+                            "effective_date": quote.effective_date,
+                            "catalog_publication_date": quote.catalog_publication_date,
+                            "quantity": quantity * count,
+                        }
+                    else:
+                        row["reason"] = "Literal data-node type and count and a matching price are required."
             elif resource_type == "aws_ebs_volume":
                 volume_type = _scalar(attributes.get("type"))
                 size = _scalar(attributes.get("size"))
