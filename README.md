@@ -384,7 +384,11 @@ uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
 ```
 
 Public GHCR uses an automatically obtained anonymous pull token; no GitHub
-or AWS key is required. Private registry authentication is not supported.
+or AWS key is required. For private GHCR packages, both
+`OPTIMIZEMYCOSTS_GHCR_USERNAME` and `OPTIMIZEMYCOSTS_GHCR_TOKEN` can be set
+in a trusted environment. The token must have package read access; keep it
+out of source files, command arguments and logs. These credentials are used
+only for the GHCR token endpoint, not for blob redirects.
 For local testing, `oci+http://127.0.0.1:PORT/repository:tag` is also accepted.
 The client fetches the index, the selected service manifest and only the
 requested SQLite shard. Indexes are cached for 24 hours; service manifests and
@@ -395,20 +399,22 @@ provide integrity relative to that index, not publisher authentication.
 
 An opt-in [OCI catalog publishing workflow](.github/workflows/publish-oci-catalog.yml)
 prepares all published locations, uploads a candidate to a separate GHCR
-package, verifies its root digest and only then updates `latest`. It has not
-been run or verified on GitHub. Its weekly schedule is disabled unless the
+package, verifies its root digest and only then updates `latest`. The full
+publication has not been run on GitHub. Its weekly schedule is disabled unless the
 repository variable `OMC_CATALOG_PUBLISH_ENABLED` is set to `true`; manual
 full publication requires explicitly checking the `publish` input. A manual
-`verify` dispatch instead publishes one QuickSight region to a separate
+`verify` dispatch instead publishes two QuickSight regions to a separate
 `-aws-catalog-smoke` package, copies it back and verifies the digest without
-updating `latest`. Select only one input. This tests the registry round trip
-using workflow credentials, not private access by the catalog client; it
+updating `latest`. It then checks that the application downloads only the
+requested region and can read it offline, using workflow credentials. Select
+only one input. The original single-region ORAS round trip succeeded on GHCR;
+the new application-client verification still needs to run on GitHub. The test
 creates a package and candidate tag and does not change their visibility.
 New GHCR packages default to private; check an existing smoke package's
 visibility before running it. Do not enable full publication
 until the private-package access, runner disk and GitHub usage limits are
-acceptable. A new GHCR package may be private, and this client supports public
-GHCR reads only; visibility is not changed by the workflow.
+acceptable. A new GHCR package may be private; visibility is not changed by
+the workflow.
 
 The workflow caches the producer's public AWS data, but GitHub may evict the
 cache or it may exceed available quota, requiring a full AWS download later.

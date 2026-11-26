@@ -832,6 +832,8 @@ def test_oci_registry_refresh_reuses_unchanged_shard(monkeypatch, tmp_path):
 
 
 def test_oci_registry_anonymous_ghcr_auth_and_redirect(monkeypatch, tmp_path):
+    monkeypatch.delenv("OPTIMIZEMYCOSTS_GHCR_USERNAME", raising=False)
+    monkeypatch.delenv("OPTIMIZEMYCOSTS_GHCR_TOKEN", raising=False)
     layout, _ = _oci_fixture(monkeypatch, tmp_path)
     requests = []
 
@@ -861,6 +863,81 @@ def test_oci_registry_anonymous_ghcr_auth_and_redirect(monkeypatch, tmp_path):
     assert result["products"]
     assert len([r for r in requests if r.url.path == "/token"]) == 1
     assert len([r for r in requests if r.url.host == "pkg-containers.githubusercontent.com"]) == 1
+
+
+def test_oci_registry_private_ghcr_auth_is_scoped_and_not_forwarded(monkeypatch, tmp_path):
+    layout, manifest = _oci_fixture(monkeypatch, tmp_path)
+    monkeypatch.setenv("OPTIMIZEMYCOSTS_GHCR_USERNAME", "ci-user")
+    monkeypatch.setenv("OPTIMIZEMYCOSTS_GHCR_TOKEN", "ci-test-token")
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if request.url.host == "ghcr.io" and request.url.path == "/token":
+            assert request.url.params["scope"] == "repository:test/catalog:pull"
+            assert request.headers["authorization"] == "Basic Y2ktdXNlcjpjaS10ZXN0LXRva2Vu"
+            return httpx.Response(200, json={"token": "scoped-token"})
+        if request.url.host == "ghcr.io":
+            if "authorization" not in request.headers:
+                return httpx.Response(401)
+            assert request.headers["authorization"] == "Bearer scoped-token"
+            if "/blobs/" in request.url.path:
+                return httpx.Response(307, headers={"location": "https://pkg-containers.githubusercontent.com/blob"})
+            return httpx.Response(200, content=_oci_response(layout, request.url.path))
+        assert request.url.host == "pkg-containers.githubusercontent.com"
+        assert "authorization" not in request.headers
+        blob_request = next(r for r in requests if "/blobs/" in r.url.path)
+        return httpx.Response(200, content=_oci_response(layout, blob_request.url.path))
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        catalog = RegistryCatalog("oci+https://ghcr.io/test/catalog:latest", cache_dir=tmp_path / "client")
+        assert catalog.prices("AmazonEC2", "eu-central-1")["products"]
+        offline = RegistryCatalog("oci+https://ghcr.io/test/catalog:latest", cache_dir=tmp_path / "client", offline=True)
+        count = len(requests)
+        assert offline.prices("AmazonEC2", "eu-central-1")["products"]
+        assert len(requests) == count
+    blobs = [r for r in requests if r.url.host == "ghcr.io" and "/blobs/" in r.url.path]
+    assert len(blobs) == 1
+    assert blobs[0].url.path.endswith(manifest["offers"]["AmazonEC2"]["eu-central-1"]["sha256"])
+
+
+@pytest.mark.parametrize("configured", ["OPTIMIZEMYCOSTS_GHCR_USERNAME", "OPTIMIZEMYCOSTS_GHCR_TOKEN"])
+def test_oci_registry_rejects_incomplete_private_credentials(monkeypatch, tmp_path, configured):
+    monkeypatch.delenv("OPTIMIZEMYCOSTS_GHCR_USERNAME", raising=False)
+    monkeypatch.delenv("OPTIMIZEMYCOSTS_GHCR_TOKEN", raising=False)
+    monkeypatch.setenv(configured, "test-value")
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(401)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        catalog = RegistryCatalog("oci+https://ghcr.io/test/catalog", cache_dir=tmp_path)
+        with pytest.raises(OfferCatalogError, match="Both OPTIMIZEMYCOSTS_GHCR_USERNAME"):
+            catalog.prices("AmazonEC2", "eu-central-1")
+    assert len(requests) == 1
+    assert requests[0].url.path != "/token"
+
+
+def test_oci_registry_private_auth_failure_does_not_expose_credentials(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPTIMIZEMYCOSTS_GHCR_USERNAME", "ci-user")
+    monkeypatch.setenv("OPTIMIZEMYCOSTS_GHCR_TOKEN", "ci-test-token")
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(401)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        catalog = RegistryCatalog("oci+https://ghcr.io/test/catalog", cache_dir=tmp_path)
+        with pytest.raises(OfferCatalogError) as error:
+            catalog.prices("AmazonEC2", "eu-central-1")
+    assert "ci-test-token" not in str(error.value)
+    assert [request.url.path for request in requests] == ["/v2/test/catalog/manifests/latest", "/token"]
 
 
 def test_oci_registry_rejects_untrusted_blob_redirect(monkeypatch, tmp_path):

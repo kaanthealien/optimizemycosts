@@ -393,7 +393,11 @@ uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
 ```
 
 Public GHCR için anonim indirme token'ı otomatik alınır; kullanıcıdan GitHub
-veya AWS anahtarı istenmez. Private registry kimlik doğrulaması desteklenmez.
+veya AWS anahtarı istenmez. Private GHCR paketleri için güvenilir ortamda
+`OPTIMIZEMYCOSTS_GHCR_USERNAME` ve `OPTIMIZEMYCOSTS_GHCR_TOKEN` birlikte
+tanımlanabilir. Token'ın paket okuma yetkisi olmalıdır; kaynak dosyalara,
+komut argümanlarına veya loglara yazılmamalıdır. Kimlik bilgileri yalnızca GHCR
+token endpoint'inde kullanılır, blob yönlendirmesine aktarılmaz.
 Yerel test için `oci+http://127.0.0.1:PORT/repository:tag` kullanılabilir.
 İstemci indeksi, seçilen servis manifestini ve yalnızca gerekli SQLite
 parçasını indirir. İndeks 24 saat önbelleklenir; servis manifesti ve parça
@@ -404,19 +408,20 @@ değil, parçanın indeksle tutarlılığını doğrular.
 
 İsteğe bağlı [OCI katalog yayın workflow'u](.github/workflows/publish-oci-catalog.yml)
 tüm yayınlanmış konumları hazırlar, ayrı GHCR paketine aday sürümü yükler,
-kök digest'i doğrular ve ancak sonra `latest` etiketini günceller. GitHub'da
-henüz çalıştırılmamış veya doğrulanmamıştır. Haftalık zamanlama, repo değişkeni
+kök digest'i doğrular ve ancak sonra `latest` etiketini günceller. Tam yayın
+GitHub'da henüz çalıştırılmamıştır. Haftalık zamanlama, repo değişkeni
 `OMC_CATALOG_PUBLISH_ENABLED` değeri `true` yapılmadıkça kapalıdır; elle
-tam yayın için `publish` onayı gerekir. Elle seçilen `verify` ise bir
+tam yayın için `publish` onayı gerekir. Elle seçilen `verify` ise iki
 QuickSight bölgesini ayrı bir `-aws-catalog-smoke` paketine yükler, geri indirip
 digest'i doğrular ve `latest` etiketini değiştirmez. İki seçenekten yalnızca
-biri seçilmelidir. Bu test workflow kimlik bilgileriyle registry gidiş-dönüşünü
-doğrular; katalog istemcisinin private erişimini test etmez. Paket ve aday
+biri seçilmelidir. Ardından workflow kimlik bilgileriyle istemcinin yalnızca
+istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
+ORAS gidiş-dönüşü GHCR'de başarılıydı; yeni istemci doğrulaması henüz GitHub'da
+çalıştırılmalıdır. Test paket ve aday
 etiket oluşturur, görünürlüğü değiştirmez. Yeni GHCR paketleri varsayılan olarak
 private'tır; mevcut bir test paketinin görünürlüğünü çalıştırmadan önce kontrol
 edin. Private paket erişimi, runner disk alanı ve GitHub kullanım limitleri
-uygun görülmeden tam yayını etkinleştirmeyin. Bu istemci yalnızca public GHCR
-okuyabilir.
+uygun görülmeden tam yayını etkinleştirmeyin.
 
 Workflow public AWS verisinin üretici önbelleğini saklar; GitHub önbelleği
 silebilir veya kota yetersiz kalabilir, bu durumda sonradan tam AWS indirmesi

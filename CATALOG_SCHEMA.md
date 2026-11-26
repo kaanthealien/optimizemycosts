@@ -90,6 +90,10 @@ service manifest and the selected location's layer. Service manifest and layer
 digests and sizes are verified; index, manifests and shards are cached for
 offline use. GHCR redirects are accepted only to the GitHub container blob
 host, without forwarding the registry token.
+Private GHCR reads can authenticate to the GHCR token endpoint with the
+`OPTIMIZEMYCOSTS_GHCR_USERNAME` and `OPTIMIZEMYCOSTS_GHCR_TOKEN` environment
+variables. Both are required when either is supplied; neither is sent to blob
+redirects. Public reads do not need credentials.
 
 `catalog prepare-oci` refreshes the selected AWS indexes and offers, then
 exports only the successfully checked service/location versions. An empty
@@ -97,8 +101,9 @@ regional index is reported separately; any download error or explicitly
 unlisted location blocks replacing the OCI index. Retrying reuses unchanged
 cached offers. The optional GitHub publishing workflow uploads a candidate,
 verifies its root digest and updates `latest` only after successful preparation
-and upload. Its schedule is disabled by default; GHCR publication and the
-workflow have not yet been verified on GitHub. A separate manual `verify` mode
-publishes a single-region smoke catalog to a different package and copies it
-back using workflow credentials; it never promotes `latest` or validates private
-access by the application client.
+and upload. Its schedule is disabled by default and full publication has not
+been run on GitHub. A separate manual `verify` mode publishes a two-region
+smoke catalog to a different package and checks both an ORAS round trip and
+selective private reads by the application, using workflow credentials. It never
+promotes `latest`. The earlier single-region ORAS round trip succeeded on GHCR;
+the new application-client verification has not yet run there.

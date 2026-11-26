@@ -54,11 +54,16 @@ class RegistryCatalog(DistributedCatalog):
         self.cache_dir = self.cache_dir.parent / hashlib.sha256(url.encode()).hexdigest()
         self.catalog = OfferCatalog(cache_dir=self.cache_dir, offline=True)
 
-    def _anonymous_token(self) -> str:
+    def _registry_token(self) -> str:
+        username = os.environ.get("OPTIMIZEMYCOSTS_GHCR_USERNAME")
+        password = os.environ.get("OPTIMIZEMYCOSTS_GHCR_TOKEN")
+        if bool(username) != bool(password):
+            raise ValueError("Both OPTIMIZEMYCOSTS_GHCR_USERNAME and OPTIMIZEMYCOSTS_GHCR_TOKEN are required.")
+        auth = (username, password) if username and password else None
         with httpx.stream(
             "GET", "https://ghcr.io/token",
             params={"service": "ghcr.io", "scope": f"repository:{self.repository}:pull"},
-            follow_redirects=False, timeout=60.0,
+            auth=auth, follow_redirects=False, timeout=60.0,
         ) as response:
             response.raise_for_status()
             content = bytearray()
@@ -69,7 +74,7 @@ class RegistryCatalog(DistributedCatalog):
         data = json.loads(content)
         token = data.get("token") if isinstance(data, dict) else None
         if not isinstance(token, str) or not token or len(token) > 8192:
-            raise ValueError("Invalid anonymous OCI token.")
+            raise ValueError("Invalid OCI registry token.")
         return token
 
     def _registry_download(self, path: str, output, maximum: int, *, media_type: str | None = None) -> None:
@@ -89,7 +94,7 @@ class RegistryCatalog(DistributedCatalog):
                 request_headers["Authorization"] = f"Bearer {self._token}"
             with httpx.stream("GET", url, headers=request_headers, follow_redirects=False, timeout=60.0) as response:
                 if response.status_code == 401 and self.registry == "https://ghcr.io" and attempt == 0:
-                    self._token = self._anonymous_token()
+                    self._token = self._registry_token()
                     continue
                 if response.status_code in {301, 302, 303, 307, 308} and path.startswith("blobs/"):
                     location = response.headers.get("location", "")

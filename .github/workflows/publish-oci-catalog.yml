@@ -70,7 +70,8 @@ jobs:
         run: |
           if [ "$SMOKE_TEST" = "true" ]; then
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
-              --service AmazonQuickSight --region us-east-1 > "$RUNNER_TEMP/omc-catalog-report.json"
+              --service AmazonQuickSight --region us-east-1 --region eu-central-1 \
+              > "$RUNNER_TEMP/omc-catalog-report.json"
           else
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
               --all-services --all-regions > "$RUNNER_TEMP/omc-catalog-report.json"
@@ -110,6 +111,38 @@ jobs:
           oras cp --to-oci-layout "$CANDIDATE" "$RUNNER_TEMP/omc-catalog-roundtrip:check"
           oras manifest fetch --oci-layout --descriptor "$RUNNER_TEMP/omc-catalog-roundtrip:check" > "$RUNNER_TEMP/omc-roundtrip-descriptor.json"
           uv run python -c 'import json, os; from pathlib import Path; p = Path(os.environ["RUNNER_TEMP"]); expected = json.loads((p / "omc-catalog-report.json").read_text())["oci"]["digest"]; actual = json.loads((p / "omc-roundtrip-descriptor.json").read_text())["digest"]; assert actual == expected, "Downloaded catalog digest differs from the prepared snapshot"'
+
+      - name: Verify selective private catalog access
+        if: github.event_name == 'workflow_dispatch' && inputs.verify
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.reference }}
+          OPTIMIZEMYCOSTS_GHCR_USERNAME: ${{ github.actor }}
+          OPTIMIZEMYCOSTS_GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from unittest.mock import patch
+          from optimizemycosts.pricing.catalog_registry import RegistryCatalog
+
+          url = "oci+https://" + os.environ["CANDIDATE"]
+          cache = Path(os.environ["RUNNER_TEMP"]) / "omc-consumer-cache"
+          catalog = RegistryCatalog(url, cache_dir=cache)
+          with patch.object(catalog, "_registry_download", wraps=catalog._registry_download) as download:
+              result = catalog.prices("AmazonQuickSight", "us-east-1", limit=1)
+              regions = catalog._service_manifest("AmazonQuickSight", catalog._index()["AmazonQuickSight"])
+              paths = [call.args[0] for call in download.call_args_list]
+          assert set(regions) == {"us-east-1", "eu-central-1"}
+          assert result["products"] and result["region"] == "us-east-1"
+          assert len(paths) == 3 and paths[0].startswith("manifests/")
+          assert paths[1].startswith("manifests/sha256:")
+          assert paths[2] == "blobs/sha256:" + regions["us-east-1"]["sha256"]
+          assert not (catalog.catalog.root / "offers" / "AmazonQuickSight" / "eu-central-1.sqlite3").exists()
+          offline = RegistryCatalog(url, cache_dir=cache, offline=True)
+          with patch("optimizemycosts.pricing.catalog_registry.httpx.stream", side_effect=AssertionError("network in offline mode")):
+              assert offline.prices("AmazonQuickSight", "us-east-1", limit=1)["products"]
+          print("Selected shard and offline cache verified.")
+          PY
 
       - name: Promote complete catalog
         if: github.event_name != 'workflow_dispatch' || !inputs.verify
