@@ -431,6 +431,10 @@ digest'i doğrular ve `latest` etiketini değiştirmez. İki seçenekten yalnız
 biri seçilmelidir. Ardından workflow kimlik bilgileriyle istemcinin yalnızca
 istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
 ORAS gidiş-dönüşü ve iki bölgeli istemci doğrulaması GHCR'de başarılı oldu.
+Test ayrıca ayrı bir test önbelleğini kaydedip geri yükler, iki SQLite
+parçasını karşılaştırır ve ikinci hazırlıkta değişmeyen AWS sürümlerinin tekrar
+kullanıldığını kontrol eder. Bu önbellek testi GitHub'da henüz çalıştırılmadı
+ve başarısız hazırlık durumunu simüle etmez.
 Test paket ve aday
 etiket oluşturur, görünürlüğü değiştirmez. Yeni GHCR paketleri varsayılan olarak
 private'tır; mevcut bir test paketinin görünürlüğünü çalıştırmadan önce kontrol

@@ -110,6 +110,8 @@ preparation failure, uploads a candidate, verifies its root digest and updates
 by default and full publication has not
 been run on GitHub. A separate manual `verify` mode publishes a two-region
 smoke catalog to a different package and checks both an ORAS round trip and
-selective private reads by the application, using workflow credentials. It never
-promotes `latest`. The earlier single-region ORAS round trip succeeded on GHCR;
-the two-region application-client verification also succeeded on GHCR.
+selective private reads by the application, using workflow credentials. It also
+saves and restores an isolated smoke cache and checks version-aware reuse.
+This new cache check has not yet run on GitHub and does not simulate a failed
+preparation. It never promotes `latest`. The earlier single-region ORAS round
+trip and two-region application-client verification succeeded on GHCR.
