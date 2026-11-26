@@ -66,3 +66,39 @@ coverage claim. The client fetches the manifest and requested shards, verifies
 size, digest and SQLite metadata, and caches by catalog URL. Old objects are
 retained on export so clients holding an older manifest can still read them.
 Checksums do not authenticate an unsigned manifest or its publisher.
+
+## Local OCI catalog layout
+
+`catalog export-oci` packages an existing distributed export as an OCI image
+layout. Its `latest` descriptor references an OCI index with one image
+manifest per offer code. Each service artifact uses an OCI empty config and
+has one `application/vnd.optimizemycosts.catalog.sqlite.v1` layer per location.
+The service descriptor carries the `io.optimizemycosts.catalog.service`
+annotation; layer annotations use that prefix with `region`, `version`,
+`publication_date`, and `checked_at`. SHA-256 layer digests and sizes refer
+to the unmodified SQLite files. An OCI index annotation identifies the layout
+as an OptimizeMyCosts catalog for safe updates.
+
+The tool checks source hashes, SQLite integrity and metadata, preserves old
+blobs and replaces the local index only after successful validation. The layout
+is not signed.
+
+The distributed client accepts `oci+https://ghcr.io/owner/repository:tag`
+for anonymous public GHCR reads, or `oci+http://localhost:port/repository:tag`
+for local registry tests. It fetches the catalog index, only the requested
+service manifest and the selected location's layer. Service manifest and layer
+digests and sizes are verified; index, manifests and shards are cached for
+offline use. GHCR redirects are accepted only to the GitHub container blob
+host, without forwarding the registry token.
+
+`catalog prepare-oci` refreshes the selected AWS indexes and offers, then
+exports only the successfully checked service/location versions. An empty
+regional index is reported separately; any download error or explicitly
+unlisted location blocks replacing the OCI index. Retrying reuses unchanged
+cached offers. The optional GitHub publishing workflow uploads a candidate,
+verifies its root digest and updates `latest` only after successful preparation
+and upload. Its schedule is disabled by default; GHCR publication and the
+workflow have not yet been verified on GitHub. A separate manual `verify` mode
+publishes a single-region smoke catalog to a different package and copies it
+back using workflow credentials; it never promotes `latest` or validates private
+access by the application client.

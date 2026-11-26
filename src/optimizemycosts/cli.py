@@ -23,8 +23,10 @@ from optimizemycosts.config import DEFAULT_REGION
 from optimizemycosts.enrich import enrich_findings
 from optimizemycosts.models import Category, Finding
 from optimizemycosts.pricing.aws import AWSPricing, PublicCatalogPricing
-from optimizemycosts.pricing.catalog_distribution import DistributedCatalog, export_catalog
+from optimizemycosts.pricing.catalog_distribution import export_catalog, open_distributed_catalog
+from optimizemycosts.pricing.catalog_oci import export_oci_catalog
 from optimizemycosts.pricing.catalog_preload import preload_catalog
+from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
@@ -126,7 +128,7 @@ def catalog_prices(
     offline: bool = typer.Option(False, "--offline", help="Use cached AWS indexes and offers only."),
     catalog_url: Optional[str] = typer.Option(
         None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
-        help="Read a distributed catalog instead of downloading AWS JSON.",
+        help="Read a distributed HTTP(S) or OCI catalog instead of AWS JSON.",
     ),
 ) -> None:
     """Show raw AWS product and price terms, not a monthly cost estimate."""
@@ -139,7 +141,7 @@ def catalog_prices(
         attributes[key] = value
     try:
         catalog = (
-            DistributedCatalog(catalog_url, offline=offline)
+            open_distributed_catalog(catalog_url, offline=offline)
             if catalog_url else OfferCatalog(offline=offline)
         )
         result = catalog.prices(
@@ -162,24 +164,56 @@ def catalog_preload(
     ),
 ) -> None:
     """Download selected public AWS offers into the offline SQLite cache."""
+    _validate_catalog_selection(service, all_services, region, all_regions)
+    catalog = OfferCatalog(retries=2, request_delay=0.1, max_offer_bytes=max_offer_gib * 1024**3)
+    try:
+        result = preload_catalog(
+            catalog, None if all_services else service, None if all_regions else region, progress=_catalog_progress,
+        )
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["counts"]["error"] or result["counts"]["not_listed"]:
+        raise typer.Exit(code=2)
+
+
+def _validate_catalog_selection(
+    service: list[str] | None, all_services: bool, region: list[str] | None, all_regions: bool,
+) -> None:
     if bool(service) == all_services or bool(region) == all_regions:
         typer.secho(
             "Select --service or --all-services, and --region or --all-regions.",
             fg="red", err=True,
         )
         raise typer.Exit(code=2)
+
+
+def _catalog_progress(row: dict[str, str]) -> None:
+    location = f"/{row['region']}" if "region" in row else ""
+    typer.echo(f"{row['offer_code']}{location}: {row['status']}", err=True)
+
+
+@catalog_app.command("prepare-oci")
+def catalog_prepare_oci(
+    output: Path = typer.Argument(..., help="Local OCI layout directory."),
+    service: Optional[list[str]] = typer.Option(None, "--service", help="AWS offer code; repeatable."),
+    all_services: bool = typer.Option(False, "--all-services", help="Select every published offer code."),
+    region: Optional[list[str]] = typer.Option(None, "--region", "-r", help="AWS location; repeatable."),
+    all_regions: bool = typer.Option(False, "--all-regions", help="Select all locations listed for each offer."),
+    max_offer_gib: int = typer.Option(2, "--max-offer-gib", min=1, help="Maximum download per offer, in GiB."),
+) -> None:
+    """Refresh AWS offers and prepare an OCI layout only after successful downloads."""
+    _validate_catalog_selection(service, all_services, region, all_regions)
     catalog = OfferCatalog(retries=2, request_delay=0.1, max_offer_bytes=max_offer_gib * 1024**3)
-
-    def report(row: dict[str, str]) -> None:
-        location = f"/{row['region']}" if "region" in row else ""
-        typer.echo(f"{row['offer_code']}{location}: {row['status']}", err=True)
-
     try:
-        result = preload_catalog(catalog, None if all_services else service, None if all_regions else region, progress=report)
+        result = prepare_oci_catalog(
+            catalog, output, None if all_services else service, None if all_regions else region,
+            progress=_catalog_progress,
+        )
     except OfferCatalogError as exc:
         _catalog_error(exc)
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
-    if result["counts"]["error"] or result["counts"]["not_listed"]:
+    if result["oci"] is None:
         raise typer.Exit(code=2)
 
 
@@ -190,6 +224,19 @@ def catalog_export(
     """Export already cached SQLite offers for local distribution."""
     try:
         result = export_catalog(OfferCatalog(offline=True), output)
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2))
+
+
+@catalog_app.command("export-oci")
+def catalog_export_oci(
+    source: Path = typer.Argument(..., help="Existing catalog export directory."),
+    output: Path = typer.Argument(..., help="Local OCI image layout directory."),
+) -> None:
+    """Package exported SQLite shards as a local OCI image layout."""
+    try:
+        result = export_oci_catalog(source, output)
     except OfferCatalogError as exc:
         _catalog_error(exc)
     typer.echo(json.dumps(result, indent=2))
@@ -242,7 +289,7 @@ def estimate(
     ),
     catalog_url: Optional[str] = typer.Option(
         None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
-        help="Base URL for the distributed catalog.",
+        help="HTTP(S) or OCI URL for the distributed catalog.",
     ),
 ) -> None:
     """Estimate selected components directly from literal Terraform resources."""
@@ -411,7 +458,7 @@ def scan(
     ),
     catalog_url: Optional[str] = typer.Option(
         None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
-        help="Base URL for the distributed catalog.",
+        help="HTTP(S) or OCI URL for the distributed catalog.",
     ),
     offline: bool = typer.Option(
         False, "--offline", help="Use the bundled or cached regional catalog without network access."
@@ -551,7 +598,7 @@ def scan_plan(
     ),
     catalog_url: Optional[str] = typer.Option(
         None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
-        help="Base URL for the distributed catalog.",
+        help="HTTP(S) or OCI URL for the distributed catalog.",
     ),
     offline: bool = typer.Option(
         False, "--offline", help="Use the bundled or cached regional catalog without network access."

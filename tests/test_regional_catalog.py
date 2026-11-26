@@ -1,17 +1,19 @@
+import hashlib
 import json
 import os
 import threading
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
-from optimizemycosts.pricing.offer_catalog import OfferCatalog
+from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
+from optimizemycosts.pricing.catalog_registry import RegistryCatalog
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
 
 
@@ -579,3 +581,318 @@ def test_distributed_refreshes_changed_shard_without_replacing_old_export(monkey
             "/manifest.json", f"/objects/{old_hash}.sqlite3",
             "/manifest.json", f"/objects/{new_hash}.sqlite3",
         ]
+
+
+def test_oci_export_preserves_selectable_shards_and_existing_snapshot(monkeypatch, tmp_path):
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    _create_export_fixture(tmp_path, "AmazonRDS")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    export = tmp_path / "export"
+    layout = tmp_path / "oci"
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    result = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["offers"] == 2
+    assert json.loads((layout / "oci-layout").read_text()) == {"imageLayoutVersion": "1.0.0"}
+
+    def blob(descriptor):
+        digest = descriptor["digest"].removeprefix("sha256:")
+        data = (layout / "blobs" / "sha256" / digest).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == digest
+        assert len(data) == descriptor["size"]
+        return data
+
+    index = json.loads((layout / "index.json").read_bytes())
+    catalog = json.loads(blob(index["manifests"][0]))
+    source = json.loads((export / "manifest.json").read_bytes())
+    assert len(catalog["manifests"]) == 2
+    for service in catalog["manifests"]:
+        name = service["annotations"]["io.optimizemycosts.catalog.service"]
+        artifact = json.loads(blob(service))
+        assert blob(artifact["config"]) == b"{}"
+        layer = artifact["layers"][0]
+        assert layer["annotations"]["io.optimizemycosts.catalog.region"] == "eu-central-1"
+        assert layer["digest"] == "sha256:" + source["offers"][name]["eu-central-1"]["sha256"]
+        assert blob(layer).startswith(b"SQLite format 3\x00")
+
+    old_index = (layout / "index.json").read_bytes()
+    shard = next((export / "objects").iterdir())
+    shard.write_bytes(b"broken")
+    failed = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
+    assert failed.exit_code == 2
+    assert (layout / "index.json").read_bytes() == old_index
+
+
+def test_oci_export_rejects_overlapping_or_unrelated_output(monkeypatch, tmp_path):
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    export = tmp_path / "export"
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    overlap = runner.invoke(app, ["catalog", "export-oci", str(export), str(export / "oci")])
+    assert overlap.exit_code == 2
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    (unrelated / "important").write_text("keep")
+    failed = runner.invoke(app, ["catalog", "export-oci", str(export), str(unrelated)])
+    assert failed.exit_code == 2
+    assert (unrelated / "important").read_text() == "keep"
+
+
+def test_oci_export_updates_snapshot_and_keeps_old_blobs(monkeypatch, tmp_path):
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    export, layout = tmp_path / "export", tmp_path / "oci"
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    first = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
+    assert first.exit_code == 0, first.output
+    old_digest = json.loads(first.stdout)["digest"].removeprefix("sha256:")
+    source = OfferCatalog(cache_dir=tmp_path / "producer").root / "offers" / "AmazonEC2" / "eu-central-1.sqlite3"
+    source.unlink()
+    _create_export_fixture(tmp_path, "AmazonEC2", price="0.2", version="20260203000000")
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    second = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
+    assert second.exit_code == 0, second.output
+    assert json.loads(second.stdout)["digest"] != f"sha256:{old_digest}"
+    assert (layout / "blobs" / "sha256" / old_digest).is_file()
+
+
+def _oci_fixture(monkeypatch, tmp_path):
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    _create_export_fixture(tmp_path, "AmazonRDS")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    export, layout = tmp_path / "export", tmp_path / "oci"
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    result = runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)])
+    assert result.exit_code == 0, result.output
+    return layout, json.loads((export / "manifest.json").read_text())
+
+
+def _oci_response(layout, path):
+    prefix = "/v2/test/catalog/"
+    if not path.startswith(prefix):
+        return None
+    endpoint = path.removeprefix(prefix)
+    if endpoint == "manifests/latest":
+        index = json.loads((layout / "index.json").read_text())
+        digest = index["manifests"][0]["digest"].removeprefix("sha256:")
+    elif endpoint.startswith(("manifests/sha256:", "blobs/sha256:")):
+        digest = endpoint.split("sha256:", 1)[1]
+    else:
+        return None
+    blob = layout / "blobs" / "sha256" / digest
+    return blob.read_bytes() if blob.is_file() else None
+
+
+@contextmanager
+def _serve_oci(layout, requests):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            data = _oci_response(layout, self.path)
+            self.send_response(200 if data is not None else 404)
+            self.end_headers()
+            if data is not None:
+                self.wfile.write(data)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        yield f"oci+http://127.0.0.1:{server.server_port}/test/catalog:latest"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_oci_registry_selective_estimate_and_offline(monkeypatch, tmp_path):
+    layout, manifest = _oci_fixture(monkeypatch, tmp_path)
+    ec2 = manifest["offers"]["AmazonEC2"]["eu-central-1"]["sha256"]
+    rds = manifest["offers"]["AmazonRDS"]["eu-central-1"]["sha256"]
+    source = tmp_path / "terraform"
+    source.mkdir()
+    (source / "main.tf").write_text('resource "aws_instance" "x" { instance_type = "m7i.large" }')
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    runner = CliRunner()
+    requests = []
+    with _serve_oci(layout, requests) as url:
+        args = ["estimate", str(source), "--pricing-source", "distributed", "--catalog-url", url, "--json"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["resources"][0]["monthly_usd"] == 73.0
+        assert len(requests) == 3
+        assert requests[0] == "/v2/test/catalog/manifests/latest"
+        assert requests[1].startswith("/v2/test/catalog/manifests/sha256:")
+        assert requests[2] == f"/v2/test/catalog/blobs/sha256:{ec2}"
+        assert all(rds not in request for request in requests)
+    result = runner.invoke(app, args + ["--offline"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["resources"][0]["monthly_usd"] == 73.0
+    result = runner.invoke(app, [
+        "catalog", "prices", "AmazonRDS", "--region", "eu-central-1", "--catalog-url", url, "--offline",
+    ])
+    assert result.exit_code == 2
+    assert "offline" in result.output.lower()
+
+
+def test_oci_registry_rejects_tampered_shard_and_never_falls_back(monkeypatch, tmp_path):
+    layout, manifest = _oci_fixture(monkeypatch, tmp_path)
+    ec2 = manifest["offers"]["AmazonEC2"]["eu-central-1"]["sha256"]
+    (layout / "blobs" / "sha256" / ec2).write_bytes(b"tampered")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    requests = []
+    with _serve_oci(layout, requests) as url:
+        result = CliRunner().invoke(app, [
+            "catalog", "prices", "AmazonEC2", "--region", "eu-central-1", "--catalog-url", url,
+        ])
+    assert result.exit_code == 2
+    assert "SHA-256 mismatch" in result.output
+    assert len(requests) == 3
+
+
+def test_oci_registry_rejects_tampered_service_manifest(monkeypatch, tmp_path):
+    layout, _ = _oci_fixture(monkeypatch, tmp_path)
+    root = json.loads((layout / "index.json").read_text())
+    catalog = json.loads((layout / "blobs" / "sha256" / root["manifests"][0]["digest"][7:]).read_text())
+    service = next(
+        entry for entry in catalog["manifests"]
+        if entry["annotations"]["io.optimizemycosts.catalog.service"] == "AmazonEC2"
+    )
+    path = layout / "blobs" / "sha256" / service["digest"][7:]
+    content = path.read_bytes()
+    path.write_bytes(content.replace(b"Amazon", b"Tamper", 1) if b"Amazon" in content else b"x" * len(content))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    requests = []
+    with _serve_oci(layout, requests) as url:
+        result = CliRunner().invoke(app, [
+            "catalog", "prices", "AmazonEC2", "--region", "eu-central-1", "--catalog-url", url,
+        ])
+    assert result.exit_code == 2
+    assert "manifest size or SHA-256 mismatch" in result.output
+    assert len(requests) == 2
+
+
+def test_oci_registry_refreshes_only_updated_service_and_shard(monkeypatch, tmp_path):
+    layout, _ = _oci_fixture(monkeypatch, tmp_path)
+    producer = tmp_path / "producer"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    requests = []
+    with _serve_oci(layout, requests) as url:
+        catalog = RegistryCatalog(url, cache_dir=tmp_path / "client")
+        assert catalog.prices("AmazonEC2", "eu-central-1")["products"]
+        old_index = catalog.cache_dir / "oci-index.json"
+        old = old_index.stat().st_mtime - timedelta(days=2).total_seconds()
+        os.utime(old_index, (old, old))
+        source = OfferCatalog(cache_dir=producer).root / "offers" / "AmazonEC2" / "eu-central-1.sqlite3"
+        source.unlink()
+        _create_export_fixture(tmp_path, "AmazonEC2", price="0.2", version="20260203000000")
+        monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+        runner = CliRunner()
+        assert runner.invoke(app, ["catalog", "export", str(tmp_path / "export")]).exit_code == 0
+        assert runner.invoke(app, ["catalog", "export-oci", str(tmp_path / "export"), str(layout)]).exit_code == 0
+        refreshed = RegistryCatalog(url, cache_dir=tmp_path / "client")
+        result = refreshed.prices("AmazonEC2", "eu-central-1")
+        assert result["version"] == "20260203000000"
+        assert len(requests) == 6
+        assert requests[3] == requests[0]
+        assert requests[4] != requests[1]
+        assert requests[5] != requests[2]
+
+
+def test_oci_registry_refresh_reuses_unchanged_shard(monkeypatch, tmp_path):
+    layout, _ = _oci_fixture(monkeypatch, tmp_path)
+    producer = tmp_path / "producer"
+    requests = []
+    with _serve_oci(layout, requests) as url:
+        catalog = RegistryCatalog(url, cache_dir=tmp_path / "client")
+        catalog.prices("AmazonEC2", "eu-central-1")
+        old_index = catalog.cache_dir / "oci-index.json"
+        old = old_index.stat().st_mtime - timedelta(days=2).total_seconds()
+        os.utime(old_index, (old, old))
+        source = OfferCatalog(cache_dir=producer).root / "offers" / "AmazonEC2" / "eu-central-1.sqlite3"
+        new_time = source.stat().st_mtime + 60
+        os.utime(source, (new_time, new_time))
+        monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+        runner = CliRunner()
+        assert runner.invoke(app, ["catalog", "export", str(tmp_path / "export")]).exit_code == 0
+        assert runner.invoke(app, ["catalog", "export-oci", str(tmp_path / "export"), str(layout)]).exit_code == 0
+        refreshed = RegistryCatalog(url, cache_dir=tmp_path / "client")
+        assert refreshed.prices("AmazonEC2", "eu-central-1")["products"]
+        assert len(requests) == 5
+        assert requests[3] == requests[0]
+        assert requests[4] != requests[1]
+        assert sum("/blobs/" in request for request in requests) == 1
+
+
+def test_oci_registry_anonymous_ghcr_auth_and_redirect(monkeypatch, tmp_path):
+    layout, _ = _oci_fixture(monkeypatch, tmp_path)
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if request.url.host == "ghcr.io" and request.url.path == "/token":
+            assert request.url.params["scope"] == "repository:test/catalog:pull"
+            assert "authorization" not in request.headers
+            return httpx.Response(200, json={"token": "test-token"})
+        if request.url.host == "ghcr.io":
+            if "authorization" not in request.headers:
+                return httpx.Response(401)
+            assert request.headers["authorization"] == "Bearer test-token"
+            if request.url.path.startswith("/v2/test/catalog/blobs/"):
+                return httpx.Response(307, headers={"location": "https://pkg-containers.githubusercontent.com/blob"})
+            data = _oci_response(layout, request.url.path)
+            return httpx.Response(200 if data is not None else 404, content=data)
+        assert request.url.host == "pkg-containers.githubusercontent.com"
+        assert "authorization" not in request.headers
+        blob_request = next(r for r in requests if r.url.path.startswith("/v2/test/catalog/blobs/"))
+        return httpx.Response(200, content=_oci_response(layout, blob_request.url.path))
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        catalog = RegistryCatalog("oci+https://ghcr.io/test/catalog:latest", cache_dir=tmp_path / "client")
+        result = catalog.prices("AmazonEC2", "eu-central-1")
+    assert result["products"]
+    assert len([r for r in requests if r.url.path == "/token"]) == 1
+    assert len([r for r in requests if r.url.host == "pkg-containers.githubusercontent.com"]) == 1
+
+
+def test_oci_registry_rejects_untrusted_blob_redirect(monkeypatch, tmp_path):
+    layout, _ = _oci_fixture(monkeypatch, tmp_path)
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if request.url.path == "/token":
+            return httpx.Response(200, json={"token": "test-token"})
+        if "authorization" not in request.headers:
+            return httpx.Response(401)
+        if "/blobs/" in request.url.path:
+            return httpx.Response(307, headers={"location": "https://evil.example/steal"})
+        return httpx.Response(200, content=_oci_response(layout, request.url.path))
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        catalog = RegistryCatalog("oci+https://ghcr.io/test/catalog", cache_dir=tmp_path / "client")
+        with pytest.raises(OfferCatalogError, match="Unsupported OCI blob redirect"):
+            catalog.prices("AmazonEC2", "eu-central-1")
+    assert all(r.url.host == "ghcr.io" for r in requests)
+
+
+@pytest.mark.parametrize("url", [
+    "oci+https://example.com/owner/catalog:latest", "oci+http://example.com/owner/catalog",
+    "oci+https://ghcr.io/user/catalog?token=x", "oci+https://u:p@ghcr.io/user/catalog",
+    "oci+https://ghcr.io/user/../catalog", "oci+https://ghcr.io/user/catalog:bad%20tag",
+])
+def test_oci_catalog_rejects_invalid_urls(tmp_path, url):
+    result = CliRunner().invoke(app, [
+        "catalog", "prices", "AmazonEC2", "--region", "eu-central-1", "--catalog-url", url,
+    ])
+    assert result.exit_code == 2
+    assert "OCI catalog" in result.output
