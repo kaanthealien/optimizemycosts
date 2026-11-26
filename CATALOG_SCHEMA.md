@@ -99,11 +99,17 @@ redirects. Public reads do not need credentials.
 exports only the successfully checked service/location versions. An empty
 regional index is reported separately; any download error or explicitly
 unlisted location blocks replacing the OCI index. Retrying reuses unchanged
-cached offers. The optional GitHub publishing workflow uploads a candidate,
-verifies its root digest and updates `latest` only after successful preparation
-and upload. Its schedule is disabled by default and full publication has not
+cached offers. A temporary validated export is consumed into OCI blobs one
+shard at a time; the producer cache remains separate. Cross-filesystem moves
+fall back to verified copies. `--workers` optionally processes up to eight
+locations of the same service concurrently; default is one. Multiple producers
+must not share a cache or output concurrently. The optional GitHub publishing
+workflow uses four workers, attempts to save partial cache progress on
+preparation failure, uploads a candidate, verifies its root digest and updates
+`latest` only after successful preparation and upload. Its schedule is disabled
+by default and full publication has not
 been run on GitHub. A separate manual `verify` mode publishes a two-region
 smoke catalog to a different package and checks both an ORAS round trip and
 selective private reads by the application, using workflow credentials. It never
 promotes `latest`. The earlier single-region ORAS round trip succeeded on GHCR;
-the new application-client verification has not yet run there.
+the two-region application-client verification also succeeded on GHCR.

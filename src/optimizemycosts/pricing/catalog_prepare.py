@@ -8,20 +8,20 @@ from pathlib import Path
 from typing import Any
 
 from optimizemycosts.pricing.catalog_distribution import export_catalog
-from optimizemycosts.pricing.catalog_oci import export_oci_catalog, validate_oci_output
+from optimizemycosts.pricing.catalog_oci import _export_oci_catalog, validate_oci_output
 from optimizemycosts.pricing.catalog_preload import preload_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 
 
 def prepare_oci_catalog(
     catalog: OfferCatalog, output: Path, services: list[str] | None, regions: list[str] | None, *,
-    progress: Callable[[dict[str, str]], None] | None = None,
+    progress: Callable[[dict[str, str]], None] | None = None, workers: int = 1,
 ) -> dict[str, Any]:
     output = output.expanduser().resolve()
     if output.is_relative_to(catalog.root) or catalog.root.is_relative_to(output):
         raise OfferCatalogError("OCI output must be separate from the source cache.")
     validate_oci_output(output)
-    result = preload_catalog(catalog, services, regions, progress=progress, allow_empty_regions=True)
+    result = preload_catalog(catalog, services, regions, progress=progress, allow_empty_regions=True, workers=workers)
     if result["counts"]["error"] or result["counts"]["not_listed"]:
         return {"preload": result, "oci": None}
     selected = {
@@ -35,7 +35,7 @@ def prepare_oci_catalog(
         with tempfile.TemporaryDirectory(prefix="omc-catalog-export-", dir=output.parent) as temp:
             export = Path(temp) / "export"
             export_catalog(catalog, export, selected_versions=selected)
-            oci = export_oci_catalog(export, output)
+            oci = _export_oci_catalog(export, output, consume=True)
     except OSError as exc:
         raise OfferCatalogError(f"Could not prepare OCI catalog: {exc}") from exc
     return {"preload": result, "oci": oci}

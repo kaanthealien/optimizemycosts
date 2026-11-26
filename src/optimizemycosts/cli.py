@@ -162,13 +162,15 @@ def catalog_preload(
     max_offer_gib: int = typer.Option(
         2, "--max-offer-gib", min=1, help="Maximum uncompressed download per offer, in GiB."
     ),
+    workers: int = typer.Option(1, "--workers", min=1, max=8, help="Maximum concurrent regional offers."),
 ) -> None:
     """Download selected public AWS offers into the offline SQLite cache."""
     _validate_catalog_selection(service, all_services, region, all_regions)
     catalog = OfferCatalog(retries=2, request_delay=0.1, max_offer_bytes=max_offer_gib * 1024**3)
     try:
         result = preload_catalog(
-            catalog, None if all_services else service, None if all_regions else region, progress=_catalog_progress,
+            catalog, None if all_services else service, None if all_regions else region,
+            progress=_catalog_progress, workers=workers,
         )
     except OfferCatalogError as exc:
         _catalog_error(exc)
@@ -201,6 +203,7 @@ def catalog_prepare_oci(
     region: Optional[list[str]] = typer.Option(None, "--region", "-r", help="AWS location; repeatable."),
     all_regions: bool = typer.Option(False, "--all-regions", help="Select all locations listed for each offer."),
     max_offer_gib: int = typer.Option(2, "--max-offer-gib", min=1, help="Maximum download per offer, in GiB."),
+    workers: int = typer.Option(1, "--workers", min=1, max=8, help="Maximum concurrent regional offers."),
 ) -> None:
     """Refresh AWS offers and prepare an OCI layout only after successful downloads."""
     _validate_catalog_selection(service, all_services, region, all_regions)
@@ -208,7 +211,7 @@ def catalog_prepare_oci(
     try:
         result = prepare_oci_catalog(
             catalog, output, None if all_services else service, None if all_regions else region,
-            progress=_catalog_progress,
+            progress=_catalog_progress, workers=workers,
         )
     except OfferCatalogError as exc:
         _catalog_error(exc)

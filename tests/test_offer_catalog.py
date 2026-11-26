@@ -1,13 +1,16 @@
 import json
 import os
+import threading
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
+from optimizemycosts.pricing.catalog_preload import preload_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 
 
@@ -380,6 +383,51 @@ def test_preload_selects_versions_resumes_and_preserves_offline_terms(monkeypatc
     assert cached["products"][0]["terms"]["OnDemand"]["term"]["priceDimensions"]["second"]["beginRange"] == "100"
 
 
+def test_parallel_preload_reports_failures_and_progress_on_caller_thread(tmp_path):
+    barrier = threading.Barrier(2, timeout=5)
+    caller_thread = threading.get_ident()
+    progress = []
+
+    class Catalog(OfferCatalog):
+        def services(self, *, refresh=False):
+            return {"offers": {"AmazonS3": {"offerCode": "AmazonS3"}}}
+
+        def regions(self, service, *, refresh=False):
+            return {"regions": {
+                region: {
+                    "regionCode": region,
+                    "currentVersionUrl": f"/offers/v1.0/aws/AmazonS3/20260102000000/{region}/index.json",
+                }
+                for region in ("eu-central-1", "us-east-1")
+            }}
+
+        def fetch(self, service, region, *, version=None):
+            barrier.wait()
+            if region == "us-east-1":
+                raise OfferCatalogError("test failure")
+            return self.root / "offer", {"publicationDate": "2026-01-02T00:00:00Z"}
+
+    catalog = Catalog(cache_dir=tmp_path)
+    result = preload_catalog(
+        catalog, ["AmazonS3"], ["us-east-1", "eu-central-1", "us-east-1"], workers=2,
+        progress=lambda row: progress.append((threading.get_ident(), row)),
+    )
+    assert result["counts"] == {"downloaded": 1, "unchanged": 0, "not_listed": 0, "error": 1}
+    assert [row["region"] for row in result["results"]] == ["eu-central-1", "us-east-1"]
+    assert result["results"][1]["error"] == "test failure"
+    assert all(thread == caller_thread for thread, _ in progress)
+    assert [row for _, row in progress] == result["results"]
+
+
+@pytest.mark.parametrize("workers", [0, 9, True])
+def test_preload_rejects_invalid_worker_count_before_network(monkeypatch, tmp_path, workers):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    with pytest.raises(OfferCatalogError, match="between 1 and 8"):
+        preload_catalog(OfferCatalog(cache_dir=tmp_path), None, None, workers=workers)
+    assert calls == []
+
+
 def test_preload_reports_failures_and_does_not_replace_old_versions(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.time.sleep", lambda _: None)
@@ -495,8 +543,17 @@ def test_prepare_oci_reuses_versions_excludes_unlisted_and_preserves_snapshot(mo
         yield _Response(json.dumps(payload).encode())
 
     monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", stream)
+    original_replace = os.replace
+    moved_shards = []
+
+    def replace(src, dst):
+        if Path(src).parent.name == "objects" and Path(dst).parent.name == "sha256":
+            moved_shards.append((src, dst))
+        return original_replace(src, dst)
+
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_oci.os.replace", replace)
     output = tmp_path / "oci"
-    args = ["catalog", "prepare-oci", str(output), "--all-services", "--all-regions"]
+    args = ["catalog", "prepare-oci", str(output), "--all-services", "--all-regions", "--workers", "2"]
     runner = CliRunner()
     first = runner.invoke(app, args)
     assert first.exit_code == 0, first.output
@@ -504,6 +561,7 @@ def test_prepare_oci_reuses_versions_excludes_unlisted_and_preserves_snapshot(mo
     assert report["preload"]["counts"]["downloaded"] == 2
     assert report["preload"]["counts"]["empty"] == 1
     assert report["oci"]["offers"] == 2
+    assert len(moved_shards) == 2
     assert len([url for url in calls if f"/{REGION}/index.json" in url]) == 2
 
     state["services"].remove("AmazonQuickSight")
@@ -532,6 +590,55 @@ def test_prepare_oci_reuses_versions_excludes_unlisted_and_preserves_snapshot(mo
     assert resumed.exit_code == 0, resumed.output
     assert json.loads(resumed.stdout)["preload"]["counts"]["downloaded"] == 1
     assert (output / "index.json").read_bytes() != old_index
+
+
+def test_parallel_prepare_preserves_snapshot_after_partial_failure(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.time.sleep", lambda _: None)
+    state = {"version": "20260102000000", "fail": False}
+    barrier = threading.Barrier(2, timeout=5)
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        if url.endswith("/aws/index.json"):
+            payload = {"offers": {"AmazonS3": {"offerCode": "AmazonS3"}}}
+        elif url.endswith("/region_index.json"):
+            payload = {"regions": {
+                region: {
+                    "regionCode": region,
+                    "currentVersionUrl": f"/offers/v1.0/aws/AmazonS3/{state['version']}/{region}/index.json",
+                }
+                for region in ("eu-central-1", "us-east-1")
+            }}
+        else:
+            if state["fail"]:
+                barrier.wait()
+                if "/us-east-1/" in url:
+                    yield _Response(b'{"truncated":')
+                    return
+            payload = _offer("AmazonS3")
+            payload["version"] = state["version"]
+        yield _Response(json.dumps(payload).encode())
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", stream)
+    output = tmp_path / "oci"
+    args = [
+        "catalog", "prepare-oci", str(output), "--service", "AmazonS3", "--all-regions", "--workers", "2",
+    ]
+    runner = CliRunner()
+    assert runner.invoke(app, args).exit_code == 0
+    old_index = (output / "index.json").read_bytes()
+    state.update(version="20260203000000", fail=True)
+    failed = runner.invoke(app, args)
+    assert failed.exit_code == 2, failed.output
+    result = json.loads(failed.stdout)
+    assert result["oci"] is None
+    assert result["preload"]["counts"]["downloaded"] == 1
+    assert result["preload"]["counts"]["error"] == 1
+    assert (output / "index.json").read_bytes() == old_index
+    root = OfferCatalog(cache_dir=tmp_path / "cache").root / "offers" / "AmazonS3"
+    assert OfferCatalog._cache_metadata(root / "eu-central-1.sqlite3", "AmazonS3", "eu-central-1")["version"] == state["version"]
+    assert OfferCatalog._cache_metadata(root / "us-east-1.sqlite3", "AmazonS3", "us-east-1")["version"] == "20260102000000"
 
 
 def test_prepare_oci_rejects_invalid_destination_before_network(monkeypatch, tmp_path):

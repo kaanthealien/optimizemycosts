@@ -57,25 +57,35 @@ jobs:
 
       - name: Restore AWS catalog cache
         if: github.event_name != 'workflow_dispatch' || !inputs.verify
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
           key: aws-oci-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: aws-oci-catalog-v2-
 
       - name: Prepare catalog
+        id: prepare
         env:
           XDG_CACHE_HOME: ${{ runner.temp }}/omc-catalog-cache
           SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
         run: |
           if [ "$SMOKE_TEST" = "true" ]; then
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
-              --service AmazonQuickSight --region us-east-1 --region eu-central-1 \
+              --service AmazonQuickSight --region us-east-1 --region eu-central-1 --workers 4 \
               > "$RUNNER_TEMP/omc-catalog-report.json"
           else
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
-              --all-services --all-regions > "$RUNNER_TEMP/omc-catalog-report.json"
+              --all-services --all-regions --workers 4 > "$RUNNER_TEMP/omc-catalog-report.json"
           fi
+
+      - name: Save producer cache, including partial progress
+        if: >-
+          always() && steps.prepare.outcome != 'skipped' && steps.prepare.outcome != '' &&
+          (github.event_name != 'workflow_dispatch' || !inputs.verify)
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
+          key: aws-oci-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Install ORAS
         uses: oras-project/setup-oras@v2

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
@@ -17,9 +18,12 @@ def preload_catalog(
     *,
     progress: Callable[[dict[str, str]], None] | None = None,
     allow_empty_regions: bool = False,
+    workers: int = 1,
 ) -> dict[str, Any]:
     if catalog.offline:
         raise OfferCatalogError("Preloading requires network access to the AWS public indexes.")
+    if type(workers) is not int or not 1 <= workers <= 8:
+        raise OfferCatalogError("Catalog workers must be between 1 and 8.")
     if regions is not None and any(not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", r) for r in regions):
         raise OfferCatalogError("Invalid AWS region or price-list location code.")
     index = catalog.services(refresh=True)
@@ -35,44 +39,48 @@ def preload_catalog(
         if progress is not None:
             progress(row)
 
-    for service in selected:
-        try:
-            locations = catalog.regions(service, refresh=True)["regions"]
-        except OfferCatalogError as exc:
-            record({"offer_code": service, "status": "error", "error": str(exc)})
-            continue
-        targets = sorted(locations if regions is None else set(regions))
-        if not targets:
-            record({
-                "offer_code": service,
-                "status": "empty" if allow_empty_regions and regions is None else "error",
-                "error": "AWS region index is empty.",
-            })
-        for region in targets:
-            if region not in locations:
-                record({
-                    "offer_code": service, "region": region, "status": "not_listed",
-                    "error": "AWS does not list this offer in this location.",
-                })
-                continue
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        for service in selected:
             try:
-                version = catalog.region_version(service, region, locations[region])
-                path = catalog.root / "offers" / service / f"{region}.sqlite3"
-                try:
-                    previous = catalog._cache_metadata(path, service, region)
-                except (sqlite3.Error, OSError, ValueError):
-                    previous = {}
-                _, metadata = catalog.fetch(service, region, version=version)
-                record({
-                    "offer_code": service, "region": region,
-                    "status": "unchanged" if previous.get("version") == version else "downloaded",
-                    "version": version, "publication_date": metadata["publicationDate"],
-                })
+                locations = catalog.regions(service, refresh=True)["regions"]
             except OfferCatalogError as exc:
+                record({"offer_code": service, "status": "error", "error": str(exc)})
+                continue
+            targets = sorted(locations if regions is None else set(regions))
+            if not targets:
                 record({
-                    "offer_code": service, "region": region,
-                    "status": "error", "error": str(exc),
+                    "offer_code": service,
+                    "status": "empty" if allow_empty_regions and regions is None else "error",
+                    "error": "AWS region index is empty.",
                 })
+
+            def load_region(region: str) -> dict[str, str]:
+                if region not in locations:
+                    return {
+                        "offer_code": service, "region": region, "status": "not_listed",
+                        "error": "AWS does not list this offer in this location.",
+                    }
+                try:
+                    version = catalog.region_version(service, region, locations[region])
+                    path = catalog.root / "offers" / service / f"{region}.sqlite3"
+                    try:
+                        previous = catalog._cache_metadata(path, service, region)
+                    except (sqlite3.Error, OSError, ValueError):
+                        previous = {}
+                    _, metadata = catalog.fetch(service, region, version=version)
+                    return {
+                        "offer_code": service, "region": region,
+                        "status": "unchanged" if previous.get("version") == version else "downloaded",
+                        "version": version, "publication_date": metadata["publicationDate"],
+                    }
+                except OfferCatalogError as exc:
+                    return {
+                        "offer_code": service, "region": region,
+                        "status": "error", "error": str(exc),
+                    }
+
+            for row in executor.map(load_region, targets):
+                record(row)
     return {
         "catalog_path": str(catalog.root),
         "service_index_publication_date": index.get("publicationDate"),

@@ -270,7 +270,15 @@ katalog önbelleğini kullanabilir; diğer ham teklifler henüz modellenmemişti
 Haftalık CI tüm lazy kataloğu değil, desteklenen paketli fiyatları yeniler;
 genel katalog ihtiyaç olduğunda yenilenir.
 
-### Offline teklif kataloğu oluşturma
+### İsteğe bağlı: offline teklif kataloğu ön indirme
+
+Bu bölüm üretici veya AWS'den doğrudan indirme içindir; hedeflenen son kullanıcı
+deneyiminde zorunlu bir adım değildir. Planlanan GHCR dağıtımı hazır parçaları
+gerektikçe indirecektir; otomatik varsayılan henüz kullanıma hazır değildir.
+Bugün varsayılan `public` fiyat kaynağı sınırlı, uygulamayla gelen kataloğu
+kullanır. Dağıtılmış katalog için `--pricing-source distributed` ve katalog
+adresi açıkça seçilmelidir; offline kullanım için gerekli parçalar kalıcı
+depolamada önceden bulunmalıdır.
 
 Seçili teklif ve konumları önceden indirin veya tüm teklifleri ve her birinin
 yayınlanmış konumlarını açıkça seçin:
@@ -294,7 +302,11 @@ JSON hem SQLite dosyası için disk alanı gerekir.
 Ön indirme servis ve bölge indekslerini yeniler, sürümlü URL'leri doğrular ve
 değişmeyen SQLite dosyalarını tekrar kullanır. Kesintiden sonra devam etmek
 veya değişen sürümleri yenilemek için aynı komutu tekrar çalıştırın. İndirmeler
-sıralı yapılır ve sınırlı sayıda yeniden denenir. İlerleme stderr'e, JSON
+sınırlı sayıda yeniden denenir ve varsayılan olarak sıralıdır. Aynı servisin
+bölgelerini eşzamanlı işlemek için `--workers 2` ile `--workers 8` arası
+kullanılabilir. Paralellik ağ, bellek ve geçici disk kullanımını artırır ve
+AWS throttling sınırlarına takılabilir. Aynı önbellek veya çıktı dizinine
+birden fazla üreticiyi eşzamanlı çalıştırmayın. İlerleme stderr'e, JSON
 sonuçları ve konum bazlı hatalar stdout'a yazılır. Hata veya seçilen konumun
 bir serviste bulunmaması sıfır olmayan çıkış kodu üretir; tamamlanmış kayıtlar
 kullanılabilir kalır. Eski veri başarılı yenileme olarak raporlanmaz. Tüm
@@ -373,10 +385,12 @@ indirmez. Yalnızca başarıyla kontrol edilmiş ve halen listelenen kayıtlar
 snapshot'a eklenir; AWS bölge indeksi boş olan servisler `empty` olarak
 raporlanır. İndirme hatası veya açıkça seçilen bir konumun listelenmemesi OCI
 indeksinin değiştirilmesini engeller. Başarısızlıktan önce yenilenmiş önbellek
-kayıtları korunur; aynı komut tekrar çalıştırılabilir. Hazırlık sırasında
-üretici önbelleğine ek olarak geçici export ve OCI layout için yaklaşık iki
-katalog kopyası kadar alan gerekir; eski OCI blob'ları korunur. Komut registry'ye
-yayın yapmaz.
+kayıtları korunur; aynı komut tekrar çalıştırılabilir. Geçici export parça
+parça OCI layout'a taşınır; iki yeni tam kopya tutulmaz. Üretici önbelleğine
+ek olarak yaklaşık bir katalog kopyası, korunan eski OCI blob'ları, indirme ve
+indeksleme geçici dosyaları ve ek yük için alan ayırın. Export ve çıktı farklı
+dosya sistemlerindeyse kopyalama sırasında geçici olarak bir parça daha alan
+gerekebilir. Komut registry'ye yayın yapmaz.
 
 Layout bir katalog indeksi, her servis için bir OCI artifact manifesti ve her
 konum için bir SQLite blob içerir. Yalnızca export edilmiş parçalar eklenir.
@@ -416,16 +430,18 @@ QuickSight bölgesini ayrı bir `-aws-catalog-smoke` paketine yükler, geri indi
 digest'i doğrular ve `latest` etiketini değiştirmez. İki seçenekten yalnızca
 biri seçilmelidir. Ardından workflow kimlik bilgileriyle istemcinin yalnızca
 istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
-ORAS gidiş-dönüşü GHCR'de başarılıydı; yeni istemci doğrulaması henüz GitHub'da
-çalıştırılmalıdır. Test paket ve aday
+ORAS gidiş-dönüşü ve iki bölgeli istemci doğrulaması GHCR'de başarılı oldu.
+Test paket ve aday
 etiket oluşturur, görünürlüğü değiştirmez. Yeni GHCR paketleri varsayılan olarak
 private'tır; mevcut bir test paketinin görünürlüğünü çalıştırmadan önce kontrol
 edin. Private paket erişimi, runner disk alanı ve GitHub kullanım limitleri
 uygun görülmeden tam yayını etkinleştirmeyin.
 
-Workflow public AWS verisinin üretici önbelleğini saklar; GitHub önbelleği
-silebilir veya kota yetersiz kalabilir, bu durumda sonradan tam AWS indirmesi
-gerekir. Aday etiketler ve eski OCI blob'ları otomatik silinmez. Public repo
+Workflow dört worker kullanır ve hazırlık başarısız olsa bile tamamlanan
+önbelleği kaydetmeye çalışır. İptal veya runner hatası kaydı engelleyebilir;
+GitHub önbelleği silebilir ya da kota yetersiz kalabilir. Bu durumlarda tam AWS
+indirmesi tekrar gerekebilir. Tam katalog süresi ve runner disk ihtiyacı henüz
+doğrulanmadı. Aday etiketler ve eski OCI blob'ları otomatik silinmez. Public repo
 standart runner'ları şu anda ücretsizdir; private repo kullanımında limit ve
 olası ücret vardır. Örnek URL kullanıma hazır bir endpoint değildir.
 Yukarıdaki HTTP(S) dağıtımı da desteklenmeye devam eder.
