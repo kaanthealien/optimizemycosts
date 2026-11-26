@@ -431,11 +431,14 @@ digest'i doğrular ve `latest` etiketini değiştirmez. İki seçenekten yalnız
 biri seçilmelidir. Ardından workflow kimlik bilgileriyle istemcinin yalnızca
 istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
 ORAS gidiş-dönüşü ve iki bölgeli istemci doğrulaması GHCR'de başarılı oldu.
-Test ayrıca ayrı bir test önbelleğini kaydedip geri yükler, iki SQLite
-parçasını karşılaştırır ve ikinci hazırlıkta değişmeyen AWS sürümlerinin tekrar
-kullanıldığını kontrol eder. Bu önbellek testi GitHub'da henüz çalıştırılmadı
-ve başarısız hazırlık durumunu simüle etmez.
-Test paket ve aday
+Test ayrıca boş ve ayrı bir test önbelleğiyle başlar; iki geçerli konumun
+yanında listelenmeyen bir konum seçerek hazırlığın kısmi snapshot yayınlamadan
+başarısız olduğunu kontrol eder. Önbelleği kaydedip geri yükler, iki SQLite
+parçasını karşılaştırır ve yalnızca geçerli konumlarla tekrar dener. Değişmeyen
+sürümler yeniden kullanılmalıdır. Önceki başarılı hazırlık önbellek testi
+GitHub'da geçti; bu yeni hata ve devam senaryosu henüz orada çalıştırılmadı.
+Senaryo listelenmeyen konumu sınar; yarıda kesilen indirmeyi veya runner
+sonlanmasını simüle etmez. Test paket ve aday
 etiket oluşturur, görünürlüğü değiştirmez. Yeni GHCR paketleri varsayılan olarak
 private'tır; mevcut bir test paketinin görünürlüğünü çalıştırmadan önce kontrol
 edin. Private paket erişimi, runner disk alanı ve GitHub kullanım limitleri

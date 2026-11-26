@@ -421,11 +421,15 @@ full publication requires explicitly checking the `publish` input. A manual
 `-aws-catalog-smoke` package, copies it back and verifies the digest without
 updating `latest`. It then checks that the application downloads only the
 requested region and can read it offline, using workflow credentials. The
-test also saves an isolated smoke cache, restores it, compares both SQLite
-shards and checks that a second preparation reuses unchanged AWS versions.
-This cache test has not yet been run on GitHub and does not simulate a failed
-preparation. Select only one input. The original single-region ORAS round trip
-and the two-region application-client verification succeeded on GHCR. The test
+test starts from an empty, isolated smoke cache and deliberately selects an
+unlisted location alongside two valid ones. It checks that preparation fails
+without publishing a partial snapshot, saves and restores the cache, compares
+both SQLite shards and retries with the valid locations. Unchanged versions
+must be reused. The earlier successful-preparation cache test ran on GitHub;
+this new failure-and-resume scenario has not yet run there. It tests an unlisted
+location, not an interrupted download or runner termination. Select only one
+input. The single-region ORAS round trip and the two-region application-client
+verification succeeded on GHCR. The test
 creates a package and candidate tag and does not change their visibility.
 New GHCR packages default to private; check an existing smoke package's
 visibility before running it. Do not enable full publication

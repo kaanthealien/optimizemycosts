@@ -58,6 +58,7 @@ jobs:
         run: uv run pytest -q tests/test_offer_catalog.py tests/test_regional_catalog.py
 
       - name: Restore AWS catalog cache
+        if: github.event_name != 'workflow_dispatch' || !inputs.verify
         uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
@@ -66,14 +67,20 @@ jobs:
 
       - name: Prepare catalog
         id: prepare
+        continue-on-error: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
         env:
           XDG_CACHE_HOME: ${{ runner.temp }}/omc-catalog-cache
           SMOKE_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.verify }}
         run: |
           if [ "$SMOKE_TEST" = "true" ]; then
+            set +e
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
-              --service AmazonQuickSight --region us-east-1 --region eu-central-1 --workers 4 \
-              > "$RUNNER_TEMP/omc-catalog-report.json"
+              --service AmazonQuickSight --region us-east-1 --region eu-central-1 \
+              --region omc-smoke-nonexistent-0 --workers 4 \
+              > "$RUNNER_TEMP/omc-partial-catalog-report.json"
+            status=$?
+            echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+            exit "$status"
           else
             uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
               --all-services --all-regions --workers 4 > "$RUNNER_TEMP/omc-catalog-report.json"
@@ -85,6 +92,31 @@ jobs:
         with:
           path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
           key: ${{ env.CATALOG_CACHE_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify the expected partial preparation failure
+        if: github.event_name == 'workflow_dispatch' && inputs.verify
+        env:
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          PREPARE_EXIT_CODE: ${{ steps.prepare.outputs.exit_code }}
+        run: |
+          test "$PREPARE_OUTCOME" = "failure"
+          test "$PREPARE_EXIT_CODE" = "2"
+          test ! -e "$RUNNER_TEMP/omc-catalog-oci/index.json"
+          uv run python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "omc-partial-catalog-report.json").read_text())
+          assert report["oci"] is None
+          assert report["preload"]["counts"]["error"] == 0
+          rows = {row["region"]: row for row in report["preload"]["results"]}
+          assert set(rows) == {"us-east-1", "eu-central-1", "omc-smoke-nonexistent-0"}
+          assert rows["omc-smoke-nonexistent-0"]["status"] == "not_listed"
+          for region in ("us-east-1", "eu-central-1"):
+              assert rows[region]["status"] == "downloaded"
+          print("Expected incomplete preparation rejected after downloading two shards.")
+          PY
 
       - name: Set aside smoke cache for restore verification
         if: github.event_name == 'workflow_dispatch' && inputs.verify
@@ -112,18 +144,18 @@ jobs:
             cmp "$RUNNER_TEMP/omc-catalog-before-restore/offers/AmazonQuickSight/$region.sqlite3" \
               "$XDG_CACHE_HOME/optimizemycosts/offer-catalog-v2/offers/AmazonQuickSight/$region.sqlite3"
           done
-          uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-repeat-oci" \
+          uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-oci" \
             --service AmazonQuickSight --region us-east-1 --region eu-central-1 --workers 4 \
-            > "$RUNNER_TEMP/omc-catalog-repeat-report.json"
+            > "$RUNNER_TEMP/omc-catalog-report.json"
           uv run python - <<'PY'
           import json
           import os
           from pathlib import Path
 
           root = Path(os.environ["RUNNER_TEMP"])
-          first = json.loads((root / "omc-catalog-report.json").read_text())["preload"]["results"]
-          second = json.loads((root / "omc-catalog-repeat-report.json").read_text())["preload"]["results"]
-          versions = {row["region"]: row["version"] for row in first}
+          first = json.loads((root / "omc-partial-catalog-report.json").read_text())["preload"]["results"]
+          second = json.loads((root / "omc-catalog-report.json").read_text())["preload"]["results"]
+          versions = {row["region"]: row["version"] for row in first if row["status"] == "downloaded"}
           assert set(versions) == {"us-east-1", "eu-central-1"}
           assert {row["region"] for row in second} == set(versions)
           for row in second:
