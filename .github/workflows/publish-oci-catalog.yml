@@ -32,6 +32,8 @@ jobs:
        (github.event_name == 'workflow_dispatch' && (inputs.publish || inputs.verify)))
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      CATALOG_CACHE_PREFIX: ${{ github.event_name == 'workflow_dispatch' && inputs.verify && 'aws-oci-catalog-smoke-v2' || 'aws-oci-catalog-v2' }}
     steps:
       - name: Reject conflicting requests
         if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.verify
@@ -39,10 +41,10 @@ jobs:
           echo "Select either publish or verify, not both." >&2
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
         with:
           version: "latest"
 
@@ -56,12 +58,11 @@ jobs:
         run: uv run pytest -q tests/test_offer_catalog.py tests/test_regional_catalog.py
 
       - name: Restore AWS catalog cache
-        if: github.event_name != 'workflow_dispatch' || !inputs.verify
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
-          key: aws-oci-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: aws-oci-catalog-v2-
+          key: ${{ env.CATALOG_CACHE_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.CATALOG_CACHE_PREFIX }}-
 
       - name: Prepare catalog
         id: prepare
@@ -79,13 +80,57 @@ jobs:
           fi
 
       - name: Save producer cache, including partial progress
-        if: >-
-          always() && steps.prepare.outcome != 'skipped' && steps.prepare.outcome != '' &&
-          (github.event_name != 'workflow_dispatch' || !inputs.verify)
-        uses: actions/cache/save@v4
+        if: always() && steps.prepare.outcome != 'skipped' && steps.prepare.outcome != ''
+        uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
-          key: aws-oci-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ env.CATALOG_CACHE_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Set aside smoke cache for restore verification
+        if: github.event_name == 'workflow_dispatch' && inputs.verify
+        run: |
+          mv "$RUNNER_TEMP/omc-catalog-cache/optimizemycosts/offer-catalog-v2" \
+            "$RUNNER_TEMP/omc-catalog-before-restore"
+
+      - name: Restore the just-saved smoke cache
+        id: verify_cache_restore
+        if: github.event_name == 'workflow_dispatch' && inputs.verify
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/omc-catalog-cache/optimizemycosts/offer-catalog-v2
+          key: ${{ env.CATALOG_CACHE_PREFIX }}-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+
+      - name: Verify restored cache and version-aware reuse
+        if: github.event_name == 'workflow_dispatch' && inputs.verify
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/omc-catalog-cache
+          CACHE_HIT: ${{ steps.verify_cache_restore.outputs.cache-hit }}
+        run: |
+          test "$CACHE_HIT" = "true"
+          for region in us-east-1 eu-central-1; do
+            cmp "$RUNNER_TEMP/omc-catalog-before-restore/offers/AmazonQuickSight/$region.sqlite3" \
+              "$XDG_CACHE_HOME/optimizemycosts/offer-catalog-v2/offers/AmazonQuickSight/$region.sqlite3"
+          done
+          uv run optimizemycosts catalog prepare-oci "$RUNNER_TEMP/omc-catalog-repeat-oci" \
+            --service AmazonQuickSight --region us-east-1 --region eu-central-1 --workers 4 \
+            > "$RUNNER_TEMP/omc-catalog-repeat-report.json"
+          uv run python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          first = json.loads((root / "omc-catalog-report.json").read_text())["preload"]["results"]
+          second = json.loads((root / "omc-catalog-repeat-report.json").read_text())["preload"]["results"]
+          versions = {row["region"]: row["version"] for row in first}
+          assert set(versions) == {"us-east-1", "eu-central-1"}
+          assert {row["region"] for row in second} == set(versions)
+          for row in second:
+              expected = "unchanged" if versions[row["region"]] == row["version"] else "downloaded"
+              assert row["status"] == expected, f"Unexpected cache status for {row['region']}"
+          print("Restored cache verified; unchanged AWS versions were reused.")
+          PY
 
       - name: Install ORAS
         uses: oras-project/setup-oras@v2
