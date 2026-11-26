@@ -431,8 +431,14 @@ GitHub'da henüz çalıştırılmamıştır. Haftalık zamanlama, repo değişke
 `OMC_CATALOG_PUBLISH_ENABLED` değeri `true` yapılmadıkça kapalıdır; elle
 tam yayın için `publish` onayı gerekir. Elle seçilen `verify` ise iki
 QuickSight bölgesini ayrı bir `-aws-catalog-smoke` paketine yükler, geri indirip
-digest'i doğrular ve `latest` etiketini değiştirmez. İki seçenekten yalnızca
-biri seçilmelidir. Ardından workflow kimlik bilgileriyle istemcinin yalnızca
+digest'i doğrular ve `latest` etiketini değiştirmez. Elle seçilen `prepare_only`
+tüm kataloğu GHCR'ye giriş yapmadan, paket yüklemeden ve `latest` etiketini
+değiştirmeden hazırlar; parça sayısını, hazırlık süresini ve hazırlık sonrası
+disk kullanımını raporlar, üretici önbelleğini sonraki çalıştırma için
+kaydetmeyi dener. AWS fiyat
+listeleri yine indirilir; runner süresi, disk alanı ve private Actions kotası
+kullanılır. `publish`, `verify` ve `prepare_only` seçeneklerinden yalnızca biri
+seçilmelidir. Ardından verify workflow kimlik bilgileriyle istemcinin yalnızca
 istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
 ORAS gidiş-dönüşü ve iki bölgeli istemci doğrulaması GHCR'de başarılı oldu.
 Test ayrıca boş ve ayrı bir test önbelleğiyle başlar; iki geçerli konumun

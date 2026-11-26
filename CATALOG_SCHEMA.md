@@ -111,12 +111,16 @@ workflow uses four workers, attempts to save partial cache progress on
 preparation failure, uploads a candidate, verifies its root digest and updates
 `latest` only after successful preparation and upload. Its schedule is disabled
 by default and full publication has not
-been run on GitHub. A separate manual `verify` mode publishes a two-region
+been run on GitHub. Manual `prepare_only` builds the complete layout without
+GHCR authentication or publication, reports counts, preparation time and disk
+usage after preparation, and attempts to save the producer cache; it still
+consumes AWS bandwidth and runner resources. A separate manual `verify` mode publishes a two-region
 smoke catalog to a different package and checks both an ORAS round trip and
 selective private reads by the application, using workflow credentials. It also
 checks that an unlisted location causes a partial preparation to fail, saves
 and restores the isolated cache, then checks version-aware reuse on retry.
 Successful-preparation and failure-and-resume cache checks passed on GitHub;
 the failure scenario does not simulate a download interruption or runner
-termination. It never promotes `latest`. The earlier single-region
+termination. Neither `prepare_only` nor `verify` promotes `latest`, and only
+one manual mode can be selected. The earlier single-region
 ORAS round trip and two-region application-client verification succeeded on GHCR.
