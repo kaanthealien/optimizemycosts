@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import hcl2
 
@@ -533,7 +533,10 @@ class TerraformPlanScanner:
         self.unsupported_resource_changes = 0
         self.plan_files: list[Path] = []
 
-    def scan(self, plan_files: list[Path]) -> list[Finding]:
+    def scan(
+        self, plan_files: list[Path], *,
+        scenario_handler: Callable[[str, str, list, dict, str, str | None], Finding | None] | None = None,
+    ) -> list[Finding]:
         findings: list[Finding] = []
         self.unsupported_resource_changes = 0
         self.plan_files = self._expand_plan_files(plan_files)
@@ -560,6 +563,7 @@ class TerraformPlanScanner:
                     f"Terraform plan JSON '{plan_file}' has no resource_changes array."
                 )
             address_regions = self._address_region_map(plan)
+            scenario_regions = self._scenario_provider_regions(plan) if scenario_handler is not None else {}
             resource_expressions = self._resource_configuration_expressions(plan)
             plan_source_id = hashlib.sha256(
                 str(plan_file.resolve()).encode("utf-8")
@@ -617,6 +621,15 @@ class TerraformPlanScanner:
                 except ValueError:
                     plan_location = plan_file.name
                 resource_region = address_regions.get(address) or self.region
+                if scenario_handler is not None:
+                    base_address = re.sub(r'\[(?:[0-9]+|"(?:[^"\\]|\\.)*")\]', "", address)
+                    scenario_region = scenario_regions.get(base_address, resource_region)
+                    scenario = scenario_handler(
+                        resource_type, address, actions, change_data, plan_location, scenario_region
+                    )
+                    if scenario is not None:
+                        findings.append(scenario)
+                        continue
                 if (
                     resource_type.startswith("aws_iam_")
                     or resource_type in self.NO_DIRECT_CHARGE_RESOURCES
@@ -1109,6 +1122,50 @@ class TerraformPlanScanner:
 
         visit_module(configuration.get("root_module"))
         return address_regions
+
+    @staticmethod
+    def _scenario_provider_regions(plan: dict) -> dict[str, str | None]:
+        configuration = plan.get("configuration")
+        if not isinstance(configuration, dict):
+            return {}
+        providers = configuration.get("provider_config")
+        providers = providers if isinstance(providers, dict) else {}
+        result: dict[str, str | None] = {}
+
+        def visit(module: dict, prefix: str = "") -> None:
+            resources = module.get("resources", [])
+            if isinstance(resources, list):
+                for resource in resources:
+                    if not isinstance(resource, dict):
+                        continue
+                    address, provider_key = resource.get("address"), resource.get("provider_config_key")
+                    if not isinstance(address, str) or not isinstance(provider_key, str):
+                        continue
+                    full_address = f"{prefix}.{address}" if prefix else address
+                    provider = providers.get(provider_key)
+                    if not isinstance(provider, dict):
+                        result[full_address] = None
+                        continue
+                    expressions = provider.get("expressions")
+                    if not isinstance(expressions, dict) or "region" not in expressions:
+                        continue
+                    region = expressions["region"]
+                    value = region.get("constant_value") if isinstance(region, dict) else None
+                    result[full_address] = (
+                        value if isinstance(value, str) and re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", value)
+                        else None
+                    )
+            calls = module.get("module_calls", {})
+            if isinstance(calls, dict):
+                for name, call in calls.items():
+                    if isinstance(call, dict) and isinstance(call.get("module"), dict):
+                        child = f"{prefix}.module.{name}" if prefix else f"module.{name}"
+                        visit(call["module"], child)
+
+        root = configuration.get("root_module")
+        if isinstance(root, dict):
+            visit(root)
+        return result
 
     @staticmethod
     def _resource_configuration_expressions(plan: dict) -> dict[str, dict]:

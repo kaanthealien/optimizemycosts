@@ -37,6 +37,99 @@ def _change(resource_type, address, actions, before, after):
     }
 
 
+def test_declarative_plan_scenarios_preserve_unknowns_and_sensitive_values(tmp_path, monkeypatch):
+    def prices(self, service, region, **kwargs):
+        assert service == "ExampleService"
+        attributes = kwargs["attributes"]
+        rate = {"small": "0.1", "large": "0.2"}[attributes["instanceType"]]
+        return {
+            "products": [{
+                "product": {
+                    "sku": "sku", "productFamily": "Compute",
+                    "attributes": {**attributes, "usagetype": "InstanceHours"},
+                },
+                "terms": {"OnDemand": {"term": {
+                    "effectiveDate": "2026-01-01",
+                    "priceDimensions": {"hour": {
+                        "unit": "Hrs", "beginRange": "0", "endRange": "Inf",
+                        "pricePerUnit": {"USD": rate},
+                    }},
+                }}},
+            }],
+            "next_offset": None, "publication_date": "2026-01-01", "warnings": [],
+        }
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.OfferCatalog.prices", prices)
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("""
+version: 1
+resources:
+  aws_example_service:
+    components:
+      - name: compute
+        service_code: ExampleService
+        product_family: Compute
+        filters: {instanceType: {attribute: instance_type}}
+        usage_type_suffix: InstanceHours
+        unit: Hrs
+        quantity: {fixed: 730}
+""")
+    unknown = _change("aws_example_service", "aws_example_service.unknown", ["create"], None, {"instance_type": "small"})
+    unknown["change"]["after_unknown"] = {"instance_type": True}
+    sensitive = _change("aws_example_service", "aws_example_service.sensitive", ["create"], None, {"instance_type": "secret-value"})
+    sensitive["change"]["after_sensitive"] = {"instance_type": True}
+    missing_region = _change("aws_example_service", "aws_example_service.region", ["create"], None, {"instance_type": "small"})
+    missing_region["change"]["after_unknown"] = {"region": True}
+    plan = _write_plan(tmp_path, [
+        _change("aws_example_service", "aws_example_service.change", ["update"],
+                {"instance_type": "small"}, {"instance_type": "large"}),
+        _change("aws_example_service", "aws_example_service.deleted", ["delete"],
+                {"instance_type": "small"}, None),
+        _change("aws_example_service", "aws_example_service.unknown_provider", ["create"],
+                None, {"instance_type": "small"}),
+        _change("aws_example_service", "module.workers[0].aws_example_service.item", ["create"],
+                None, {"instance_type": "small"}),
+        unknown, sensitive, missing_region,
+    ], configuration={
+        "provider_config": {
+            "aws.unknown": {"expressions": {"region": {"references": ["var.region"]}}},
+            "aws.west": {"expressions": {"region": {"constant_value": "us-west-2"}}},
+        },
+        "root_module": {
+            "resources": [{
+                "address": "aws_example_service.unknown_provider", "provider_config_key": "aws.unknown",
+            }],
+            "module_calls": {"workers": {"module": {"resources": [{
+                "address": "aws_example_service.item", "provider_config_key": "aws.west",
+            }]}}},
+        },
+    })
+    args = [
+        "scan-plan", str(plan), "--pricing-source", "aws-regional", "--offline",
+        "--specs-file", str(spec), "--json", "--fail-on-cost-increase", "1",
+    ]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "secret-value" not in result.output
+    payload = json.loads(result.output)
+    assert payload["unsupported_aws_resource_changes"] == 0
+    rows = {r["resource_name"]: r for r in payload["findings"]}
+    change = rows["aws_example_service.change"]
+    assert (change["current_monthly_cost"], change["optimized_monthly_cost"]) == (73, 146)
+    assert change["meta"]["pricing_support"] == "manual-scenario"
+    assert rows["aws_example_service.deleted"]["optimized_monthly_cost"] == 0
+    unresolved = rows["aws_example_service.unknown_provider"]
+    assert unresolved["optimized_monthly_cost"] is None
+    assert "region is unresolved" in unresolved["meta"]["scenario_pricing"]["after"]["reason"]
+    module = rows["module.workers[0].aws_example_service.item"]
+    assert module["optimized_monthly_cost"] == 73
+    assert module["region"] == "us-west-2"
+    for name in ("unknown", "sensitive", "region"):
+        row = rows[f"aws_example_service.{name}"]
+        assert row["optimized_monthly_cost"] is None
+        assert "unknown or sensitive" in row["meta"]["scenario_pricing"]["after"]["reason"]
+
+
 def test_static_and_terraform_plan_agree_on_fixed_components(tmp_path):
     (tmp_path / "main.tf").write_text("""
         resource "aws_db_instance" "database" {
