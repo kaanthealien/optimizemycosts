@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import threading
+from decimal import Decimal
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
@@ -19,6 +20,7 @@ from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogErro
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
+from optimizemycosts.pricing.usage import s3_standard_storage
 
 
 def _offer(service="AmazonEC2", region="eu-central-1", price="0.1"):
@@ -449,6 +451,284 @@ def _create_export_fixture(tmp_path, service, *, price="0.1", version="202601020
     raw = tmp_path / f"{service}.json"
     raw.write_text(json.dumps(payload))
     OfferCatalog._build_database(raw, target, service, "eu-central-1")
+
+
+def _create_s3_fixture(tmp_path):
+    catalog = OfferCatalog(cache_dir=tmp_path / "producer")
+    target = catalog.root / "offers" / "AmazonS3" / "eu-central-1.sqlite3"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw = tmp_path / "s3.json"
+    raw.write_text(json.dumps({
+        "offerCode": "AmazonS3", "version": "20260102000000",
+        "publicationDate": "2026-01-02T00:00:00Z",
+        "products": {"s3-sku": {
+            "sku": "s3-sku", "productFamily": "Storage",
+            "attributes": {
+                "regionCode": "eu-central-1", "storageClass": "General Purpose",
+                "volumeType": "Standard", "operation": "", "usagetype": "EUC1-TimedStorage-ByteHrs",
+            },
+        }},
+        "terms": {"OnDemand": {"s3-sku": {"term": {
+            "effectiveDate": "2026-01-01T00:00:00Z", "termAttributes": {},
+            "priceDimensions": {
+                "first": {"unit": "GB-Mo", "beginRange": "0", "endRange": "100",
+                          "pricePerUnit": {"USD": "0.02"}, "appliesTo": []},
+                "second": {"unit": "GB-Mo", "beginRange": "100", "endRange": "Inf",
+                           "pricePerUnit": {"USD": "0.01"}, "appliesTo": []},
+            },
+        }}}},
+    }))
+    OfferCatalog._build_database(raw, target, "AmazonS3", "eu-central-1")
+
+
+def _create_usage_fixtures(tmp_path):
+    services = {
+        "AWSLambda": [
+            ("lambda-request-x86", "Serverless", {"group": "AWS-Lambda-Requests"},
+             "Request", "Request", [("0", "Inf", "0.0000002")]),
+            ("lambda-duration-x86", "Serverless", {"group": "AWS-Lambda-Duration"},
+             "Lambda-GB-Second", "Lambda-GB-Second", [("0", "Inf", "0.000016")]),
+            ("lambda-request-arm", "Serverless", {"group": "AWS-Lambda-Requests-ARM"},
+             "Request-ARM", "Requests", [("0", "Inf", "0.0000002")]),
+            ("lambda-duration-arm", "Serverless", {"group": "AWS-Lambda-Duration-ARM"},
+             "Lambda-GB-Second-ARM", "Lambda-GB-Second", [("0", "Inf", "0.00001")]),
+        ],
+        "AmazonCloudWatch": [
+            ("logs-ingest", "Data Payload", {"group": "Ingested Logs",
+             "groupDescription": "Existing system, application, and custom log files",
+             "operation": "PutLogEvents", "version": "Current"},
+             "DataProcessing-Bytes", "GB", [("0", "Inf", "0.6")]),
+            ("logs-storage", "Storage Snapshot", {"group": "Amazon CloudWatch Standard Storage pricing current",
+             "version": "Current"}, "TimedStorage-ByteHrs", "GB-Mo", [("0", "Inf", "0.03")]),
+        ],
+        "AmazonECR": [
+            ("ecr-storage", "EC2 Container Registry", {"storageType": "S3"},
+             "TimedStorage-ByteHrs", "GB-Mo", [("0", "Inf", "0.1")]),
+        ],
+        "AmazonApiGateway": [
+            ("http-api", "API Calls", {"description": "HTTP API Requests", "operation": "ApiGatewayHttpApi"},
+             "ApiGatewayHttpRequest", "Requests", [("0", "100", "0.02"), ("100", "Inf", "0.01")]),
+        ],
+    }
+    catalog = OfferCatalog(cache_dir=tmp_path / "producer")
+    for service, products in services.items():
+        payload = {"offerCode": service, "version": "20260102000000",
+                   "publicationDate": "2026-01-02T00:00:00Z", "products": {}, "terms": {"OnDemand": {}}}
+        for sku, family, attributes, suffix, unit, tiers in products:
+            payload["products"][sku] = {"sku": sku, "productFamily": family, "attributes": {
+                "regionCode": "eu-central-1", "operation": "", "usagetype": f"EUC1-{suffix}", **attributes,
+            }}
+            payload["terms"]["OnDemand"][sku] = {"term": {
+                "effectiveDate": "2026-01-01T00:00:00Z", "termAttributes": {},
+                "priceDimensions": {str(i): {"unit": unit, "beginRange": begin, "endRange": end,
+                    "pricePerUnit": {"USD": rate}, "appliesTo": []}
+                    for i, (begin, end, rate) in enumerate(tiers)},
+            }}
+        target = catalog.root / "offers" / service / "eu-central-1.sqlite3"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        raw = tmp_path / f"{service}-usage.json"
+        raw.write_text(json.dumps(payload))
+        OfferCatalog._build_database(raw, target, service, "eu-central-1")
+
+
+def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path):
+    _create_s3_fixture(tmp_path)
+    _create_usage_fixtures(tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    directory = tmp_path / "distribution"
+    exported = runner.invoke(app, ["catalog", "export", str(directory)])
+    assert exported.exit_code == 0, exported.output
+    source = tmp_path / "terraform"
+    source.mkdir()
+    (source / "main.tf").write_text("""
+        resource "aws_s3_bucket" "data" {}
+        resource "aws_lambda_function" "x86" { architectures = ["x86_64"] }
+        resource "aws_lambda_function" "arm" { architectures = ["arm64"] }
+        resource "aws_lambda_function" "small" { architectures = ["x86_64"] }
+        resource "aws_lambda_function" "unknown" { architectures = ["arm64"] }
+        resource "aws_cloudwatch_log_group" "logs" { log_group_class = "STANDARD" }
+        resource "aws_ecr_repository" "repo" {}
+        resource "aws_apigatewayv2_api" "api" { protocol_type = "HTTP" }
+    """)
+    usage = tmp_path / "usage.json"
+    usage.write_text(json.dumps({
+        "aws_s3_bucket.data": {"standard_storage_gb_month": 150},
+        "aws_lambda_function.x86": {"monthly_requests": 2000000, "monthly_duration_gb_seconds": 100000},
+        "aws_lambda_function.arm": {"monthly_duration_gb_seconds": 100000},
+        "aws_lambda_function.small": {"monthly_requests": 25000, "monthly_duration_gb_seconds": 312.5},
+        "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 10, "stored_gb_month": 20},
+        "aws_ecr_repository.repo": {"active_storage_gb_month": 30},
+        "aws_apigatewayv2_api.api": {"monthly_http_request_units": 150},
+    }))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    requests = []
+    with _serve_catalog(directory, requests) as url:
+        args = ["estimate", str(source), "--pricing-source", "distributed", "--catalog-url", url,
+                "--usage-file", str(usage), "--json"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
+        for address, expected in {
+            "aws_s3_bucket.data": 2.5, "aws_lambda_function.x86": 2.0,
+            "aws_lambda_function.arm": 1.0, "aws_lambda_function.small": 0.01,
+            "aws_cloudwatch_log_group.logs": 6.6,
+            "aws_ecr_repository.repo": 3.0, "aws_apigatewayv2_api.api": 2.5,
+        }.items():
+            assert rows[address]["status"] == "scenario"
+            assert rows[address]["monthly_usd"] == expected
+        assert rows["aws_lambda_function.unknown"]["monthly_usd"] is None
+        arm = rows["aws_lambda_function.arm"]["catalog_pricing"]["components"]
+        assert set(arm) == {"monthly_duration_gb_seconds"}
+        assert arm["monthly_duration_gb_seconds"]["sku"] == "lambda-duration-arm"
+        assert rows["aws_apigatewayv2_api.api"]["catalog_pricing"]["components"]["monthly_http_request_units"]["tiers"][1]["quantity"] == "50"
+        assert len(requests) == 6
+        before = list(requests)
+        offline = runner.invoke(app, [*args, "--offline"])
+        assert offline.exit_code == 0, offline.output
+        assert requests == before
+
+
+@pytest.mark.parametrize(("resource", "entry", "message"), [
+    ('resource "aws_lambda_function" "data" {}', {"monthly_requests": 1}, "architecture is required"),
+    ('resource "aws_lambda_function" "data" { architectures = ["x86_64"] }',
+     {"monthly_requests": 0.5}, "must be an integer"),
+    ('resource "aws_cloudwatch_log_group" "data" { log_group_class = "INFREQUENT_ACCESS" }',
+     {"stored_gb_month": 1}, "explicit STANDARD"),
+    ('resource "aws_apigatewayv2_api" "data" { protocol_type = "WEBSOCKET" }',
+     {"monthly_http_request_units": 1}, "explicit HTTP"),
+    ('resource "aws_ecr_repository" "data" {}', {"active_storage_gb_month": -1}, "must be between"),
+    ('resource "aws_ecr_repository" "data" {}', {}, "requires only"),
+])
+def test_usage_rejects_ambiguous_or_invalid_scenarios(monkeypatch, tmp_path, resource, entry, message):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "main.tf").write_text(resource)
+    resource_type = resource.split('"')[1]
+    usage = tmp_path / "usage.json"
+    usage.write_text(json.dumps({f"{resource_type}.data": entry}))
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--pricing-source", "aws-regional",
+                                     "--offline", "--usage-file", str(usage), "--json"])
+    assert result.exit_code == 2
+    assert message in result.output
+
+
+def test_usage_missing_offline_catalog_fails_explicitly(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "main.tf").write_text('resource "aws_ecr_repository" "data" {}')
+    usage = tmp_path / "usage.json"
+    usage.write_text('{"aws_ecr_repository.data":{"active_storage_gb_month":5}}')
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--pricing-source", "aws-regional",
+                                     "--offline", "--usage-file", str(usage), "--json"])
+    assert result.exit_code == 2
+    assert "offline mode" in result.output
+    assert not result.stdout.lstrip().startswith("{")
+
+
+def test_s3_usage_scenario_distributed_selective_and_offline(monkeypatch, tmp_path):
+    _create_s3_fixture(tmp_path)
+    _create_export_fixture(tmp_path, "AmazonEC2")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    directory = tmp_path / "distribution"
+    runner = CliRunner()
+    exported = runner.invoke(app, ["catalog", "export", str(directory)])
+    assert exported.exit_code == 0, exported.output
+    manifest = json.loads((directory / "manifest.json").read_text())
+    s3_hash = manifest["offers"]["AmazonS3"]["eu-central-1"]["sha256"]
+    source = tmp_path / "terraform"
+    source.mkdir()
+    (source / "main.tf").write_text(
+        'resource "aws_s3_bucket" "data" {}\nresource "aws_s3_bucket" "unknown" {}\n'
+    )
+    usage = tmp_path / "usage.json"
+    usage.write_text(json.dumps({"aws_s3_bucket.data": {"standard_storage_gb_month": 150}}))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    requests = []
+    with _serve_catalog(directory, requests) as url:
+        args = ["estimate", str(source), "--pricing-source", "distributed", "--catalog-url", url,
+                "--usage-file", str(usage), "--json"]
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
+        assert rows["aws_s3_bucket.data"]["status"] == "scenario"
+        assert rows["aws_s3_bucket.data"]["monthly_usd"] == 2.5
+        assert rows["aws_s3_bucket.data"]["catalog_pricing"]["sku"] == "s3-sku"
+        assert [tier["quantity"] for tier in rows["aws_s3_bucket.data"]["catalog_pricing"]["tiers"]] == ["100", "50"]
+        assert "shared account tiers" in rows["aws_s3_bucket.data"]["reason"]
+        assert rows["aws_s3_bucket.unknown"]["monthly_usd"] is None
+        assert requests == ["/manifest.json", f"/objects/{s3_hash}.sqlite3"]
+        before = list(requests)
+        offline = runner.invoke(app, [*args, "--offline"])
+        assert offline.exit_code == 0, offline.output
+        assert json.loads(offline.stdout)["resources"][0]["monthly_usd"] == 2.5
+        assert requests == before
+
+
+@pytest.mark.parametrize(("usage", "message"), [
+    ('{"aws_s3_bucket.data":{"standard_storage_gb_month":-1}}', "standard_storage_gb_month must be between"),
+    ('{"aws_s3_bucket.data":{"standard_storage_gb_month":true}}', "standard_storage_gb_month must be a non-negative number"),
+    ('{"aws_s3_bucket.data":{"standard_storage_gb_month":3,"requests":4}}', "requires only"),
+    ('{"aws_s3_bucket.data":{"standard_storage_gb_month":3},"aws_s3_bucket.data":{"standard_storage_gb_month":4}}',
+     "Duplicate usage key"),
+    ('{"aws_s3_bucket.missing":{"standard_storage_gb_month":3}}', "Usage addresses not found"),
+])
+def test_s3_usage_rejects_invalid_or_unmatched_input(monkeypatch, tmp_path, usage, message):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "main.tf").write_text('resource "aws_s3_bucket" "data" {}\n')
+    usage_file = tmp_path / "usage.json"
+    usage_file.write_text(usage)
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--pricing-source", "aws-regional",
+                                     "--offline", "--usage-file", str(usage_file), "--json"])
+    assert result.exit_code == 2
+    assert message in result.output
+    assert not result.stdout.lstrip().startswith("{")
+
+
+def test_s3_usage_rejects_non_single_resource_and_bundled_catalog(tmp_path):
+    (tmp_path / "main.tf").write_text('resource "aws_s3_bucket" "data" { count = 2 }\n')
+    usage = tmp_path / "usage.json"
+    usage.write_text('{"aws_s3_bucket.data":{"standard_storage_gb_month":0}}')
+    runner = CliRunner()
+    args = ["estimate", str(tmp_path), "--usage-file", str(usage), "--offline"]
+    bundled = runner.invoke(app, args)
+    assert bundled.exit_code == 2
+    assert "requires --pricing-source" in bundled.output
+    regional = runner.invoke(app, [*args, "--pricing-source", "aws-regional"])
+    assert regional.exit_code == 2
+    assert "requires one resource" in regional.output
+
+
+def test_s3_usage_regional_offline_and_invalid_tiers(monkeypatch, tmp_path):
+    _create_s3_fixture(tmp_path)
+    root = tmp_path / "producer" / "optimizemycosts" / "offer-catalog-v2"
+    (root / "services.json").write_text(json.dumps({"offers": {"AmazonS3": {"offerCode": "AmazonS3"}}}))
+    (root / "regions").mkdir()
+    (root / "regions" / "AmazonS3.json").write_text(json.dumps({
+        "regions": {"eu-central-1": {"regionCode": "eu-central-1"}}
+    }))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    source = tmp_path / "terraform"
+    source.mkdir()
+    (source / "main.tf").write_text('resource "aws_s3_bucket" "data" {}\n')
+    usage = tmp_path / "usage.json"
+    usage.write_text('{"aws_s3_bucket.data":{"standard_storage_gb_month":0}}')
+    result = CliRunner().invoke(app, ["estimate", str(source), "--pricing-source", "aws-regional",
+                                     "--offline", "--usage-file", str(usage), "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["resources"][0]["monthly_usd"] == 0
+
+    catalog = OfferCatalog(cache_dir=tmp_path / "producer", offline=True)
+    data = catalog.prices("AmazonS3", "eu-central-1", product_family="Storage")
+    dimensions = data["products"][0]["terms"]["OnDemand"]["term"]["priceDimensions"]
+
+    class FixtureCatalog:
+        def prices(self, *args, **kwargs):
+            return data
+
+    assert s3_standard_storage(FixtureCatalog(), "eu-central-1", Decimal(100))[0] == 2.0
+    assert s3_standard_storage(FixtureCatalog(), "eu-central-1", Decimal(101))[0] == 2.01
+    dimensions["second"]["beginRange"] = "101"
+    with pytest.raises(ValueError, match="gaps or overlap"):
+        s3_standard_storage(FixtureCatalog(), "eu-central-1", Decimal(150))
 
 
 @contextmanager

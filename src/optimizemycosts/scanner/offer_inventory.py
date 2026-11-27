@@ -32,6 +32,8 @@ _RELATED_OFFERS = {
     "aws_s3_bucket": "AmazonS3",
     "aws_lambda_function": "AWSLambda",
     "aws_cloudwatch_log_group": "AmazonCloudWatch",
+    "aws_ecr_repository": "AmazonECR",
+    "aws_apigatewayv2_api": "AmazonApiGateway",
 }
 
 

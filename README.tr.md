@@ -178,6 +178,52 @@ Modüller çözümlenmez. `--region` ile seçilen
 bölge bir varsayımdır, provider bölgesi çözümlenmez. Fiyatlandırılan kaynaklar
 da kısmidir: depolama, trafik ve diğer ücretler eksik olabilir. Toplam üretilmez.
 
+Açık kullanım girdili bağımsız senaryolar için Terraform kök modülündeki
+adreslerle örneğin `usage.json` oluşturun:
+
+```json
+{
+  "aws_s3_bucket.data": {"standard_storage_gb_month": 60000},
+  "aws_lambda_function.worker": {"monthly_requests": 1000000, "monthly_duration_gb_seconds": 400000},
+  "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 100, "stored_gb_month": 200},
+  "aws_ecr_repository.images": {"active_storage_gb_month": 100},
+  "aws_apigatewayv2_api.http": {"monthly_http_request_units": 1000000}
+}
+```
+
+```bash
+uv run optimizemycosts estimate ./terraform --region eu-central-1 \
+  --pricing-source aws-regional --usage-file usage.json --json
+```
+
+`--pricing-source distributed --catalog-url <catalog-url>` da desteklenir;
+`--offline` için ilgili katalog verisi önbellekte bulunmalıdır. Paketli `public`
+katalog bu kullanım kademelerini içermez. Her adres kök modülde açık provider
+veya region, `for_each` ya da birden fazla instance içermeyen tek kaynak
+olmalıdır. Yalnızca girilen alanlar fiyatlandırılır; eksik alanlar sıfır değil,
+bilinmeyendir:
+
+- S3: aylık ortalama Standard depolama (GB-ay); diğer sınıflar ve istekler hariç.
+- Lambda: On-Demand istekler ve **faturalanabilir** GB-saniye. Kaynakta
+  `architectures = ["x86_64"]` veya `["arm64"]` açık olmalıdır. GB-saniye,
+  faturalanan süreyi ve ayrılan belleği zaten hesaba katmalıdır. Lambda@Edge,
+  provisioned concurrency ve diğer ücretler hariçtir.
+- CloudWatch Logs: Standard sınıfı custom log alımı (GB) ve aylık ortalama
+  depolama (GB-ay). `log_group_class = "STANDARD"` açık olmalıdır; vended log,
+  Infrequent Access, sorgular ve diğer ücretler hariçtir.
+- ECR: private repository aktif depolaması (GB-ay); arşiv depolama, public
+  repository, tarama ve transfer hariçtir.
+- API Gateway: HTTP API için faturalanabilir istek birimleri. Kaynakta
+  `protocol_type = "HTTP"` açık olmalıdır; REST/WebSocket API, transfer ve diğer
+  ücretler hariçtir. Her çağrıyı bir birim varsaymayın; yük boyutunu hesaba
+  katan faturalanabilir birim sayısını girin.
+
+Her kaynak ilk kademeden bağımsız fiyatlandırılır; hesaptaki diğer kullanımların
+ortak kademelere etkisi, ücretsiz kullanım, indirimler, vergiler ve diğer
+ücretler dahil değildir. Sonuç fatura veya toplam kaynak maliyeti değil,
+`scenario` bileşenidir. Kullanım dosyası `scan-plan` için değil, yalnızca
+`estimate` için desteklenir.
+
 Projeyi desteklenen Terraform, Docker ve uygulama kodu bulguları için tarayın:
 
 ```bash
@@ -426,7 +472,7 @@ değil, parçanın indeksle tutarlılığını doğrular.
 
 İsteğe bağlı [OCI katalog yayın workflow'u](.github/workflows/publish-oci-catalog.yml)
 tüm yayınlanmış konumları hazırlar, ayrı GHCR paketine aday sürümü yükler,
-kök digest'i doğrular ve ancak sonra `latest` etiketini günceller. Tam yayın
+kök digest'i doğrular ve ancak sonra `latest` etiketini günceller. Üretim yayını
 GitHub'da henüz çalıştırılmamıştır. Haftalık zamanlama, repo değişkeni
 `OMC_CATALOG_PUBLISH_ENABLED` değeri `true` yapılmadıkça kapalıdır; elle
 tam yayın için `publish` onayı gerekir. Elle seçilen `verify` ise iki
@@ -442,7 +488,9 @@ paketine çalıştırmaya özel etiketle yükler, kök digest'i doğrular ve se�
 OpenSearch fiyatlaması ile çevrimdışı CLI tahminini sınar. Katalog tamamını
 tekrar indirmez veya `latest` etiketini güncellemez. Aday paket oluşturabilir
 ve tam kataloğu yükler; mevcut bir aday paketin görünürlüğünü önce kontrol
-edin. `publish`, `verify`, `verify_full` ve `prepare_only` seçeneklerinden
+edin. Tam aday yüklemesi ve bu kontroller GitHub'da başarılı oldu; bu, her
+servisin maliyet modelinin doğrulandığı anlamına gelmez. `publish`, `verify`,
+`verify_full` ve `prepare_only` seçeneklerinden
 yalnızca biri seçilmelidir. Ardından verify workflow kimlik bilgileriyle istemcinin yalnızca
 istenen bölgeyi indirdiği ve çevrimdışı okuduğu doğrulanır. Önceki tek bölgeli
 ORAS gidiş-dönüşü ve iki bölgeli istemci doğrulaması GHCR'de başarılı oldu.
@@ -464,8 +512,9 @@ Workflow dört worker kullanır ve hazırlık başarısız olsa bile tamamlanan
 GitHub önbelleği silebilir ya da kota yetersiz kalabilir. Bu durumlarda tam AWS
 indirmesi tekrar gerekebilir. GitHub'daki tam `prepare_only` çalışması yaklaşık
 20 dakikada başarılı oldu; hazırlık ve önbellek kaydından sonra runner'da
-6,3 GB boş alan kaldı. Tam katalog yükleme süresi ve disk kullanımı henüz
-doğrulanmadı. Aday etiketler ve eski OCI blob'ları otomatik silinmez. Public repo
+6,3 GB boş alan kaldı. Sonraki tam aday çalışması toplam yaklaşık 53 dakika,
+yükleme ve digest doğrulaması yaklaşık 47 dakika sürdü; yükleme sırasındaki disk
+kullanımı henüz doğrulanmadı. Aday etiketler ve eski OCI blob'ları otomatik silinmez. Public repo
 standart runner'ları şu anda ücretsizdir; private repo kullanımında limit ve
 olası ücret vardır. Örnek URL kullanıma hazır bir endpoint değildir.
 Yukarıdaki HTTP(S) dağıtımı da desteklenmeye devam eder.
