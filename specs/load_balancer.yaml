@@ -1,0 +1,41 @@
+version: 1
+
+# Load Balancer specs — declarative catalog components for aws_lb.
+#
+# Limitations:
+#   - Fixed regional hourly charge only.
+#   - LCU (ALB) and NLCU (NLB) capacity-unit charges depend on runtime
+#     traffic and are excluded.
+#   - `load_balancer_type` must be a literal "application" or "network".
+#     Gateway (VPC-endpoint) load balancers are not covered.
+#   - 730 hours/month assumed.
+#
+# Both `product_family` and the `operation` filter are derived from the
+# `load_balancer_type` HCL attribute via the {attribute, map} syntax.
+
+resources:
+
+  aws_lb:
+    components:
+      - name: hourly_charge
+        service_code: AWSELB
+        product_family:
+          attribute: load_balancer_type
+          map:
+            application: Load Balancer-Application
+            network:     Load Balancer-Network
+        filters:
+          operation:
+            attribute: load_balancer_type
+            map:
+              application: "LoadBalancing:Application"
+              network:     "LoadBalancing:Network"
+          groupDescription:
+            attribute: load_balancer_type
+            map:
+              application: LoadBalancer hourly usage by Application Load Balancer
+              network:     LoadBalancer hourly usage by Network Load Balancer
+          locationType: AWS Region
+        usage_type_suffix: LoadBalancerUsage
+        unit: Hrs
+        quantity: {fixed: 730}

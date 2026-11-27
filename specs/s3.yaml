@@ -1,0 +1,25 @@
+version: 1
+
+# S3 bucket spec — usage-based baseline component for aws_s3_bucket resources.
+#
+# Limitations:
+#   - Uses a baseline of 100 GB-Mo S3 Standard storage when no explicit
+#     usage_file is supplied.
+#   - PUT/GET requests, data transfer, lifecycle transitions, and replication
+#     are excluded.
+
+resources:
+
+  aws_s3_bucket:
+    category: usage_based
+    components:
+      - name: standard_storage_baseline
+        service_code: AmazonS3
+        product_family: Storage
+        filters:
+          storageClass: General Purpose
+          volumeType: Standard
+          operation: ""
+        usage_type_suffix: TimedStorage-ByteHrs
+        unit: GB-Mo
+        quantity: {baseline: 100}

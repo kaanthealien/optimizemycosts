@@ -55,7 +55,13 @@ from optimizemycosts.scanner import (
     TerraformScanner,
 )
 from optimizemycosts.scanner.static_cost import estimate_root_module
-from optimizemycosts.pricing.declarative import load_specs
+from optimizemycosts.pricing.declarative import (
+    load_categories,
+    load_resource_specs,
+    load_resource_specs_dir,
+    load_specs,
+    load_specs_dir,
+)
 from optimizemycosts.scanner.declarative_plan import scenario_finding
 from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
 
@@ -422,6 +428,12 @@ def estimate(
     specs_file: Optional[Path] = typer.Option(
         None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
     ),
+    specs_dir: Optional[Path] = typer.Option(
+        None, "--specs-dir", help="Directory of YAML spec files; merged with --specs-file when both are given."
+    ),
+    use_builtin_specs: bool = typer.Option(
+        False, "--specs", help="Use the built-in declarative YAML specs directory (specs/)."
+    ),
     compare_region: Optional[list[str]] = typer.Option(
         None, "--compare-region", help="Compare supported components in this region; repeatable."
     ),
@@ -438,17 +450,38 @@ def estimate(
         raise typer.Exit(code=2)
     try:
         usage = load_usage(usage_file) if usage_file is not None else None
-        specs = load_specs(specs_file) if specs_file is not None else None
+        resource_specs: dict | None = None
+        zero_cost_categories = None
+        effective_specs_dir = specs_dir
+        if effective_specs_dir is None and use_builtin_specs:
+            effective_specs_dir = Path(__file__).resolve().parent.parent.parent / "specs"
+        if specs_file is not None or effective_specs_dir is not None:
+            resource_specs = {}
+            if effective_specs_dir is not None:
+                resource_specs.update(load_resource_specs_dir(effective_specs_dir))
+                categories_path = effective_specs_dir / "_categories.yaml"
+                if categories_path.is_file():
+                    zero_cost_categories = load_categories(categories_path)
+            if specs_file is not None:
+                file_specs = load_resource_specs(specs_file)
+                duplicate = set(resource_specs) & set(file_specs)
+                if duplicate:
+                    raise ValueError(
+                        f"--specs-file defines resource type(s) already in --specs-dir: "
+                        + ", ".join(sorted(duplicate))
+                    )
+                resource_specs.update(file_specs)
         usage_catalog = None
-        if usage is not None or specs is not None:
+        if usage is not None or resource_specs is not None:
             if isinstance(pricing, DistributedCatalogPricing):
                 usage_catalog = pricing.distribution
             elif isinstance(pricing, RegionalCatalogPricing):
                 usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
             else:
-                raise ValueError("--usage-file or --specs-file requires --pricing-source aws-regional or distributed.")
+                raise ValueError("--usage-file or --specs/--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.")
         result = estimate_root_module(
-            path, pricing, usage=usage, usage_catalog=usage_catalog, specs=specs,
+            path, pricing, usage=usage, usage_catalog=usage_catalog,
+            resource_specs=resource_specs, zero_cost_categories=zero_cost_categories,
             compare_regions=tuple(compare_region or ()),
         )
     except (ValueError, OfferCatalogError) as exc:
@@ -771,6 +804,9 @@ def scan_plan(
     specs_file: Optional[Path] = typer.Option(
         None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
     ),
+    specs_dir: Optional[Path] = typer.Option(
+        None, "--specs-dir", help="Directory of YAML spec files; merged with --specs-file when both are given."
+    ),
     output_format: Literal["terminal", "json", "markdown", "csv", "sarif"] = typer.Option(
         "terminal",
         "--format",
@@ -786,16 +822,31 @@ def scan_plan(
     if offline and pricing_source == "api" and not skip_pricing:
         typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
         raise typer.Exit(code=2)
-    if specs_file is not None and (skip_pricing or pricing_source not in {"aws-regional", "distributed"}):
-        typer.secho("--specs-file requires --pricing-source aws-regional or distributed.", fg="red", err=True)
+    if (specs_file is not None or specs_dir is not None) and (
+        skip_pricing or pricing_source not in {"aws-regional", "distributed"}
+    ):
+        typer.secho("--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.", fg="red", err=True)
         raise typer.Exit(code=2)
     plan_pricing = (
         _create_pricing(pricing_source, region, profile, offline, catalog_url)
-        if not skip_pricing and (pricing_source == "distributed" or specs_file is not None) else None
+        if not skip_pricing and (pricing_source == "distributed" or specs_file is not None or specs_dir is not None) else None
     )
     scanner = TerraformPlanScanner(region=region)
     try:
-        specs = load_specs(specs_file) if specs_file is not None else None
+        specs: dict | None = None
+        if specs_file is not None or specs_dir is not None:
+            specs = {}
+            if specs_dir is not None:
+                specs.update(load_specs_dir(specs_dir))
+            if specs_file is not None:
+                file_specs = load_specs(specs_file)
+                duplicate = set(specs) & set(file_specs)
+                if duplicate:
+                    raise ValueError(
+                        f"--specs-file defines resource type(s) already in --specs-dir: "
+                        + ", ".join(sorted(duplicate))
+                    )
+                specs.update(file_specs)
         scenario_handler = None
         if specs is not None:
             if isinstance(plan_pricing, DistributedCatalogPricing):

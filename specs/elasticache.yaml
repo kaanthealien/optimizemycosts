@@ -1,0 +1,45 @@
+version: 1
+
+# ElastiCache specs — declarative catalog components for aws_elasticache_cluster
+# and aws_elasticache_replication_group resources.
+#
+# Limitations:
+#   - On-Demand node hours only; backup storage, data-transfer and
+#     serverless capacity units are excluded.
+#   - Supported engines: redis, memcached.
+#     For Replication Groups, `engine` defaults to "redis" in AWS but must be
+#     supplied as a literal attribute in the Terraform resource.
+#   - `num_cache_nodes` / `num_node_groups` × `replicas_per_node_group` are
+#     used as the quantity multiplier; the declarative engine uses a fixed
+#     quantity here and callers should supply the correct count= value.
+#   - 730 hours/month assumed.
+
+resources:
+
+  aws_elasticache_cluster:
+    components:
+      - name: node_ondemand
+        service_code: AmazonElastiCache
+        product_family: Cache Instance
+        filters:
+          instanceType: {attribute: node_type}
+          cacheEngine:  {attribute: engine}
+        usage_type_suffix: NodeUsage
+        unit: Hrs
+        quantity: {attribute: num_cache_nodes}
+
+  # Replication group: each shard has 1 primary + N replicas.
+  # quantity = (replicas_per_node_group + 1) * num_node_groups
+  # The declarative engine cannot compute arithmetic; callers must set count
+  # to cover the total node count, so quantity stays at 730 per node.
+  aws_elasticache_replication_group:
+    components:
+      - name: node_ondemand
+        service_code: AmazonElastiCache
+        product_family: Cache Instance
+        filters:
+          instanceType: {attribute: node_type}
+          cacheEngine:  redis
+        usage_type_suffix: NodeUsage
+        unit: Hrs
+        quantity: {fixed: 730}
