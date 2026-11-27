@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, NoReturn, Optional
 
@@ -17,6 +18,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.prompt import IntPrompt
 from rich.table import Table
+from rich.text import Text
 
 from optimizemycosts import __version__
 from optimizemycosts.config import DEFAULT_REGION
@@ -28,9 +30,10 @@ from optimizemycosts.pricing.catalog_oci import export_oci_catalog
 from optimizemycosts.pricing.catalog_preload import preload_catalog
 from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
+from optimizemycosts.pricing.model_audit import audit_usage_models, compare_audit_files
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
-from optimizemycosts.pricing.usage import load_usage
+from optimizemycosts.pricing.usage import estimate_catalog_scenario, load_usage
 from optimizemycosts.pricing.llm import (
     DEFAULT_INPUT_TOKENS,
     DEFAULT_OUTPUT_TOKENS,
@@ -51,7 +54,7 @@ from optimizemycosts.scanner import (
     TerraformScanner,
 )
 from optimizemycosts.scanner.static_cost import estimate_root_module
-from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_root_module
+from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
 
 app = typer.Typer(
     name="optimizemycosts",
@@ -152,6 +155,96 @@ def catalog_prices(
     except OfferCatalogError as exc:
         _catalog_error(exc)
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@catalog_app.command("estimate")
+def catalog_estimate(
+    service: str = typer.Argument(..., help="Exact AWS offer code."),
+    region: str = typer.Option(..., "--region", "-r", help="Exact AWS price-list location."),
+    sku: str = typer.Option(..., "--sku", help="Exact product SKU from catalog prices."),
+    quantity: str = typer.Option(..., "--quantity", help="Explicit quantity in the selected price unit."),
+    unit: str = typer.Option(..., "--unit", help="Exact AWS price dimension unit."),
+    tier_start: str = typer.Option(..., "--tier-start", help="Explicit usage already occupying the price tiers."),
+    offline: bool = typer.Option(False, "--offline", help="Use cached AWS indexes and offers only."),
+    catalog_url: Optional[str] = typer.Option(
+        None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
+        help="Read a distributed HTTP(S) or OCI catalog instead of AWS JSON.",
+    ),
+) -> None:
+    """Calculate an unverified, user-selected catalog component scenario."""
+    try:
+        selected_quantity = Decimal(quantity)
+        selected_start = Decimal(tier_start)
+    except InvalidOperation as exc:
+        typer.secho("--quantity and --tier-start must be decimal numbers.", fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    try:
+        catalog = (
+            open_distributed_catalog(catalog_url, offline=offline)
+            if catalog_url else OfferCatalog(offline=offline)
+        )
+        result = estimate_catalog_scenario(
+            catalog, service, region, sku, selected_quantity, unit, selected_start
+        )
+    except (OfferCatalogError, ValueError) as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@catalog_app.command("schema-candidates")
+def catalog_schema_candidates(
+    schema: Path = typer.Argument(..., help="Terraform providers schema -json output."),
+) -> None:
+    """Discover unverified offer candidates from an AWS provider schema, offline."""
+    try:
+        result = inventory_provider_schema(schema, OfferCatalog(offline=True))
+    except OfferCatalogError as exc:
+        _catalog_error(exc)
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@catalog_app.command("audit-models")
+def catalog_audit_models(
+    resource: Optional[list[str]] = typer.Option(None, "--resource", help="Terraform resource type; repeatable."),
+    all_resources: bool = typer.Option(False, "--all-resources", help="Select all existing usage models."),
+    region: Optional[list[str]] = typer.Option(None, "--region", "-r", help="AWS location; repeatable."),
+    all_regions: bool = typer.Option(False, "--all-regions", help="Select locations in each cached offer index."),
+) -> None:
+    """Audit existing usage rules against cached AWS catalog data, without network access."""
+    if bool(resource) == all_resources or bool(region) == all_regions:
+        typer.secho(
+            "Select --resource or --all-resources, and --region or --all-regions.",
+            fg="red", err=True,
+        )
+        raise typer.Exit(code=2)
+    try:
+        result = audit_usage_models(
+            OfferCatalog(offline=True), None if all_resources else resource,
+            None if all_regions else region,
+        )
+    except ValueError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["counts"]["incompatible"] or result["counts"]["unavailable"] or result["catalog_warnings"]:
+        raise typer.Exit(code=2)
+
+
+@catalog_app.command("compare-model-audits")
+def catalog_compare_model_audits(
+    baseline: Path = typer.Argument(..., help="Previously saved audit-models JSON."),
+    current: Path = typer.Argument(..., help="Current audit-models JSON."),
+) -> None:
+    """Compare offline audit snapshots; never promote rules or recommendations."""
+    try:
+        result = compare_audit_files(baseline, current)
+    except ValueError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["requires_review"]:
+        raise typer.Exit(code=2)
 
 
 @catalog_app.command("preload")
@@ -334,9 +427,12 @@ def estimate(
     table.add_column("Limitations")
     for resource in result["resources"]:
         amount = resource["monthly_usd"]
+        reason = Text(resource["reason"])
+        if "documentation_url" in resource:
+            reason.append("\nAWS documentation", style=f"link {resource['documentation_url']}")
         table.add_row(
             resource["address"], f"${amount:.2f}" if amount is not None else "unknown",
-            resource["status"], resource["reason"]
+            resource["status"], reason
         )
     console.print(table)
     for text in result["assumptions"] + result["warnings"]:

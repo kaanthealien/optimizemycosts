@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import _pricing_query_warning, app
@@ -745,6 +746,7 @@ def test_plan_pricing_scales_fargate_service_desired_count(tmp_path):
                 ["create"],
                 None,
                 {
+                    "arn": "arn:aws:ecs:eu-central-1:123456789012:task-definition/app:1",
                     "cpu": "512",
                     "memory": "1024",
                     "runtime_platform": [
@@ -760,6 +762,7 @@ def test_plan_pricing_scales_fargate_service_desired_count(tmp_path):
                 {
                     "desired_count": 3,
                     "launch_type": "FARGATE",
+                    "task_definition": "arn:aws:ecs:eu-central-1:123456789012:task-definition/app:1",
                 },
             ),
         ],
@@ -823,6 +826,9 @@ def test_plan_pricing_scales_fargate_service_desired_count(tmp_path):
     )
     assert service_finding.current_monthly_cost == 0.0
     assert service_finding.optimized_monthly_cost == 49.75
+    assert service_finding.meta["catalog_pricing"]["before"] == {
+        "resource_present": False, "estimated_monthly_usd": 0.0,
+    }
     assert service_finding.meta["catalog_pricing"]["after"]["quantity"] == 2190
     task_definition_finding = next(
         finding
@@ -831,6 +837,310 @@ def test_plan_pricing_scales_fargate_service_desired_count(tmp_path):
     )
     assert task_definition_finding.current_monthly_cost == 0.0
     assert task_definition_finding.optimized_monthly_cost == 0.0
+
+
+def test_fargate_service_does_not_match_task_definition_by_address_prefix(tmp_path):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["create"], None,
+                {"arn": "arn:app", "cpu": "256", "memory": "512"}),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["create"], None,
+                {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:app2"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.app2.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "wrong-task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.optimized_monthly_cost is None
+
+
+def test_fargate_service_unknown_before_is_not_reported_as_absent(tmp_path):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["create"], None,
+                {"arn": "arn:new", "cpu": "256", "memory": "512"}),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["update"],
+                {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:old"},
+                {"desired_count": 2, "launch_type": "FARGATE", "task_definition": "arn:new"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.app.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.current_monthly_cost is None
+    assert service.meta["catalog_pricing"]["before"] is None
+    assert service.optimized_monthly_cost == 146.0
+
+
+def test_fargate_service_records_separate_before_and_after_task_quotes(tmp_path):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["update"],
+                {"arn": "arn:old", "cpu": "256", "memory": "512"},
+                {"arn": "arn:new", "cpu": "512", "memory": "1024"}),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["update"],
+                {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:old"},
+                {"desired_count": 2, "launch_type": "FARGATE", "task_definition": "arn:new"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.app.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(cpu / 2560, "USD", "Hrs", None, "Fargate", f"cpu-{cpu}")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    before = service.meta["catalog_pricing"]["before"]
+    after = service.meta["catalog_pricing"]["after"]
+    assert before["sku"] == "cpu-256" and before["estimated_monthly_usd"] == 73.0
+    assert after["sku"] == "cpu-512" and after["estimated_monthly_usd"] == 292.0
+
+
+def test_fargate_service_never_uses_task_from_another_plan(tmp_path):
+    task_dir = tmp_path / "task"
+    service_dir = tmp_path / "service"
+    task_dir.mkdir()
+    service_dir.mkdir()
+    task_plan = _write_plan(task_dir, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["create"], None,
+                {"arn": "arn:task", "cpu": "256", "memory": "512"}),
+    ])
+    service_plan = _write_plan(service_dir, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["no-op"],
+                {"arn": "arn:task", "cpu": "1024", "memory": "2048"},
+                {"arn": "arn:task", "cpu": "1024", "memory": "2048"}),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["create"], None,
+                {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:task"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.app.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([task_plan, service_plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.optimized_monthly_cost is None
+
+
+def test_fargate_service_uses_each_task_revision_and_its_own_region(tmp_path):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.old", ["delete"],
+                {"arn": "arn:old", "cpu": "256", "memory": "512", "region": "us-east-1"},
+                None),
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.new", ["create"], None,
+                {"arn": "arn:new", "cpu": "512", "memory": "1024", "region": "us-east-1"}),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["update"],
+                {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:old",
+                 "region": "us-east-1"},
+                {"desired_count": 2, "launch_type": "FARGATE", "region": "us-east-1",
+                 "task_definition": "arn:new"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.new.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            assert region == "us-east-1"
+            return CatalogPrice(cpu / 2560, "USD", "Hrs", None, "Fargate", f"cpu-{cpu}")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.current_monthly_cost == 73.0
+    assert service.optimized_monthly_cost == 292.0
+    assert service.meta["catalog_pricing"]["before"]["sku"] == "cpu-256"
+    assert service.meta["catalog_pricing"]["after"]["sku"] == "cpu-512"
+    assert service.meta["catalog_pricing"]["region"] == "us-east-1"
+
+
+def test_fargate_service_deletion_reports_absent_after(tmp_path):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["delete"],
+                {"arn": "arn:old", "cpu": "256", "memory": "512"}, None),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["delete"],
+                {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:old"},
+                None),
+    ])
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.current_monthly_cost == 73.0
+    assert service.optimized_monthly_cost == 0.0
+    assert service.meta["catalog_pricing"]["after"] == {
+        "resource_present": False, "estimated_monthly_usd": 0.0,
+    }
+
+
+@pytest.mark.parametrize("extra_reference", [
+    None,
+    "aws_ecs_task_definition.other.arn",
+    "var.use_app",
+])
+def test_fargate_service_does_not_guess_when_expression_has_other_dependencies(
+    tmp_path, extra_reference
+):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", f"aws_ecs_task_definition.{name}", ["create"], None,
+                {"cpu": "256", "memory": "512"})
+        for name in ("app", "other")
+    ] + [
+        _change("aws_ecs_service", "aws_ecs_service.web", ["create"], None,
+                {"desired_count": 1, "launch_type": "FARGATE"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": [
+                reference for reference in ("aws_ecs_task_definition.app.arn", extra_reference)
+                if reference is not None
+            ]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.optimized_monthly_cost is None
+
+
+def test_fargate_service_does_not_match_task_in_another_region(tmp_path):
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["create"], None,
+                {"arn": "arn:task", "cpu": "256", "memory": "512", "region": "us-east-1"}),
+        _change("aws_ecs_service", "aws_ecs_service.web", ["create"], None,
+                {"desired_count": 1, "launch_type": "FARGATE", "region": "eu-west-1",
+                 "task_definition": "arn:task"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.app.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.optimized_monthly_cost is None
+
+
+@pytest.mark.parametrize(("service_values", "platform", "unknown"), [
+    ({"desired_count": 1, "capacity_provider_strategy": [{"capacity_provider": "FARGATE_SPOT"}]}, [], {}),
+    ({"desired_count": 1, "launch_type": "FARGATE"}, [{"operating_system_family": "WINDOWS_SERVER_2022_CORE"}], {}),
+    ({"desired_count": 1, "launch_type": "FARGATE"}, [], {"runtime_platform": True}),
+    ({"desired_count": 1, "launch_type": "FARGATE"}, [], {"region": True}),
+    ({"desired_count": 1, "launch_type": "FARGATE"}, [], {"cpu": True}),
+])
+def test_fargate_service_does_not_assume_unsupported_or_unknown_configuration(
+    tmp_path, service_values, platform, unknown
+):
+    task = _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["create"], None,
+                   {"arn": "arn:task", "cpu": "256", "memory": "512", "runtime_platform": platform})
+    task["change"]["after_unknown"] = unknown
+    plan = _write_plan(tmp_path, [
+        task,
+        _change("aws_ecs_service", "aws_ecs_service.web", ["create"], None,
+                {**service_values, "task_definition": "arn:task"}),
+    ], configuration={"root_module": {"resources": [
+        {"address": "aws_ecs_service.web", "expressions": {
+            "task_definition": {"references": ["aws_ecs_task_definition.app.arn"]},
+        }},
+    ]}})
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    service = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert service.optimized_monthly_cost is None
+
+
+@pytest.mark.parametrize("unknown_field", [
+    "task_definition", "desired_count", "launch_type", "capacity_provider_strategy", "region",
+])
+def test_fargate_service_does_not_price_unknown_planned_fields(tmp_path, unknown_field):
+    service = _change("aws_ecs_service", "aws_ecs_service.web", ["create"], None,
+                      {"desired_count": 1, "launch_type": "FARGATE", "task_definition": "arn:task"})
+    service["change"]["after_unknown"] = {unknown_field: True}
+    plan = _write_plan(tmp_path, [
+        _change("aws_ecs_task_definition", "aws_ecs_task_definition.app", ["create"], None,
+                {"arn": "arn:task", "cpu": "256", "memory": "512"}),
+        service,
+    ])
+
+    class Pricing:
+        region = "eu-central-1"
+        def available(self):
+            return True
+        def fargate_hourly_quote(self, cpu, memory, architecture, region):
+            return CatalogPrice(0.1, "USD", "Hrs", None, "Fargate", "task")
+
+    findings = TerraformPlanScanner().scan([plan])
+    enrich_findings(findings, Pricing())
+    finding = next(f for f in findings if f.resource_type == "aws_ecs_service")
+    assert finding.optimized_monthly_cost is None
 
 
 def test_terragrunt_generated_mock_plan_is_an_offline_regression_fixture():
@@ -878,8 +1188,8 @@ def test_terragrunt_generated_mock_plan_is_an_offline_regression_fixture():
     task_definition = next(
         f for f in findings if f.resource_type == "aws_ecs_task_definition"
     )
-    assert service.optimized_monthly_cost == 10.36
-    assert service.meta["catalog_pricing"]["after"]["quantity"] == 730
+    assert service.optimized_monthly_cost is None
+    assert service.meta["catalog_pricing"]["after"] is None
     assert task_definition.current_monthly_cost == 0.0
     assert task_definition.optimized_monthly_cost == 0.0
 

@@ -53,10 +53,26 @@ These records are not normalized estimates or validated resource mappings.
 Supported regional cost adapters can derive their existing normalized
 components from this cache; they do not model every stored product or term.
 Static `estimate` usage scenarios also read selected raw On-Demand tiers from
-the generic or distributed cache for S3, Lambda, CloudWatch Logs, ECR and API
-Gateway HTTP; their explicit input fields and exclusions are documented in the
-README. These standalone scenarios do not resolve account-wide tiers or free
-allowances.
+the generic or distributed cache for S3, Lambda, CloudWatch Logs, ECR, API
+Gateway HTTP, SQS, DynamoDB, SNS, Athena SQL and Spark, and provisioned Kinesis;
+their explicit input fields and exclusions are documented in the
+README. These standalone scenarios do not resolve account-wide tiers; catalog
+tiers can include free allowances, but other allowances are not resolved.
+For explicitly selected SKUs, `catalog estimate` and an opt-in
+`catalog_scenario` or `catalog_scenarios` usage entry can calculate one or
+more regional raw On-Demand components. They require a supplied tier start
+and quantity for each component, reject ambiguous terms and do not establish
+Terraform applicability, non-overlap or complete cost coverage.
+`catalog audit-models` checks the same usage-component filters and tier parser
+against cached offer/location data, entirely offline. Its compatibility results
+do not establish Terraform applicability, complete costs or recommendation
+correctness. `catalog schema-candidates` reads Terraform provider schema JSON
+and the cached offer index to discover unverified offer candidates; it never
+promotes candidates to price models.
+Version 1 audit snapshots include exact price tiers, rule-filter fingerprints
+and catalog warnings. `catalog compare-model-audits` detects rule and price
+drift, additions, removals and unresolved results; it does not authenticate
+snapshots or verify Terraform guards or recommendation logic.
 `catalog preload` refreshes public indexes and uses their validated
 service/location versioned paths to reuse unchanged files or atomically replace
 changed ones. Interrupted and failed entries can be retried on a later run.

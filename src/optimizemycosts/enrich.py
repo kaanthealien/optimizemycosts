@@ -224,7 +224,7 @@ def _quote_metadata(
 def _record_plan_pricing(
     finding: Finding,
     pricing: AWSPricing,
-    region: str,
+    region: str | None,
     before: dict | None,
     after: dict | None,
     before_price: float | None,
@@ -286,6 +286,29 @@ def _record_recommendation_pricing(
     }
 
 
+def _fargate_service_plan_price(
+    pricing: AWSPricing,
+    task: Finding | None,
+    side: str,
+    count: int | None,
+    launch_type: str | None,
+    region: str | None,
+) -> tuple[float | None, CatalogPrice | None, int | None]:
+    if task is None or count is None or launch_type != "FARGATE" or region is None:
+        return None, None, None
+    cpu = task.meta.get(f"{side}_ecs_cpu_units")
+    memory = task.meta.get(f"{side}_ecs_memory_mib")
+    architecture = task.meta.get(f"{side}_ecs_architecture")
+    quote_method = getattr(pricing, "fargate_hourly_quote", None)
+    if not cpu or not memory or not architecture or not callable(quote_method):
+        return None, None, None
+    quote = quote_method(cpu, memory, architecture, region)
+    if quote is None or quote.currency != "USD" or quote.unit != "Hrs":
+        return None, None, None
+    quantity = count * 730
+    return round(quote.amount * quantity, 2), quote, quantity
+
+
 def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
     """Fill current/optimized costs in place. Returns whether pricing was used."""
     if not pricing.available():
@@ -300,91 +323,58 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
             and f.resource_type == "aws_ecs_service"
             and f.meta.get("plan_change")
         ):
-            region = f.region or pricing.region
-            launch_type = f.meta.get("after_ecs_launch_type") or "FARGATE"
-            desired_count = f.meta.get("after_ecs_desired_count")
-            before_count = f.meta.get("before_ecs_desired_count")
-            task_reference = f.meta.get("after_ecs_task_definition")
-            task_finding = None
-            if launch_type == "FARGATE" and isinstance(task_reference, str):
-                task_reference_base = task_reference.replace(".arn", "")
-                for candidate in findings:
-                    if candidate.resource_type != "aws_ecs_task_definition":
-                        continue
-                    candidate_address = candidate.resource_name
-                    if (
-                        candidate_address in task_reference
-                        or task_reference_base in candidate_address
-                        or task_reference == candidate_address
-                    ):
-                        task_finding = candidate
-                        break
-
-            quote = None
-            before_price = 0.0 if not f.meta.get("before_exists") else None
-            after_price = None
-            if task_finding is not None:
-                cpu_units = task_finding.meta.get("after_ecs_cpu_units")
-                memory_mib = task_finding.meta.get("after_ecs_memory_mib")
-                architecture = (
-                    task_finding.meta.get("after_ecs_architecture") or "X86_64"
-                )
-                quote_method = getattr(pricing, "fargate_hourly_quote", None)
-                if callable(quote_method) and cpu_units and memory_mib and desired_count is not None:
-                    hourly_quote = quote_method(
-                        cpu_units, memory_mib, architecture, region
-                    )
-                    if hourly_quote:
-                        after_price = round(
-                            hourly_quote.amount * 730 * desired_count, 2
-                        )
-                        quote = hourly_quote
-                if (
-                    before_count is not None
-                    and task_finding.meta.get("before_ecs_cpu_units")
-                    and task_finding.meta.get("before_ecs_memory_mib")
-                    and callable(quote_method)
-                ):
-                    before_hourly = quote_method(
-                        task_finding.meta["before_ecs_cpu_units"],
-                        task_finding.meta["before_ecs_memory_mib"],
-                        task_finding.meta.get("before_ecs_architecture") or "X86_64",
-                        region,
-                    )
-                    before_price = (
-                        round(before_hourly.amount * 730 * before_count, 2)
-                        if before_hourly
-                        else None
-                    )
+            source_id = f.meta.get("plan_source_id")
+            candidates = [
+                candidate for candidate in findings
+                if source_id is not None
+                and candidate.resource_type == "aws_ecs_task_definition"
+                and candidate.meta.get("plan_source_id") == source_id
+            ]
+            before_exists = f.meta["before_exists"]
+            after_exists = f.meta["after_exists"]
+            before_region = f.meta.get("before_ecs_region") if before_exists else None
+            after_region = f.meta.get("after_ecs_region") if after_exists else None
+            before_reference = f.meta.get("before_ecs_task_definition")
+            after_reference = f.meta.get("after_ecs_task_definition")
+            before_tasks = [
+                candidate for candidate in candidates
+                if isinstance(before_reference, str)
+                and before_reference == candidate.meta.get("before_ecs_arn")
+                and before_region is not None
+                and before_region == candidate.meta.get("before_ecs_region")
+            ]
+            after_tasks = [
+                candidate for candidate in candidates
+                if isinstance(after_reference, str)
+                and after_reference == candidate.meta.get("after_ecs_arn")
+                and after_region is not None
+                and after_region == candidate.meta.get("after_ecs_region")
+            ]
+            before_price, before_quote, before_quantity = _fargate_service_plan_price(
+                pricing, before_tasks[0] if len(before_tasks) == 1 else None,
+                "before", f.meta.get("before_ecs_desired_count"),
+                f.meta.get("before_ecs_launch_type"), before_region,
+            ) if before_exists else (0.0, None, None)
+            after_price, after_quote, after_quantity = _fargate_service_plan_price(
+                pricing, after_tasks[0] if len(after_tasks) == 1 else None,
+                "after", f.meta.get("after_ecs_desired_count"),
+                f.meta.get("after_ecs_launch_type"), after_region,
+            ) if after_exists else (0.0, None, None)
 
             f.current_monthly_cost = before_price
             f.optimized_monthly_cost = after_price
             f.current_currency = Currency.USD
-            f.meta["catalog_pricing"] = {
-                "source": getattr(pricing, "source_name", "AWS Price List Query API"),
-                "catalog_publication_date": getattr(
-                    pricing, "catalog_published_at", None
-                ),
-                "region": region,
-                "before": (
-                    {"resource_present": False, "estimated_monthly_usd": 0.0}
-                    if before_price is None
-                    else _quote_metadata(
-                        quote,
-                        (before_count or 0) * 730,
-                        before_price,
-                    )
-                ),
-                "after": (
-                    _quote_metadata(
-                        quote,
-                        (desired_count or 0) * 730,
-                        after_price,
-                    )
-                    if after_price is not None
-                    else None
-                ),
-            }
+            regions = {value for value in (before_region, after_region) if value is not None}
+            common_region = next(iter(regions)) if len(regions) == 1 else None
+            _record_plan_pricing(
+                f, pricing, common_region, {} if before_exists else None,
+                {} if after_exists else None, before_price, after_price,
+                before_quote, after_quote, before_quantity, after_quantity,
+            )
+            for side, side_region in (("before", before_region), ("after", after_region)):
+                details = f.meta["catalog_pricing"][side]
+                if details is not None and side_region is not None:
+                    details["region"] = side_region
             continue
 
         if f.category == Category.COST_CHANGE and f.meta.get("plan_change"):

@@ -2,8 +2,10 @@ import gzip
 import hashlib
 import json
 from contextlib import contextmanager
+from io import StringIO
 from pathlib import Path
 
+from rich.console import Console
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
@@ -324,6 +326,7 @@ def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypat
         resource "aws_instance" "dynamic" { instance_type = var.instance_type }
         resource "aws_instance" "unknown_count" { instance_type = "t3.micro" count = var.count }
         resource "aws_instance" "aliased" { instance_type = "t3.micro" provider = aws.other }
+        resource "aws_instance" "other_region" { instance_type = "t3.micro" region = "us-west-2" }
         resource "aws_instance" "dedicated" { instance_type = "t3.micro" tenancy = "dedicated" }
         resource "aws_instance" "spot" {
           instance_type = "t3.micro"
@@ -356,8 +359,39 @@ def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypat
                     "aws_instance.spot", "aws_s3_bucket.data", "aws_lb.dynamic"):
         assert resources[address]["monthly_usd"] is None
         assert resources[address]["status"] == "unknown"
+    assert resources["aws_instance.other_region"]["region"] == "us-west-2"
+    assert resources["aws_instance.other_region"]["region_source"] == "resource"
     assert payload["warnings"] == ["main.tf: module calls are not evaluated."]
     assert payload["catalog_publication_date"]
+
+
+def test_static_no_direct_charge_has_aws_reference_and_unknown_is_not_free(monkeypatch, tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_vpc" "main" {}
+        resource "aws_iam_role" "role" {}
+        resource "aws_unmodeled_resource" "unknown" {}
+        resource "aws_vpc" "dynamic" { count = var.count }
+        resource "aws_vpc" "zero" { count = 0 }
+    """)
+    runner = CliRunner()
+    result = runner.invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
+    vpc = rows["aws_vpc.main"]
+    assert vpc["status"] == "no-direct-charge" and vpc["monthly_usd"] == 0
+    assert vpc["documentation_url"] == "https://aws.amazon.com/vpc/faqs/"
+    assert "Related usage" in vpc["reason"]
+    assert rows["aws_iam_role.role"]["documentation_url"] == "https://aws.amazon.com/iam/faqs/"
+    assert rows["aws_unmodeled_resource.unknown"]["monthly_usd"] is None
+    assert rows["aws_vpc.dynamic"]["monthly_usd"] is None
+    assert rows["aws_vpc.zero"]["status"] == "not-created"
+    assert "documentation_url" not in rows["aws_vpc.zero"]
+
+    output = StringIO()
+    monkeypatch.setattr("optimizemycosts.cli.console", Console(file=output, force_terminal=True, width=200))
+    result = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
+    assert result.exit_code == 0, result.output
+    assert ";https://aws.amazon.com/vpc/faqs/\x1b\\" in output.getvalue()
 
 
 def test_static_estimate_rejects_empty_or_invalid_root(tmp_path):

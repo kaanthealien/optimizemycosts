@@ -34,6 +34,11 @@ _RELATED_OFFERS = {
     "aws_cloudwatch_log_group": "AmazonCloudWatch",
     "aws_ecr_repository": "AmazonECR",
     "aws_apigatewayv2_api": "AmazonApiGateway",
+    "aws_sqs_queue": "AWSQueueService",
+    "aws_sns_topic": "AmazonSNS",
+    "aws_dynamodb_table": "AmazonDynamoDB",
+    "aws_athena_workgroup": "AmazonAthena",
+    "aws_kinesis_stream": "AmazonKinesis",
 }
 
 
@@ -63,6 +68,59 @@ def _resource_mapping(resource_type: str, offers: set[str], mappings: dict[str, 
             return label, [selected]
     candidates = _offer_candidates(resource_type, offers)
     return ("name-candidate" if len(candidates) == 1 else "unresolved"), candidates
+
+
+def inventory_provider_schema(path: Path, catalog: OfferCatalog) -> dict[str, Any]:
+    if not catalog.offline:
+        raise OfferCatalogError("Provider schema discovery requires an offline catalog.")
+
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate schema key: {key}.")
+            result[key] = value
+        return result
+
+    try:
+        with path.open(encoding="utf-8") as stream:
+            schema = json.load(stream, object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise OfferCatalogError(f"Could not read provider schema JSON: {exc}") from exc
+    if not isinstance(schema, dict) or not isinstance(schema.get("provider_schemas"), dict):
+        raise OfferCatalogError("Provider schema JSON must contain a provider_schemas object.")
+    version = schema.get("format_version")
+    if not isinstance(version, str) or not re.fullmatch(r"1\.[0-9]+", version):
+        raise OfferCatalogError("Provider schema JSON requires a supported 1.x format_version.")
+    aws = schema["provider_schemas"].get("registry.terraform.io/hashicorp/aws")
+    if not isinstance(aws, dict) or not isinstance(aws.get("resource_schemas"), dict):
+        raise OfferCatalogError("Provider schema JSON must contain the HashiCorp AWS resource_schemas object.")
+    resource_types = aws["resource_schemas"]
+    if not resource_types or any(
+        not isinstance(name, str) or not re.fullmatch(r"aws_[a-z0-9_]+", name)
+        or not isinstance(entry, dict) or not isinstance(entry.get("block"), dict)
+        for name, entry in resource_types.items()
+    ):
+        raise OfferCatalogError("Provider schema contains missing or invalid AWS resource schemas.")
+    offers = set(catalog.services()["offers"])
+    counts = {"modeled": 0, "related": 0, "name-candidate": 0, "unresolved": 0}
+    resources = []
+    for resource_type in sorted(resource_types):
+        mapping, candidates = _resource_mapping(resource_type, offers, {})
+        counts[mapping] += 1
+        resources.append({"resource_type": resource_type, "mapping": mapping, "offer_candidates": candidates})
+    return {
+        "scope": "provider-schema-candidates",
+        "format_version": version,
+        "offline": True,
+        "counts": counts,
+        "resources": resources,
+        "warnings": [
+            "Candidates are not validated pricing rules or recommendations; no resource costs are calculated.",
+            "Modeled or related offers do not imply complete resource, usage or regional support.",
+            *catalog.warnings,
+        ],
+    }
 
 
 def _fetch_offers(catalog: OfferCatalog, resources: list[dict[str, Any]]) -> list[dict[str, Any]]:

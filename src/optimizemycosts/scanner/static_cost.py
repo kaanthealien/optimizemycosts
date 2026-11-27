@@ -3,23 +3,87 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 from pathlib import Path
 
 import hcl2
 
 from optimizemycosts.enrich import _monthly_plan_price
 from optimizemycosts.pricing.aws import PublicCatalogPricing
-from optimizemycosts.pricing.usage import PriceCatalog, estimate_usage
-from optimizemycosts.scanner.terraform import _iter_resources, _scalar
+from optimizemycosts.pricing.usage import (
+    ManualCatalogScenario, ManualCatalogScenarios, PriceCatalog, UsageSpec, _USAGE_FIELDS,
+    estimate_catalog_scenario, estimate_catalog_scenarios, estimate_usage,
+)
+from optimizemycosts.scanner.terraform import TerraformPlanScanner, _iter_resources, _scalar
 
 
 _INSTANCE_TYPE = re.compile(r"^[a-z0-9]+\.[a-z0-9]+$")
+_REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$")
+_PROVIDER_REFERENCE = re.compile(r"^(?:\$\{(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?)\}|(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?))$")
+
+
+def _literal_region(value: object) -> str | None:
+    region = _scalar(value)
+    return region if isinstance(region, str) and _REGION.fullmatch(region) else None
+
+
+def _provider_regions(documents: list[tuple[Path, dict]]) -> dict[str, tuple[str | None, bool, bool]]:
+    providers: dict[str, tuple[str | None, bool, bool]] = {}
+    for _, document in documents:
+        blocks = document.get("provider", [])
+        if isinstance(blocks, dict):
+            blocks = [blocks]
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            for name, config in block.items():
+                if _scalar(name) != "aws" or not isinstance(config, dict):
+                    continue
+                alias = _scalar(config.get("alias"))
+                if alias is not None and (
+                    not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", alias)
+                ):
+                    continue
+                key = f"aws.{alias}" if alias else "aws"
+                if key in providers:
+                    providers[key] = (None, True, False)
+                else:
+                    providers[key] = (_literal_region(config.get("region")), "region" in config, True)
+    return providers
+
+
+def _resource_region(
+    attributes: dict, providers: dict[str, tuple[str | None, bool, bool]], assumed_region: str,
+) -> tuple[str | None, str | None, str | None]:
+    reference = "aws"
+    if "provider" in attributes:
+        value = _scalar(attributes["provider"])
+        match = _PROVIDER_REFERENCE.fullmatch(value) if isinstance(value, str) else None
+        if match is None:
+            return None, None, "Explicit provider reference cannot be resolved."
+        reference = match.group(1) or match.group(2)
+        if reference != "aws" and reference not in providers:
+            return None, None, "Explicit provider configuration cannot be resolved."
+    if reference in providers and not providers[reference][2]:
+        return None, None, "Duplicate provider configuration cannot be resolved."
+    if "region" in attributes:
+        region = _literal_region(attributes["region"])
+        if region is None:
+            return None, None, "Explicit resource region cannot be resolved to a literal."
+        return region, "resource", None
+    if reference in providers:
+        region, specified, _ = providers[reference]
+        if region is not None:
+            return region, "provider", None
+        if specified or reference != "aws":
+            return None, None, "Provider region cannot be resolved to a literal."
+    return assumed_region, "assumed", None
 
 
 def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
-    usage: dict[str, dict[str, Decimal]] | None = None, usage_catalog: PriceCatalog | None = None,
+    usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
 ) -> dict:
     """Estimate selected components without evaluating expressions or modules."""
     resources = []
@@ -28,23 +92,29 @@ def estimate_root_module(
     paths = sorted(root.glob("*.tf"))
     if not paths:
         raise ValueError(f"No Terraform files found in {root}.")
+    documents = []
     for path in paths:
         try:
             with path.open() as stream:
                 document = hcl2.load(stream)
         except Exception as exc:
             raise ValueError(f"Could not parse {path.name}: {exc}") from exc
+        documents.append((path, document))
 
+    providers = _provider_regions(documents)
+    for path, document in documents:
         if document.get("module"):
             warnings.append(f"{path.name}: module calls are not evaluated.")
 
         for resource_type, name, attributes in _iter_resources(document):
             if not resource_type.startswith("aws_"):
                 continue
+            resource_region, region_source, region_error = _resource_region(attributes, providers, pricing.region)
             row = {
                 "address": f"{resource_type}.{name}",
                 "file": path.name,
-                "region": pricing.region,
+                "region": resource_region,
+                "region_source": region_source,
                 "status": "unknown",
                 "monthly_usd": None,
                 "reason": "Resource type is not supported by static estimation.",
@@ -56,13 +126,34 @@ def estimate_root_module(
                 if address in used_usage:
                     raise ValueError(f"Duplicate Terraform resource address: {address}.")
                 used_usage.add(address)
-                if (
-                    type(count) is not int or count != 1 or "for_each" in attributes
-                    or "provider" in attributes or "region" in attributes
-                ):
-                    raise ValueError(f"{address}: usage requires one resource without an explicit provider or region.")
+                if type(count) is not int or count != 1 or "for_each" in attributes:
+                    raise ValueError(f"{address}: usage requires one resource without for_each.")
+                if region_error or resource_region is None:
+                    raise ValueError(f"{address}: {region_error or 'Resource region cannot be resolved.'}")
                 if usage_catalog is None:
                     raise ValueError("Usage scenarios require a regional or distributed catalog.")
+                selected_usage = usage[address]
+                if isinstance(selected_usage, (ManualCatalogScenario, ManualCatalogScenarios)):
+                    if isinstance(selected_usage, ManualCatalogScenarios):
+                        scenario = estimate_catalog_scenarios(usage_catalog, resource_region, selected_usage)
+                    else:
+                        scenario = estimate_catalog_scenario(
+                            usage_catalog, selected_usage.offer_code, resource_region, selected_usage.sku,
+                            selected_usage.quantity, selected_usage.unit, selected_usage.tier_start,
+                        )
+                        scenario["period"] = "month"
+                    row["status"] = "manual-scenario"
+                    row["monthly_usd"] = scenario["component_usd_rounded"]
+                    row["reason"] = (
+                        "Manual catalog component scenario; resource applicability, billing period "
+                        "and other charges are not verified."
+                    )
+                    row["catalog_pricing"] = scenario
+                    for warning in scenario["warnings"]:
+                        if warning not in warnings:
+                            warnings.append(warning)
+                    resources.append(row)
+                    continue
                 architecture = None
                 if resource_type == "aws_lambda_function":
                     architecture = _scalar(attributes.get("architectures"))
@@ -74,14 +165,56 @@ def estimate_root_module(
                 elif resource_type == "aws_apigatewayv2_api":
                     if _scalar(attributes.get("protocol_type")) != "HTTP":
                         raise ValueError(f"{address}: explicit HTTP protocol_type is required.")
+                elif resource_type == "aws_sqs_queue":
+                    fifo = _scalar(attributes.get("fifo_queue"))
+                    if type(fifo) is not bool:
+                        raise ValueError(f"{address}: explicit boolean fifo_queue is required.")
+                    if not fifo and "monthly_fifo_request_units" in selected_usage:
+                        raise ValueError(f"{address}: FIFO request units require a FIFO queue.")
+                elif resource_type == "aws_dynamodb_table":
+                    if _scalar(attributes.get("billing_mode")) != "PAY_PER_REQUEST" or _scalar(attributes.get("table_class")) != "STANDARD":
+                        raise ValueError(f"{address}: explicit PAY_PER_REQUEST billing and STANDARD table class are required.")
+                elif resource_type == "aws_sns_topic":
+                    fifo = _scalar(attributes.get("fifo_topic"))
+                    if type(fifo) is not bool:
+                        raise ValueError(f"{address}: explicit boolean fifo_topic is required.")
+                    if fifo and "monthly_standard_request_units" in selected_usage:
+                        raise ValueError(f"{address}: Standard request units require a Standard topic.")
+                    if not fifo and "monthly_fifo_publish_requests" in selected_usage:
+                        raise ValueError(f"{address}: FIFO publish requests require a FIFO topic.")
+                elif resource_type == "aws_athena_workgroup":
+                    configuration = _scalar(attributes.get("configuration"))
+                    engine = _scalar(configuration.get("engine_version")) if isinstance(configuration, dict) else None
+                    version = _scalar(engine.get("selected_engine_version")) if isinstance(engine, dict) else None
+                    expected = (
+                        "PySpark engine version 3" if "monthly_spark_billable_dpu_hours" in selected_usage
+                        else "Athena engine version 3"
+                    )
+                    if (
+                        "dynamic" in attributes or not isinstance(configuration, dict)
+                        or "dynamic" in configuration or not isinstance(engine, dict)
+                        or version != expected
+                        or len(selected_usage) != 1
+                    ):
+                        raise ValueError(f"{address}: one usage field matching explicit {expected} configuration is required.")
+                elif resource_type == "aws_kinesis_stream":
+                    mode = _scalar(attributes.get("stream_mode_details"))
+                    shard_count = _scalar(attributes.get("shard_count"))
+                    if (
+                        "dynamic" in attributes or not isinstance(mode, dict)
+                        or _scalar(mode.get("stream_mode")) != "PROVISIONED"
+                        or type(shard_count) is not int or shard_count < 1
+                    ):
+                        raise ValueError(f"{address}: explicit PROVISIONED stream mode and positive shard_count are required.")
                 amount, quote, catalog_warnings = estimate_usage(
-                    usage_catalog, pricing.region, resource_type, usage[address], architecture=architecture
+                    usage_catalog, resource_region, resource_type, selected_usage, architecture=architecture
                 )
                 row["status"] = "scenario"
                 row["monthly_usd"] = amount
                 row["reason"] = (
                     "Standalone usage scenario for the supplied components only; shared account tiers, "
-                    "free tier, discounts and all other charges are excluded."
+                    "other free allowances, discounts and all other charges are excluded. "
+                    "Catalog tiers can include free allowances."
                 )
                 row["catalog_pricing"] = quote
                 for warning in catalog_warnings:
@@ -91,12 +224,30 @@ def estimate_root_module(
                 continue
             if "for_each" in attributes or type(count) is not int or count < 0:
                 row["reason"] = "Resource count or for_each cannot be resolved."
-            elif "provider" in attributes:
-                row["reason"] = "Explicit provider configuration cannot be resolved."
+            elif region_error or resource_region is None:
+                row["reason"] = region_error or "Resource region cannot be resolved."
             elif count == 0:
                 row["status"] = "not-created"
                 row["monthly_usd"] = 0.0
                 row["reason"] = "Literal count is zero."
+            elif resource_type.startswith("aws_iam_") or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
+                if resource_type.startswith("aws_iam_"):
+                    description = (
+                        "AWS IAM identity resources have no direct metered price; "
+                        "services using these identities are evaluated separately."
+                    )
+                    url = TerraformPlanScanner.IAM_DOCUMENTATION_URL
+                else:
+                    description, url = TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES[resource_type]
+                row["status"] = "no-direct-charge"
+                row["monthly_usd"] = 0.0
+                row["reason"] = description + " Related usage and service charges are separate."
+                row["documentation_url"] = url
+            elif resource_type in _USAGE_FIELDS:
+                row["reason"] = (
+                    "Usage quantities are unknown; provide supported fields in --usage-file: "
+                    + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
+                )
             elif resource_type == "aws_instance":
                 instance_type = _scalar(attributes.get("instance_type"))
                 tenancy = _scalar(attributes.get("tenancy", "default"))
@@ -106,7 +257,7 @@ def estimate_root_module(
                     row["reason"] = "Instance market options are not supported."
                 elif isinstance(instance_type, str) and _INSTANCE_TYPE.fullmatch(instance_type):
                     price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type, {"instance_type": instance_type}, pricing.region
+                        pricing, resource_type, {"instance_type": instance_type}, resource_region
                     )
                     if price is not None and quote is not None and quantity is not None:
                         row["status"] = "partial"
@@ -129,7 +280,7 @@ def estimate_root_module(
                     row["reason"] = "Instance type cannot be resolved to a literal."
             elif resource_type == "aws_nat_gateway":
                 price, quote, quantity = _monthly_plan_price(
-                    pricing, resource_type, {}, pricing.region
+                    pricing, resource_type, {}, resource_region
                 )
                 if price is not None and quote is not None and quantity is not None:
                     row["status"] = "partial"
@@ -162,7 +313,7 @@ def estimate_root_module(
                     price, quote, quantity = _monthly_plan_price(
                         pricing, resource_type,
                         {"instance_class": instance_class, "engine": engine, "multi_az": multi_az},
-                        pricing.region,
+                        resource_region,
                     )
                     if price is not None and quote is not None and quantity is not None:
                         row["status"] = "partial"
@@ -192,14 +343,13 @@ def estimate_root_module(
                 if (
                     not isinstance(node_type, str)
                     or not _INSTANCE_TYPE.fullmatch(node_type)
-                    or "region" in attributes
                     or "snapshot_identifier" in attributes
                     or "snapshot_arn" in attributes
                 ):
-                    row["reason"] = "Node type must be literal; explicit region and snapshot restore are not supported."
+                    row["reason"] = "Node type must be literal; snapshot restore is not supported."
                 else:
                     price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type, values, pricing.region
+                        pricing, resource_type, values, resource_region
                     )
                     if price is not None and quote is not None and quantity is not None:
                         row["status"] = "partial"
@@ -221,10 +371,10 @@ def estimate_root_module(
                             "A known single-AZ cluster type, node count and matching price are required."
                         )
             elif resource_type == "aws_opensearch_domain":
-                if "region" in attributes or "dynamic" in attributes:
-                    row["reason"] = "Explicit region and dynamic blocks are not supported."
+                if "dynamic" in attributes:
+                    row["reason"] = "Dynamic blocks are not supported."
                 else:
-                    price, quote, quantity = _monthly_plan_price(pricing, resource_type, attributes, pricing.region)
+                    price, quote, quantity = _monthly_plan_price(pricing, resource_type, attributes, resource_region)
                     if price is not None and quote is not None and quantity is not None:
                         row["status"] = "partial"
                         row["monthly_usd"] = round(quote.amount * quantity * count, 2)
@@ -263,7 +413,7 @@ def estimate_root_module(
                     price, quote, quantity = _monthly_plan_price(
                         pricing, resource_type,
                         {"type": volume_type, "size": size, "iops": iops, "throughput": throughput},
-                        pricing.region,
+                        resource_region,
                     )
                     if price is not None and quote is not None and quantity is not None:
                         row["status"] = "partial"
@@ -286,7 +436,7 @@ def estimate_root_module(
                 if "outpost_config" in attributes:
                     row["reason"] = "Outposts cluster pricing is not supported."
                 else:
-                    quote = pricing.eks_standard_cluster_hourly_quote(pricing.region)
+                    quote = pricing.eks_standard_cluster_hourly_quote(resource_region)
                     if quote is not None:
                         row["status"] = "scenario"
                         row["monthly_usd"] = round(quote.amount * 730 * count, 2)
@@ -309,7 +459,7 @@ def estimate_root_module(
                 if lb_type not in ("application", "network"):
                     row["reason"] = "Load balancer type must be a literal application or network."
                 else:
-                    quote = pricing.load_balancer_hourly_quote(lb_type, pricing.region)
+                    quote = pricing.load_balancer_hourly_quote(lb_type, resource_region)
                     if quote is not None:
                         row["status"] = "partial"
                         row["monthly_usd"] = round(quote.amount * 730 * count, 2)
@@ -348,7 +498,7 @@ def estimate_root_module(
         ),
         "pricing_source": pricing.source_name,
         "assumptions": [
-            "The selected region is assumed for all resources; provider regions are not resolved.",
+            "The selected region is assumed when no resource or provider region is specified.",
             "Only root-module Terraform files are scanned; expressions and modules are not evaluated.",
             "Hourly charges assume 730 hours per month. Estimates are not actual spend.",
         ],

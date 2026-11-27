@@ -8,6 +8,7 @@ filled in later by the pricing layer.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -560,15 +561,9 @@ class TerraformPlanScanner:
                 )
             address_regions = self._address_region_map(plan)
             resource_expressions = self._resource_configuration_expressions(plan)
-            ecs_task_definition_addresses = {
-                str(change["address"])
-                for change in changes
-                if isinstance(change, dict)
-                and change.get("mode") == "managed"
-                and change.get("type") == "aws_ecs_task_definition"
-                and isinstance(change.get("address"), str)
-            }
-
+            plan_source_id = hashlib.sha256(
+                str(plan_file.resolve()).encode("utf-8")
+            ).hexdigest()
             for change in changes:
                 if not isinstance(change, dict) or change.get("mode") != "managed":
                     continue
@@ -615,20 +610,39 @@ class TerraformPlanScanner:
                     if resource_type == "aws_ecs_task_definition":
                         before = change_data.get("before")
                         after = change_data.get("after")
+                        unknown = change_data.get("after_unknown")
                         before = before if isinstance(before, dict) else {}
                         after = after if isinstance(after, dict) else {}
+                        unknown = unknown if isinstance(unknown, dict) else {}
                         resource_meta.update(
                             {
+                                "plan_source_id": plan_source_id,
+                                "before_ecs_region": _ecs_region(before, resource_region),
+                                "after_ecs_region": (
+                                    None if _ecs_has_unknown(unknown.get("region"))
+                                    else _ecs_region(after, resource_region)
+                                ),
+                                "before_ecs_arn": before.get("arn"),
+                                "after_ecs_arn": (
+                                    None if _ecs_has_unknown(unknown.get("arn"))
+                                    else after.get("arn")
+                                ),
                                 "before_ecs_cpu_units": _ecs_cpu_units(before.get("cpu")),
-                                "after_ecs_cpu_units": _ecs_cpu_units(after.get("cpu")),
+                                "after_ecs_cpu_units": (
+                                    None if _ecs_has_unknown(unknown.get("cpu"))
+                                    else _ecs_cpu_units(after.get("cpu"))
+                                ),
                                 "before_ecs_memory_mib": _ecs_memory_mib(before.get("memory")),
-                                "after_ecs_memory_mib": _ecs_memory_mib(after.get("memory")),
+                                "after_ecs_memory_mib": (
+                                    None if _ecs_has_unknown(unknown.get("memory"))
+                                    else _ecs_memory_mib(after.get("memory"))
+                                ),
                                 "before_ecs_architecture": _ecs_architecture(
                                     before.get("runtime_platform")
                                 ),
                                 "after_ecs_architecture": _ecs_architecture(
                                     after.get("runtime_platform")
-                                ),
+                                ) if not _ecs_has_unknown(unknown.get("runtime_platform")) else None,
                             }
                         )
                     findings.append(
@@ -940,32 +954,30 @@ class TerraformPlanScanner:
                 if cost_change is not None:
                     cost_change.region = resource_region
                     if resource_type == "aws_ecs_service":
-                        task_expression = resource_expressions.get(address, {}).get(
-                            "task_definition", {}
+                        cost_change.meta["plan_source_id"] = plan_source_id
+                        cost_change.meta["before_ecs_region"] = _ecs_region(
+                            before or {}, resource_region
                         )
-                        references = (
-                            task_expression.get("references")
-                            if isinstance(task_expression, dict)
-                            else None
+                        unknown = change_data.get("after_unknown")
+                        unknown = unknown if isinstance(unknown, dict) else {}
+                        cost_change.meta["after_ecs_region"] = (
+                            None if _ecs_has_unknown(unknown.get("region"))
+                            else _ecs_region(after or {}, resource_region)
                         )
-                        if isinstance(references, list):
-                            matching_task_definitions = {
-                                task_address
-                                for task_address in ecs_task_definition_addresses
-                                if any(
-                                    isinstance(reference, str)
-                                    and (
-                                        task_address in reference
-                                        or reference.removesuffix(".arn")
-                                        in task_address
-                                    )
-                                    for reference in references
-                                )
-                            }
-                            if len(matching_task_definitions) == 1:
-                                cost_change.meta["after_ecs_task_definition"] = (
-                                    matching_task_definitions.pop()
-                                )
+                        cost_change.region = (
+                            cost_change.meta["after_ecs_region"]
+                            if after is not None
+                            else cost_change.meta["before_ecs_region"]
+                        )
+                        if _ecs_has_unknown(unknown.get("desired_count")):
+                            cost_change.meta["after_ecs_desired_count"] = None
+                        if _ecs_has_unknown(unknown.get("task_definition")):
+                            cost_change.meta["after_ecs_task_definition"] = None
+                        if (
+                            _ecs_has_unknown(unknown.get("launch_type"))
+                            or _ecs_has_unknown(unknown.get("capacity_provider_strategy"))
+                        ):
+                            cost_change.meta["after_ecs_launch_type"] = None
                     findings.append(cost_change)
                 if resource_type == "aws_instance":
                     inline_findings = self._inline_ebs_cost_changes(
@@ -1352,8 +1364,8 @@ class TerraformPlanScanner:
             after_count = _ecs_desired_count(after_values.get("desired_count"))
             before_task = before_values.get("task_definition")
             after_task = after_values.get("task_definition")
-            before_launch = str(before_values.get("launch_type") or "FARGATE").upper()
-            after_launch = str(after_values.get("launch_type") or "FARGATE").upper()
+            before_launch = _ecs_launch_type(before_values)
+            after_launch = _ecs_launch_type(after_values)
             before_type = f"{before_count or 'unknown'} tasks"
             after_type = f"{after_count or 'unknown'} tasks"
             engine_before = before_launch
@@ -1366,6 +1378,8 @@ class TerraformPlanScanner:
                 before_count != after_count
                 or before_task != after_task
                 or before_launch != after_launch
+                or before_values.get("region") != after_values.get("region")
+                or before_values.get("capacity_provider_strategy") != after_values.get("capacity_provider_strategy")
                 or before_exists != after_exists
             )
         else:
@@ -1738,19 +1752,50 @@ def _ecs_desired_count(raw_value: Any) -> int | None:
     return value if value >= 0 else None
 
 
-def _ecs_architecture(runtime_platform: Any) -> str:
+def _ecs_has_unknown(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(_ecs_has_unknown(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_ecs_has_unknown(item) for item in value)
+    return value is True
+
+
+def _ecs_launch_type(values: dict) -> str | None:
+    launch_type = values.get("launch_type")
+    if not isinstance(launch_type, str) or values.get("capacity_provider_strategy"):
+        return None
+    return launch_type.upper()
+
+
+def _ecs_region(values: dict, fallback: str) -> str | None:
+    region = values.get("region")
+    if region is None:
+        return fallback
+    return region.strip() if isinstance(region, str) and region.strip() else None
+
+
+def _ecs_architecture(runtime_platform: Any) -> str | None:
     platform = runtime_platform
     if isinstance(platform, list):
-        platform = next(
-            (item for item in platform if isinstance(item, dict)),
-            {},
-        )
-    if not isinstance(platform, dict):
+        if not platform:
+            platform = {}
+        elif len(platform) == 1:
+            platform = platform[0]
+        else:
+            return None
+    if platform is None:
         return "X86_64"
+    if not isinstance(platform, dict):
+        return None
+    os_family = platform.get("operating_system_family", platform.get("operatingSystemFamily"))
+    if os_family is not None and os_family != "LINUX":
+        return None
     cpu_architecture = str(
-        platform.get("cpu_architecture", platform.get("cpuArchitecture", ""))
+        platform.get("cpu_architecture", platform.get("cpuArchitecture")) or "X86_64"
     ).upper()
-    return "ARM64" if cpu_architecture in {"ARM64", "ARM"} else "X86_64"
+    if cpu_architecture in {"ARM64", "X86_64"}:
+        return cpu_architecture
+    return None
 
 
 def _ecs_details(values: dict) -> str:
@@ -1759,4 +1804,4 @@ def _ecs_details(values: dict) -> str:
     architecture = _ecs_architecture(values.get("runtime_platform"))
     cpu_text = f"{cpu or 'unknown'} units"
     memory_text = f"{memory or 'unknown'} MiB"
-    return f"{architecture} {cpu_text} / {memory_text}"
+    return f"{architecture or 'unknown'} {cpu_text} / {memory_text}"
