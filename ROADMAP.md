@@ -16,8 +16,16 @@
 - ALB and NLB regional fixed-hour plan review ✅
 - ALB and NLB usage-based capacity-unit components
 - S3 Standard, Lambda On-Demand, CloudWatch Standard custom logs, ECR active storage,
-  and API Gateway HTTP usage scenarios in static `estimate` ✅
+  API Gateway HTTP, SQS requests, DynamoDB On-Demand and Standard storage, SNS
+  requests, Athena SQL and Spark, and provisioned Kinesis usage
+  scenarios in static `estimate` ✅
 - Additional usage dimensions, shared account tiers and plan-based scenarios
+- Explicit multi-component raw-SKU scenarios for unmodeled Terraform resources ✅
+- Offline provider-schema candidate discovery and regional usage-rule catalog audit ✅
+- Offline audit snapshot comparison for price and catalog-filter drift ✅
+- Validated rule authoring and promotion of new candidate models
+- Evidence-based recommendation rules and alternative-price compatibility validation
+- Validated automatic mappings for remaining AWS resource types and locations
 - EKS standard-support cluster-hour scenario in static `estimate` ✅
 - EKS extended support and plan review; WAF and Bedrock provider/model adapters
 - Additional public catalog regions
@@ -29,7 +37,8 @@
 - Catalog schema validation and compatibility checks
 - More real Terragrunt plan fixtures
 - Plan-secret and secret-redaction tests
-- Multi-provider region resolution
+- Static root-module literal provider and resource region resolution ✅
+- Dynamic and module provider region resolution
 - Performance tests for large plan directories
 
 ## Community

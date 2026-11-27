@@ -1,7 +1,9 @@
+import copy
 import json
 import os
 import threading
 from contextlib import contextmanager
+from decimal import Decimal
 from datetime import timedelta
 from pathlib import Path
 
@@ -11,7 +13,12 @@ from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
 from optimizemycosts.pricing.catalog_preload import preload_catalog
+from optimizemycosts.pricing.model_audit import audit_usage_models, compare_audit_files
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
+from optimizemycosts.pricing.usage import (
+    ManualCatalogScenario, ManualCatalogScenarios, estimate_catalog_scenario, estimate_catalog_scenarios,
+    estimate_usage,
+)
 
 
 REGION = "eu-central-1"
@@ -45,7 +52,7 @@ def _offer(service):
         "terms": {
             "OnDemand": {
                 "SKU1": {
-                    "term": {"priceDimensions": {
+                    "term": {"effectiveDate": "2026-01-01T00:00:00Z", "priceDimensions": {
                         "first": {
                             "unit": "Requests", "beginRange": "0", "endRange": "100",
                             "pricePerUnit": {"USD": "0.0100000000"},
@@ -121,6 +128,348 @@ def test_generic_catalog_preserves_tiers_terms_and_offline_cache(monkeypatch, tm
     assert second["products"][0]["product"]["sku"] == "SKU2"
     assert second["next_offset"] is None
     assert len(calls) == 3
+
+
+def test_catalog_estimate_explicit_tier_offset_and_offline(monkeypatch, tmp_path):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    args = ["catalog", "estimate", "AmazonQuickSight", "--region", REGION, "--sku", "SKU1",
+            "--unit", "Requests", "--quantity", "40", "--tier-start", "90"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["status"] == "manual-scenario"
+    assert data["component_usd_rounded"] == 0.25
+    assert [tier["quantity"] for tier in data["tiers"]] == ["10", "30"]
+    assert data["tier_start"] == "90"
+    assert "not verified" in data["warnings"][0]
+    assert len(calls) == 3
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("offline scenario must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", unexpected_network)
+    offline = CliRunner().invoke(app, [*args, "--offline"])
+    assert offline.exit_code == 0, offline.output
+    assert json.loads(offline.stdout)["component_usd"] == data["component_usd"]
+
+
+def test_multiple_catalog_components_sum_before_rounding_and_report_publication_dates():
+    offer = _offer("AmazonQuickSight")
+
+    class FixtureCatalog:
+        def prices(self, service, region, **kwargs):
+            return {
+                "products": [{"product": offer["products"]["SKU1"],
+                              "terms": {"OnDemand": offer["terms"]["OnDemand"]["SKU1"]}}],
+                "next_offset": None,
+                "publication_date": "2026-01-02" if service == "First" else "2026-01-03",
+                "warnings": [f"{service} warning"],
+            }
+
+    components = ManualCatalogScenarios((
+        ManualCatalogScenario("First", "SKU1", "Requests", Decimal("0.4"), Decimal("0")),
+        ManualCatalogScenario("Second", "SKU1", "Requests", Decimal("0.4"), Decimal("0")),
+    ))
+    result = estimate_catalog_scenarios(FixtureCatalog(), REGION, components)
+    assert result["component_usd"] == "0.00800000000"
+    assert result["component_usd_rounded"] == 0.01
+    assert [component["component_usd_rounded"] for component in result["components"]] == [0.0, 0.0]
+    assert result["catalog_publication_date"] is None
+    assert "First warning" in result["warnings"]
+    assert "Second warning" in result["warnings"]
+    assert any("different catalog publication dates" in warning for warning in result["warnings"])
+
+    invalid = ManualCatalogScenarios((components.components[0],
+        ManualCatalogScenario("Second", "SKU1", "GB", Decimal(1), Decimal(0))))
+    with pytest.raises(ValueError, match="component 2: Unsupported"):
+        estimate_catalog_scenarios(FixtureCatalog(), REGION, invalid)
+
+
+def test_model_audit_reports_compatible_incompatible_and_unavailable_offline(monkeypatch, tmp_path):
+    class FixtureCatalog(OfferCatalog):
+        def __init__(self):
+            super().__init__(cache_dir=tmp_path, offline=True)
+
+        def regions(self, service, *, refresh=False):
+            assert service == "AmazonS3"
+            return {"regions": {REGION: {}, "us-east-1": {}, "us-west-2": {}}}
+
+        def prices(self, service, region, **kwargs):
+            assert service == "AmazonS3"
+            if region == "us-west-2":
+                raise OfferCatalogError("missing cached offer")
+            offer = _offer(service)
+            product = offer["products"]["SKU1"]
+            product["productFamily"] = "Storage"
+            product["attributes"] = {
+                "regionCode": REGION, "storageClass": "General Purpose", "volumeType": "Standard",
+                "operation": "", "usagetype": "EUC1-TimedStorage-ByteHrs",
+            }
+            terms = offer["terms"]["OnDemand"]["SKU1"]
+            for dimension in terms["term"]["priceDimensions"].values():
+                dimension["unit"] = "GB-Mo"
+            return {"products": [{"product": product, "terms": {"OnDemand": terms}}],
+                    "next_offset": None, "publication_date": offer["publicationDate"], "warnings": []}
+
+    fixture = FixtureCatalog()
+    monkeypatch.setattr("optimizemycosts.cli.OfferCatalog", lambda *, offline: fixture if offline else None)
+    result = CliRunner().invoke(app, ["catalog", "audit-models", "--resource", "aws_s3_bucket", "--all-regions"])
+    assert result.exit_code == 2, result.output
+    data = json.loads(result.stdout)
+    assert data["scope"] == "catalog-compatibility-only" and data["offline"] is True
+    assert data["counts"] == {"compatible": 1, "incompatible": 1, "unavailable": 1}
+    rows = {row["region"]: row for row in data["results"]}
+    assert rows[REGION]["sku"] == "SKU1"
+    assert len(rows[REGION]["rule_fingerprint"]) == 64
+    assert rows[REGION]["tiers"][1]["unit_price_usd"] == "0.0050000000"
+    assert rows["us-east-1"]["status"] == "incompatible"
+    assert "region or attributes" in rows["us-east-1"]["reason"]
+    assert rows["us-west-2"]["reason"] == "missing cached offer"
+    assert "does not verify Terraform" in data["warnings"][0]
+    assert not any("monthly_usd" in row for row in data["results"])
+
+    success = CliRunner().invoke(app, ["catalog", "audit-models", "--resource", "aws_s3_bucket", "--region", REGION])
+    assert success.exit_code == 0, success.output
+    assert json.loads(success.stdout)["counts"] == {"compatible": 1, "incompatible": 0, "unavailable": 0}
+    fixture.warnings.append("Using stale cached offer.")
+    stale = CliRunner().invoke(app, ["catalog", "audit-models", "--resource", "aws_s3_bucket", "--region", REGION])
+    assert stale.exit_code == 2
+    assert json.loads(stale.stdout)["catalog_warnings"] == ["Using stale cached offer."]
+    unknown = CliRunner().invoke(app, ["catalog", "audit-models", "--resource", "aws_unmodeled", "--region", REGION])
+    assert unknown.exit_code == 2 and "Unknown" in unknown.output
+    with pytest.raises(ValueError, match="requires an offline catalog"):
+        audit_usage_models(OfferCatalog(cache_dir=tmp_path), ["aws_s3_bucket"], [REGION])
+
+
+def _audit_snapshot():
+    return {
+        "schema_version": 1, "scope": "catalog-compatibility-only", "offline": True,
+        "counts": {"compatible": 1, "incompatible": 0, "unavailable": 0},
+        "catalog_warnings": [],
+        "results": [{
+            "resource_type": "aws_s3_bucket", "usage_field": "standard_storage_gb_month",
+            "architecture": None, "offer_code": "AmazonS3", "region": REGION,
+            "rule_fingerprint": "a" * 64, "status": "compatible", "sku": "SKU1", "unit": "GB-Mo",
+            "effective_date": "2026-01-01", "catalog_publication_date": "2026-01-02",
+            "tiers": [{"begin": "0", "end": "100", "unit_price_usd": "0.0100", "quantity": "0"},
+                      {"begin": "100", "end": "Inf", "unit_price_usd": "0.005", "quantity": "0"}],
+        }],
+    }
+
+
+def test_compare_model_audits_detects_prices_skus_and_rule_changes(tmp_path):
+    baseline = _audit_snapshot()
+    current = copy.deepcopy(baseline)
+    row = current["results"][0]
+    row["sku"] = "SKU2"
+    row["rule_fingerprint"] = "b" * 64
+    row["tiers"][1]["unit_price_usd"] = "0.006"
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    before_path.write_text(json.dumps(baseline))
+    after_path.write_text(json.dumps(current))
+    result = CliRunner().invoke(app, ["catalog", "compare-model-audits", str(before_path), str(after_path)])
+    assert result.exit_code == 2, result.output
+    report = json.loads(result.stdout)
+    assert report["requires_review"] is True
+    assert report["counts"]["changed"] == 1
+    assert set(report["changes"][0]["fields"]) == {"rule_fingerprint", "sku", "price_tiers"}
+    assert report["changes"][0]["after"]["tiers"][1]["unit_price_usd"] == "0.006"
+    assert "recommendation" in report["warnings"][0]
+
+
+def test_compare_model_audits_ignores_decimal_format_but_reports_publication(tmp_path):
+    baseline = _audit_snapshot()
+    current = copy.deepcopy(baseline)
+    current["results"][0]["tiers"][0]["unit_price_usd"] = "0.01"
+    current["results"][0]["catalog_publication_date"] = "2026-01-03"
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    before_path.write_text(json.dumps(baseline))
+    after_path.write_text(json.dumps(current))
+    result = CliRunner().invoke(app, ["catalog", "compare-model-audits", str(before_path), str(after_path)])
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["requires_review"] is False
+    assert report["counts"]["unchanged"] == 1 and report["counts"]["metadata_updated"] == 1
+    assert report["metadata_updates"][0]["after"] == "2026-01-03"
+
+
+def test_compare_model_audits_flags_unresolved_added_removed_and_stale(tmp_path):
+    baseline = _audit_snapshot()
+    current = copy.deepcopy(baseline)
+    current["results"][0]["status"] = "incompatible"
+    current["results"][0]["reason"] = "No matching product."
+    current["counts"] = {"compatible": 0, "incompatible": 1, "unavailable": 0}
+    extra = copy.deepcopy(current["results"][0])
+    extra.update(region="us-west-2", status="unavailable", reason="No cache.")
+    current["results"].append(extra)
+    current["counts"]["unavailable"] = 1
+    current["catalog_warnings"] = ["Stale cache."]
+    removed = copy.deepcopy(baseline["results"][0])
+    removed["region"] = "us-east-1"
+    baseline["results"].append(removed)
+    baseline["counts"]["compatible"] = 2
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    before_path.write_text(json.dumps(baseline))
+    after_path.write_text(json.dumps(current))
+    report = compare_audit_files(before_path, after_path)
+    assert report["requires_review"] is True
+    assert {key: report["counts"][key] for key in ("changed", "added", "removed", "unresolved")} == {
+        "changed": 1, "added": 1, "removed": 1, "unresolved": 2,
+    }
+    assert report["catalog_warnings"]["current"] == ["Stale cache."]
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "count", "bool-count", "gap", "nan", "missing-rule", "version"])
+def test_compare_model_audits_rejects_malformed_snapshots(tmp_path, problem):
+    baseline = _audit_snapshot()
+    if problem == "duplicate":
+        baseline["results"].append(copy.deepcopy(baseline["results"][0]))
+        baseline["counts"]["compatible"] = 2
+    elif problem == "count":
+        baseline["counts"]["compatible"] = 0
+    elif problem == "bool-count":
+        baseline["counts"]["compatible"] = True
+    elif problem == "gap":
+        baseline["results"][0]["tiers"][1]["begin"] = "101"
+    elif problem == "nan":
+        baseline["results"][0]["tiers"][0]["unit_price_usd"] = "NaN"
+    elif problem == "missing-rule":
+        del baseline["results"][0]["rule_fingerprint"]
+    else:
+        baseline["schema_version"] = 2
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    before_path.write_text(json.dumps(baseline))
+    after_path.write_text(json.dumps(_audit_snapshot()))
+    result = CliRunner().invoke(app, ["catalog", "compare-model-audits", str(before_path), str(after_path)])
+    assert result.exit_code == 2
+    assert not result.stdout.lstrip().startswith("{")
+
+
+def test_provider_schema_candidates_remain_unverified_and_offline(monkeypatch, tmp_path):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    OfferCatalog(cache_dir=tmp_path).services()
+    schema = tmp_path / "schema.json"
+    schema.write_text(json.dumps({
+        "format_version": "1.0",
+        "provider_schemas": {"registry.terraform.io/hashicorp/aws": {
+            "resource_schemas": {name: {"block": {}} for name in (
+                "aws_opensearch_domain", "aws_s3_bucket", "aws_quicksight_analysis", "aws_something_else"
+            )},
+            "data_source_schemas": {"aws_s3_bucket": {"block": {}}},
+        }},
+    }))
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("schema discovery must be offline")
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", unexpected_network)
+    result = CliRunner().invoke(app, ["catalog", "schema-candidates", str(schema)])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["counts"] == {"modeled": 1, "related": 1, "name-candidate": 1, "unresolved": 1}
+    rows = {row["resource_type"]: row for row in data["resources"]}
+    assert rows["aws_quicksight_analysis"]["offer_candidates"] == ["AmazonQuickSight"]
+    assert rows["aws_quicksight_analysis"]["mapping"] == "name-candidate"
+    assert rows["aws_something_else"]["offer_candidates"] == []
+    assert "not validated" in data["warnings"][0]
+    assert len(calls) == 1
+
+    schema.write_text('{"format_version":"2.0","provider_schemas":{}}')
+    invalid = CliRunner().invoke(app, ["catalog", "schema-candidates", str(schema)])
+    assert invalid.exit_code == 2
+    assert "supported 1.x" in invalid.output
+    schema.write_text('{"format_version":"1.0","format_version":"1.0","provider_schemas":{}}')
+    duplicate = CliRunner().invoke(app, ["catalog", "schema-candidates", str(schema)])
+    assert duplicate.exit_code == 2
+    assert "Duplicate schema key" in duplicate.output
+
+
+@pytest.mark.parametrize("mismatch", ["region", "family", "attribute"])
+def test_usage_rechecks_catalog_product_metadata_before_pricing(mismatch):
+    offer = _offer("AmazonS3")
+    product = offer["products"]["SKU1"]
+    product["productFamily"] = "Storage"
+    product["attributes"] = {
+        "regionCode": REGION, "storageClass": "General Purpose", "volumeType": "Standard",
+        "operation": "", "usagetype": "EUC1-TimedStorage-ByteHrs",
+    }
+    if mismatch == "region":
+        product["attributes"]["regionCode"] = "us-east-1"
+    elif mismatch == "family":
+        product["productFamily"] = "Other"
+    else:
+        product["attributes"]["storageClass"] = "Other"
+    terms = offer["terms"]["OnDemand"]["SKU1"]
+    for dimension in terms["term"]["priceDimensions"].values():
+        dimension["unit"] = "GB-Mo"
+
+    class FixtureCatalog:
+        def prices(self, *args, **kwargs):
+            return {"products": [{"product": product, "terms": {"OnDemand": terms}}],
+                    "next_offset": None, "publication_date": offer["publicationDate"], "warnings": []}
+
+    with pytest.raises(ValueError, match="does not match the requested region or attributes"):
+        estimate_usage(FixtureCatalog(), REGION, "aws_s3_bucket", {"standard_storage_gb_month": Decimal(100)})
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    (["--unit", "GB"], "Unsupported"),
+    (["--sku", "missing"], "not found"),
+    (["--quantity", "-1"], "quantity must be between"),
+    (["--tier-start", "NaN"], "tier start must be between"),
+    (["--quantity", "invalid"], "must be decimal numbers"),
+])
+def test_catalog_estimate_rejects_invalid_or_unmatched_inputs(monkeypatch, tmp_path, extra, message):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    args = ["catalog", "estimate", "AmazonQuickSight", "--region", REGION, "--sku", "SKU1",
+            "--unit", "Requests", "--quantity", "40", "--tier-start", "0", *extra]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 2
+    assert message in result.output
+    assert not result.stdout.lstrip().startswith("{")
+
+
+@pytest.mark.parametrize(("problem", "message"), [
+    ("region", "region does not match"),
+    ("multiple-terms", "exactly one On-Demand term"),
+    ("term-attributes", "Unsupported On-Demand term"),
+    ("dependencies", "Unsupported"),
+    ("gap", "gaps or overlap"),
+    ("mixed-unit", "Unsupported"),
+])
+def test_catalog_estimate_rejects_ambiguous_prices(problem, message):
+    offer = _offer("AmazonQuickSight")
+    product = offer["products"]["SKU1"]
+    terms = offer["terms"]["OnDemand"]["SKU1"]
+    dimensions = terms["term"]["priceDimensions"]
+    if problem == "region":
+        product["attributes"]["regionCode"] = "us-east-1"
+    elif problem == "multiple-terms":
+        terms["other"] = terms["term"]
+    elif problem == "term-attributes":
+        terms["term"]["termAttributes"] = {"condition": "unknown"}
+    elif problem == "dependencies":
+        dimensions["first"]["appliesTo"] = ["other-price"]
+    elif problem == "gap":
+        dimensions["second"]["beginRange"] = "101"
+    elif problem == "mixed-unit":
+        dimensions["second"]["unit"] = "GB"
+
+    class FixtureCatalog:
+        def prices(self, *args, **kwargs):
+            return {"products": [{"product": product, "terms": {"OnDemand": terms}}],
+                    "next_offset": None, "publication_date": offer["publicationDate"], "warnings": []}
+
+    with pytest.raises(ValueError, match=message):
+        estimate_catalog_scenario(
+            FixtureCatalog(), "AmazonQuickSight", REGION, "SKU1", Decimal(150), "Requests", Decimal(0)
+        )
 
 
 def test_catalog_rejects_missing_invalid_and_unsupported_without_offer_request(monkeypatch, tmp_path):

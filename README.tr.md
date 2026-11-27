@@ -164,19 +164,25 @@ bileşenlerini fiyatlandırır. EKS standart destek cluster saati, cluster’ın
 gerçek destek durumunu belirlemeden senaryo olarak gösterilir.
 Redshift provisioned single-AZ işlem node saatleri de kısmi hesaplanır; node
 tipi, cluster tipi, `multi_az = false` ve multi-node sayısı sabit olmalıdır.
-Snapshot'tan geri yükleme ve kaynakta açık region çözümlenmez.
+Snapshot'tan geri yükleme çözümlenmez.
 OpenSearch için yalnızca `instance_type` ve `instance_count` sabitse veri node
 saatleri hesaplanır; dedicated main, warm ve coordinator node'lar, depolama ve
 extended support ücretleri bilinmez.
 RDS için sabit desteklenen engine, class ve `multi_az`; gp3 için açıkça temel IOPS ve
 throughput değerleri gerekir. `aws_lb` için
 `load_balancer_type` değeri açıkça `application` veya `network` olmalıdır. Diğer AWS
-kaynakları, dinamik adetler, ifadeler ve açıkça provider atanmış kaynaklar
+kaynakları, dinamik adetler ve çözümlenemeyen ifadeler
 bilinmeyen olarak gösterilir; dedicated veya çözümlenemeyen EC2 tenancy ve
 instance market seçenekleri ve EKS Outposts cluster'ları da desteklenmez.
-Modüller çözümlenmez. `--region` ile seçilen
-bölge bir varsayımdır, provider bölgesi çözümlenmez. Fiyatlandırılan kaynaklar
+Modüller çözümlenmez. Kaynakta sabit `region` varsa öncelikle o kullanılır;
+yoksa kök modüldeki varsayılan veya alias AWS provider'ın sabit bölgesi
+kullanılır. Varsayılan provider'da bölge belirtilmemişse `--region` varsayılır;
+çözümlenemeyen provider ve bölgeler tahmin edilmez. Her sonuçta `region_source`
+(`resource`, `provider` veya `assumed`) gösterilir. Fiyatlandırılan kaynaklar
 da kısmidir: depolama, trafik ve diğer ücretler eksik olabilir. Toplam üretilmez.
+Doğrudan ücreti olmayan seçili kaynaklar `no-direct-charge` olarak gösterilir;
+ilişkili servislerin ücretli olabileceği açıklanır ve tıklanabilir AWS
+dokümantasyon bağlantısı eklenir. Bilinmeyen kaynaklar bilinmeyen kalır.
 
 Açık kullanım girdili bağımsız senaryolar için Terraform kök modülündeki
 adreslerle örneğin `usage.json` oluşturun:
@@ -187,7 +193,14 @@ adreslerle örneğin `usage.json` oluşturun:
   "aws_lambda_function.worker": {"monthly_requests": 1000000, "monthly_duration_gb_seconds": 400000},
   "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 100, "stored_gb_month": 200},
   "aws_ecr_repository.images": {"active_storage_gb_month": 100},
-  "aws_apigatewayv2_api.http": {"monthly_http_request_units": 1000000}
+  "aws_apigatewayv2_api.http": {"monthly_http_request_units": 1000000},
+  "aws_sqs_queue.jobs": {"monthly_standard_request_units": 1000000},
+  "aws_dynamodb_table.data": {"monthly_read_request_units": 1000000, "monthly_write_request_units": 500000, "stored_gb_month": 50},
+  "aws_sns_topic.fifo": {"monthly_fifo_publish_requests": 1000000},
+  "aws_sns_topic.standard": {"monthly_standard_request_units": 1000000},
+  "aws_athena_workgroup.sql": {"monthly_on_demand_sql_billable_tb": 1.5},
+  "aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 100},
+  "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000}
 }
 ```
 
@@ -198,8 +211,8 @@ uv run optimizemycosts estimate ./terraform --region eu-central-1 \
 
 `--pricing-source distributed --catalog-url <catalog-url>` da desteklenir;
 `--offline` için ilgili katalog verisi önbellekte bulunmalıdır. Paketli `public`
-katalog bu kullanım kademelerini içermez. Her adres kök modülde açık provider
-veya region, `for_each` ya da birden fazla instance içermeyen tek kaynak
+katalog bu kullanım kademelerini içermez. Her adres kök modülde bölgesi
+çözümlenebilen, `for_each` ya da birden fazla instance içermeyen tek kaynak
 olmalıdır. Yalnızca girilen alanlar fiyatlandırılır; eksik alanlar sıfır değil,
 bilinmeyendir:
 
@@ -217,12 +230,83 @@ bilinmeyendir:
   `protocol_type = "HTTP"` açık olmalıdır; REST/WebSocket API, transfer ve diğer
   ücretler hariçtir. Her çağrıyı bir birim varsaymayın; yük boyutunu hesaba
   katan faturalanabilir birim sayısını girin.
+- SQS: faturalanabilir Standard ve FIFO istek birimleri. `fifo_queue` açıkça
+  `true` veya `false` olmalıdır. FIFO kuyruklarında Standard tarifeli işlemler
+  de olabilir; bunları ayrı girin. Fair queue, transfer ve diğer ücretler hariçtir.
+- DynamoDB: On-Demand Standard tablo okuma ve yazma istek birimleri ve aylık
+  ortalama Standard depolama (GB-ay).
+  `billing_mode = "PAY_PER_REQUEST"` ve `table_class = "STANDARD"` açık olmalıdır.
+  İndeks depolamasını girilen miktara dahil edin; indeks throughput, replicated
+  write, backup ve diğer ücretler hariçtir. Ham istek sayısı değil,
+  faturalanabilir birimleri girin.
+- SNS: `fifo_topic = true` ile FIFO publish istekleri veya `fifo_topic = false`
+  ile Standard API istek birimleri. Yük boyutuna göre faturalanabilir birimleri
+  girin; teslim, filtreleme, arşiv ve diğer ücretler hariçtir.
+- Athena: `configuration { engine_version { selected_engine_version = "Athena engine version 3" } }`
+  tanımlı workgroup için SQL On-Demand faturalanabilir taranmış TB. Girilen miktar
+  sorgu başına minimumu ve yuvarlamayı içermelidir. Capacity reservation, Spark,
+  S3, Glue, Lambda ve diğer ücretler hariçtir; workgroup'un rezerve kapasite
+  kullanıp kullanmadığı çözümlenmez.
+- Athena Spark: `selected_engine_version = "PySpark engine version 3"` olan
+  workgroup için faturalanabilir DPU-saat; diğer ücretler hariçtir. Spark ürünü
+  Athena kataloğundaki her bölgede bulunmaz.
+- Kinesis Data Streams: `PROVISIONED` modu ve pozitif `shard_count` açıkça
+  belirtilmiş kaynak için standart shard-saat ve faturalanabilir put payload
+  birimleri. Gerçek aylık miktarları AWS yuvarlamalarıyla girin; retention,
+  enhanced fan-out, metrikler ve diğer ücretler hariçtir. On-demand modları
+  modellenmez.
 
-Her kaynak ilk kademeden bağımsız fiyatlandırılır; hesaptaki diğer kullanımların
-ortak kademelere etkisi, ücretsiz kullanım, indirimler, vergiler ve diğer
-ücretler dahil değildir. Sonuç fatura veya toplam kaynak maliyeti değil,
+Her kaynak ilk kademeden bağımsız fiyatlandırılır. Katalog kademeleri ücretsiz
+kullanım içerebilir; hesaptaki diğer kullanımların ortak kademelere etkisi,
+diğer ücretsiz haklar, indirimler, vergiler ve diğer ücretler dahil değildir.
+Sonuç fatura veya toplam kaynak maliyeti değil,
 `scenario` bileşenidir. Kullanım dosyası `scan-plan` için değil, yalnızca
 `estimate` için desteklenir.
+
+Diğer kaynak türleri için kullanım dosyasında ham katalog bileşenleri açıkça
+seçilebilir. Tek bileşen için:
+
+```json
+{
+  "aws_codebuild_project.example": {
+    "catalog_scenario": {
+      "offer_code": "CodeBuild",
+      "sku": "REPLACEWITHSKU",
+      "unit": "minutes",
+      "quantity": 100,
+      "tier_start": 0,
+      "period": "month"
+    }
+  }
+}
+```
+
+SKU ve birimi seçilen bölgede `catalog prices` sonucundaki ürünle değiştirin.
+Miktar açıkça girilen aylık kullanımdır; `tier_start` ilgili ortak kademelerde
+önceden kullanılan miktardır. Sıfır olsalar bile ikisi de bilinmelidir. Sonuç
+`manual-scenario` olur; Terraform eşleştirmesi doğrulanmaz. Ürünün kaynağa
+uygunluğunu, faturalama dönemini, ortak kullanımı, ücretsiz hakları ve diğer
+ücretleri kullanıcı kontrol etmelidir.
+
+Bir kaynakta birden fazla bileşen için `catalog_scenario` yerine aynı altı
+alanı içeren boş olmayan bir `catalog_scenarios` listesi kullanın:
+
+```json
+{
+  "aws_codebuild_project.example": {
+    "catalog_scenarios": [
+      {"offer_code": "CodeBuild", "sku": "REPLACEWITHSKU1", "unit": "minutes",
+       "quantity": 100, "tier_start": 0, "period": "month"},
+      {"offer_code": "CodeBuild", "sku": "REPLACEWITHSKU2", "unit": "minutes",
+       "quantity": 200, "tier_start": 0, "period": "month"}
+    ]
+  }
+}
+```
+
+Her bileşenin uygunluğu ve kademesi ayrıca kontrol edilmelidir; çakışma ve
+eksik ücretler otomatik doğrulanmaz. Toplam, yuvarlanmamış bileşenler
+toplandıktan sonra yuvarlanır. Diğer kaynak özellikleri ve modüller çözümlenmez.
 
 Projeyi desteklenen Terraform, Docker ve uygulama kodu bulguları için tarayın:
 
@@ -275,6 +359,15 @@ Bu tablo kısmi bir kapsam listesidir; tüm AWS kaynaklarının veya maliyet
 bileşenlerinin desteklendiği anlamına gelmez. Desteklenmeyen kaynaklar ayrıca
 bildirilir.
 
+`scan-plan` ECS tahmini için servisin görev tanımı ARN'sinin aynı plan ve
+bölgedeki değişen tek bir görev tanımıyla tam eşleşmesi, açık `FARGATE` launch
+type ve bilinen Linux CPU, bellek, mimari ve istenen görev sayısı gerekir.
+Öncesi ve sonrası ayrı eşleştirilir. Terraform'un ifade referansları seçilen
+ARN'yi tek başına kanıtlamaz; bu nedenle ARN'si bilinmeyen yeni görevler,
+değişmeyen görev tanımları, Fargate Spot, Windows ve bilinmeyen bölgeler veya
+değerler fiyatlandırılmaz. Tahmin, istenen görev sayısının ayda 730 saat
+çalıştığını varsayar ve diğer ücretleri içermez.
+
 ## AWS tekliflerini ihtiyaç oldukça inceleme
 
 Genel katalog, AWS hesabı veya API anahtarı olmadan güncel AWS public
@@ -296,17 +389,77 @@ döndürür; **aylık maliyet tahmini değildir**. Sonuçları `--sku`,
 örtüşmeyebilir ve her teklif her konumda yayınlanmayabilir. Bir teklifin
 bulunması, Terraform maliyet veya tavsiye modelinin de bulunduğu anlamına gelmez.
 
+Kullanıcının seçtiği SKU için `catalog estimate`, Terraform kaynağından bağımsız
+bir ham fiyat bileşenini hesaplayabilir:
+
+```bash
+uv run optimizemycosts catalog estimate CodeBuild --region us-east-1 \
+  --sku REPLACEWITHSKU --unit minutes --quantity 100 --tier-start 0
+```
+
+Bu, doğrulanmamış bir senaryodur; otomatik kaynak maliyet modeli değildir.
+Bölge, birim, miktar ve kademe başlangıcı açıkça girilmelidir. Yalnızca tek
+bölgesel ürün, tek koşulsuz On-Demand şartı ve aynı birimde kesintisiz USD
+kademeleri desteklenir; belirsiz veya uyumsuz şartlar hata üretir. Ücretsiz
+kademeler fiyat listesinde bulunabilir; uygulanabilirliği ve ortak kullanımı
+kullanıcı kontrol etmelidir. `--catalog-url` ve `--offline`, `catalog prices`
+ile aynı şekilde çalışır.
+
 `inventory`, kökteki `.tf` kaynaklarını veya `--plan` ile bir Terraform/
 Terragrunt plan JSON'undaki yönetilen kaynakları, modül adresleri dahil tarar.
 İsme dayalı adaylar **doğrulanmamıştır**; `--map aws_type=OfferCode` ile
 eşleştirme belirtilebilir. `related` eşleştirmeleri S3 bucket, Lambda function,
-CloudWatch log group ve OpenSearch domain kaynaklarını ilgili servis tekliflerine
-bağlar; kaynak bazlı maliyet modeli veya teklifin her fiyatının kaynağa
+CloudWatch log group, ECR repository, HTTP API, SQS queue, DynamoDB table, SNS
+topic ve OpenSearch domain kaynaklarını ilgili servis tekliflerine bağlar;
+tam bir kaynak maliyet modeli veya teklifin her fiyatının kaynağa
 uygulanabilir olduğunu göstermez. `--fetch` tek adaylı teklifleri açıkça indirir ve
 başarısız indirmeleri sıfır olmayan çıkış koduyla bildirir. HCL modül çağrıları,
 provider bölgeleri ve dinamik kaynak adetleri çözümlenmez; planlarda provider
 alias bölgeleri de çözümlenmez. Kaynak bölgesi bilinmediğinde seçilen bölge
 bir varsayımdır. Bilinmeyen veya değişen kaynak bölgeleri indirilmez.
+
+Mevcut Terraform sağlayıcı şemasından kaynak-teklif adaylarını keşfetmek ve
+mevcut kullanım kurallarını önbellekteki bölgelerde denetlemek için:
+
+```bash
+terraform providers schema -json > provider-schema.json
+uv run optimizemycosts catalog schema-candidates provider-schema.json
+uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --all-regions
+uv run optimizemycosts catalog audit-models --all-resources --region eu-central-1
+```
+
+İki `catalog` komutu çevrimdışıdır ve AWS indekslerinin önbellekte olmasını
+gerektirir; denetim ayrıca ilgili teklifleri de önbellekte arar. Sağlayıcı
+şemasını ayrıca üretmek için Terraform AWS sağlayıcısı kurulu olmalıdır; araç
+Terraform çalıştırmaz veya backend başlatmaz. Şemadaki adaylar isimden veya
+mevcut teklif eşleştirmelerinden türetilir, doğrulanmış model değildir. Denetim,
+kullanım hesaplamasının kullandığı **aynı** ürün filtrelerini, bölge özelliklerini,
+birimleri ve On-Demand kademelerini kontrol eder. Her kural/bölge için
+`compatible`, `incompatible` veya `unavailable` döndürür; uyumsuzluk, eksik
+veri veya katalog uyarısı varsa çıkış kodu sıfır değildir. Uyumluluk Terraform uygulamasını,
+kullanımı, toplam maliyeti veya tavsiye doğruluğunu kanıtlamaz; kural üretmez
+ve onaylamaz. Eski önbellek ve eksik ürünler raporlanır; AWS'de hizmetin mevcut
+olup olmadığını tek başına kanıtlamaz.
+
+Katalog ayrıca yenilendikten önceki ve sonraki denetimleri kaydedip çevrimdışı
+karşılaştırabilirsiniz:
+
+```bash
+uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --region eu-central-1 > before.json
+# İlgili kataloğu ayrıca yenileyip aynı seçimi tekrar denetleyin.
+uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --region eu-central-1 > after.json
+uv run optimizemycosts catalog compare-model-audits before.json after.json
+```
+
+Denetimin çıkış kodu sıfır olmasa da JSON yazılır. Karşılaştırma katalog
+filtrelerini, SKU, birim, geçerlilik tarihi ve fiyat kademelerini; eklenen,
+çıkarılan veya çözümlenemeyen sonuçları kontrol eder. Bunlarda değişiklik,
+çözümlenemeyen sonuç veya katalog uyarısı varsa inceleme ister ve sıfır olmayan
+kodla çıkar. Yalnızca katalog yayın tarihi değişiklikleri ayrıca raporlanır.
+İki dosya da güncel denetim şemasını kullanmalıdır; eski raporları yeniden
+üretin. Parmak izi Terraform kontrollerini veya tavsiye mantığını kapsamaz,
+dosyalar imzalı değildir; temiz karşılaştırma maliyet veya tavsiye doğruluğunu
+kanıtlamaz.
 
 Sıkıştırılmış SQLite kataloğu teklif/konum bazında
 `${XDG_CACHE_HOME:-~/.cache}/optimizemycosts/offer-catalog-v2/` altında

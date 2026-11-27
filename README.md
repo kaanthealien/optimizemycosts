@@ -162,18 +162,26 @@ components, for literal resources and counts. EKS standard-support cluster
 hours are shown as a scenario, not a determination of the cluster's current
 support status. Redshift provisioned single-AZ compute-node hours are partial;
 the node type, cluster type, `multi_az = false`, and multi-node count must be
-literal. Snapshot restores and explicit resource regions are not resolved.
+literal. Snapshot restores are not resolved.
 OpenSearch estimates only data-node hours when `instance_type` and
 `instance_count` are literal; dedicated main, warm and coordinator nodes,
 storage and extended support remain unpriced.
 RDS requires a literal supported engine, class, and `multi_az`;
 gp3 requires explicit baseline IOPS and throughput. An `aws_lb` must specify a literal `load_balancer_type`
 of `application` or `network`. Other AWS resources, dynamic
-counts, expressions, and explicit resource providers are reported as unknown;
+counts and unresolved expressions are reported as unknown;
 dedicated or unresolved EC2 tenancy, EC2 instance market options, and EKS
-Outposts clusters are also unknown. Module calls are not evaluated. The selected `--region` is an assumption, not
-a resolved provider region. Even priced resources are partial: storage,
+Outposts clusters are also unknown. Module calls are not evaluated. A literal
+resource `region` takes precedence over a literal root-module AWS provider
+region, including a named provider alias. If no default provider region is
+specified, `--region` is assumed; unresolved provider references or regions
+are not guessed. Each result includes `region_source` (`resource`, `provider`
+or `assumed`). Even priced resources are partial: storage,
 traffic, and other charges may be missing. It does not produce a total.
+For selected resources with no direct charge, `estimate` reports
+`no-direct-charge`, explains that related services can still incur charges,
+and includes a clickable AWS documentation reference. Unknown resources
+remain unknown.
 
 For explicit, standalone usage scenarios, create a JSON file such as
 `usage.json`, using addresses from the Terraform root module:
@@ -184,7 +192,14 @@ For explicit, standalone usage scenarios, create a JSON file such as
   "aws_lambda_function.worker": {"monthly_requests": 1000000, "monthly_duration_gb_seconds": 400000},
   "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 100, "stored_gb_month": 200},
   "aws_ecr_repository.images": {"active_storage_gb_month": 100},
-  "aws_apigatewayv2_api.http": {"monthly_http_request_units": 1000000}
+  "aws_apigatewayv2_api.http": {"monthly_http_request_units": 1000000},
+  "aws_sqs_queue.jobs": {"monthly_standard_request_units": 1000000},
+  "aws_dynamodb_table.data": {"monthly_read_request_units": 1000000, "monthly_write_request_units": 500000, "stored_gb_month": 50},
+  "aws_sns_topic.fifo": {"monthly_fifo_publish_requests": 1000000},
+  "aws_sns_topic.standard": {"monthly_standard_request_units": 1000000},
+  "aws_athena_workgroup.sql": {"monthly_on_demand_sql_billable_tb": 1.5},
+  "aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 100},
+  "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000}
 }
 ```
 
@@ -196,7 +211,7 @@ uv run optimizemycosts estimate ./terraform --region eu-central-1 \
 `--pricing-source distributed --catalog-url <catalog-url>` is also supported;
 `--offline` requires the relevant catalog data to be cached. The bundled
 `public` catalog does not contain these usage tiers. Each address must identify
-one root-module resource without an explicit provider or region, `for_each`, or
+one root-module resource with a resolvable region, without `for_each` or
 multiple instances. Only the supplied fields are priced; omitted fields remain
 unknown, not zero:
 
@@ -215,11 +230,82 @@ unknown, not zero:
   REST/WebSocket APIs, transfer and other charges are excluded. Enter billable
   units, accounting for request payload size, rather than assuming every call
   consumes one unit.
+- SQS: billable Standard and FIFO request units. Explicitly set `fifo_queue` to
+  `true` or `false`. FIFO queue actions can also incur Standard request charges;
+  enter these separately. Fair-queue, transfer and other charges are excluded.
+- DynamoDB: On-Demand Standard table read and write request units and average
+  Standard storage in GB-month. Set `billing_mode = "PAY_PER_REQUEST"` and
+  `table_class = "STANDARD"`. Include index storage in the supplied storage
+  quantity; index throughput, replicated writes, backups and other charges are
+  excluded. Enter billable units rather than raw request counts.
+- SNS: FIFO publish requests with `fifo_topic = true`, or Standard API request
+  units with `fifo_topic = false`. Enter billable units accounting for payload
+  size; delivery, filtering, archive and other charges are excluded.
+- Athena: SQL On-Demand billable scanned TB for a workgroup with
+  `configuration { engine_version { selected_engine_version = "Athena engine version 3" } }`.
+  The input must include per-query minimums and rounding. Capacity reservations,
+  Spark, S3, Glue, Lambda and other charges are excluded; whether a workgroup
+  uses reserved capacity cannot be resolved.
+- Athena Spark: billable DPU-hours for a workgroup with
+  `selected_engine_version = "PySpark engine version 3"`; other charges are
+  excluded. Spark products are not present in every Athena catalog region.
+- Kinesis Data Streams: standard shard-hours and billable put payload units for
+  a resource with explicit `PROVISIONED` mode and positive `shard_count`.
+  Enter actual monthly shard-hours and payload units, including AWS rounding;
+  retention, enhanced fan-out, metrics, and other charges are excluded.
+  On-demand modes are not modeled.
 
-Each resource starts independently at the first tier: shared account usage,
-free tier, discounts, taxes and other charges are not included. Results are
+Each resource starts independently at the first tier. Catalog tiers may
+include free allowances, but shared account usage and other free allowances,
+discounts, taxes and other charges are not included. Results are
 `scenario` components, not bills or complete resource costs. Usage files are
 supported only by `estimate`, not `scan-plan`.
+
+For other resource types, a usage file can instead provide explicit raw
+catalog components. For one component:
+
+```json
+{
+  "aws_codebuild_project.example": {
+    "catalog_scenario": {
+      "offer_code": "CodeBuild",
+      "sku": "REPLACEWITHSKU",
+      "unit": "minutes",
+      "quantity": 100,
+      "tier_start": 0,
+      "period": "month"
+    }
+  }
+}
+```
+
+Replace the SKU and unit with a product from `catalog prices` in the selected
+region. The quantity is the explicitly supplied monthly quantity; `tier_start`
+is the already consumed quantity in the relevant shared tiers. Both must be
+known, including when either is zero. This returns `manual-scenario`, not a
+validated Terraform mapping: the user must verify product applicability,
+billing period, aggregation, free allowances and all omitted charges.
+
+For multiple components on one resource, replace `catalog_scenario` with
+`catalog_scenarios`, a non-empty array of objects with the same six fields:
+
+```json
+{
+  "aws_codebuild_project.example": {
+    "catalog_scenarios": [
+      {"offer_code": "CodeBuild", "sku": "REPLACEWITHSKU1", "unit": "minutes",
+       "quantity": 100, "tier_start": 0, "period": "month"},
+      {"offer_code": "CodeBuild", "sku": "REPLACEWITHSKU2", "unit": "minutes",
+       "quantity": 200, "tier_start": 0, "period": "month"}
+    ]
+  }
+}
+```
+
+Each component must be independently verified and given its own tier start;
+overlap and completeness are not checked. The total is rounded only after
+summing the unrounded component prices. Other resource attributes and modules
+remain unresolved.
 
 Scan a project for supported Terraform, Docker, and application-code findings:
 
@@ -270,6 +356,15 @@ AWS credentials:
 This is a partial coverage list, not a claim that every AWS resource or cost
 dimension is supported. Unsupported resources are reported explicitly.
 
+For `scan-plan`, ECS estimates require the service's task-definition ARN to
+match exactly one changed task definition in the same plan and region, an
+explicit `FARGATE` launch type, and known Linux CPU, memory, architecture and
+desired count. Before and after are matched separately. Terraform's expression
+references alone do not prove the selected ARN, so newly created tasks with
+unknown ARNs, unchanged task definitions, Fargate Spot, Windows and unknown
+regions or values remain unpriced. The estimate assumes the desired count runs
+for 730 hours per month and excludes other charges.
+
 ## Explore AWS offers on demand
 
 The generic catalog discovers offer codes and locations from the current AWS
@@ -291,11 +386,27 @@ AWS offer codes are not necessarily service names, and not every offer has
 pricing in every location. Discovering an offer does not mean Terraform cost
 or recommendation models exist for it.
 
+For a manually selected SKU, `catalog estimate` can calculate one raw price
+component without a Terraform resource:
+
+```bash
+uv run optimizemycosts catalog estimate CodeBuild --region us-east-1 \
+  --sku REPLACEWITHSKU --unit minutes --quantity 100 --tier-start 0
+```
+
+This returns an unverified scenario, not a resource cost model. Explicit unit,
+quantity, tier start and region are required. Only a single matching regional
+product with one unconditional On-Demand term and contiguous USD tiers in
+one unit is supported; incompatible or ambiguous terms fail instead of
+guessing. Free tiers may be embedded in the price list, so users must check
+their applicability and shared usage. `--catalog-url` and `--offline` work as
+with `catalog prices`.
+
 `inventory` scans root `.tf` resources or, with `--plan`, managed resources in
 one Terraform/Terragrunt plan JSON, including module addresses. It reports
 name-based candidates as **unverified**. The `related` mappings associate S3
-buckets, Lambda functions, CloudWatch log groups, ECR repositories, HTTP APIs
-and OpenSearch domains with
+buckets, Lambda functions, CloudWatch log groups, ECR repositories, HTTP APIs,
+SQS queues, DynamoDB tables, SNS topics and OpenSearch domains with
 their service offers; they do not imply a complete resource-level cost model or that
 every offer price applies to the resource. `--map aws_type=OfferCode` overrides
 one mapping. `--fetch` explicitly downloads unique candidates and reports
@@ -303,6 +414,48 @@ individual failures with a nonzero exit code. HCL module calls, provider regions
 and dynamic resource counts are not resolved; plan provider aliases are not
 resolved either. The specified region is an assumption when no resource
 region is known. Unknown or changing resource regions are skipped.
+
+To discover resource-to-offer candidates from an existing Terraform provider
+schema and audit the existing usage rules across cached regions:
+
+```bash
+terraform providers schema -json > provider-schema.json
+uv run optimizemycosts catalog schema-candidates provider-schema.json
+uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --all-regions
+uv run optimizemycosts catalog audit-models --all-resources --region eu-central-1
+```
+
+Both `catalog` commands are offline and require cached AWS indexes; the audit
+also requires the relevant cached offers. Generating the provider schema
+separately requires an installed Terraform AWS provider; the tool does not run
+Terraform or initialize a backend. Schema candidates are name-based or existing
+offer mappings, not validated models. The audit checks the *same* product
+filters, regional attributes, units and On-Demand tiers used by the usage
+calculator. It returns `compatible`, `incompatible` or `unavailable` per rule
+and region and exits nonzero if any check is incompatible, unavailable or
+the catalog has warnings.
+Compatibility is not proof of Terraform applicability, usage, complete cost,
+or recommendation correctness, and does not promote or create rules. Stale
+cached data and missing products are reported; they do not prove AWS availability.
+
+Save audit snapshots before and after a separately refreshed catalog, then
+compare them offline:
+
+```bash
+uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --region eu-central-1 > before.json
+# Refresh the relevant catalog separately, then repeat the same audit selection.
+uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --region eu-central-1 > after.json
+uv run optimizemycosts catalog compare-model-audits before.json after.json
+```
+
+Audit JSON is written even when the audit exits nonzero. Comparison detects
+changed catalog rule filters, SKUs, units, effective dates and exact price
+tiers, as well as added/removed or unresolved results. It requires review and
+exits nonzero for these changes, unresolved results or catalog warnings.
+Publication-date-only updates are reported separately. Both snapshots must
+use the current audit schema; older reports must be regenerated. Fingerprints
+do not cover Terraform guards or recommendation logic, and snapshots are
+unsigned; a clean comparison is not proof of correct cost or advice.
 
 The compressed SQLite catalog is stored under
 `${XDG_CACHE_HOME:-~/.cache}/optimizemycosts/offer-catalog-v2/`, separately

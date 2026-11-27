@@ -17,10 +17,12 @@ from optimizemycosts.cli import app
 from optimizemycosts.pricing.catalog_oci import _export_oci_catalog
 from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
+from optimizemycosts.pricing.model_audit import audit_usage_models
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
-from optimizemycosts.pricing.usage import s3_standard_storage
+from optimizemycosts.pricing.usage import estimate_usage, s3_standard_storage
+from optimizemycosts.scanner.static_cost import estimate_root_module
 
 
 def _offer(service="AmazonEC2", region="eu-central-1", price="0.1"):
@@ -319,6 +321,102 @@ def test_estimate_fetches_only_required_service_and_offline_reports_missing(monk
     assert len(calls) == 1
 
 
+def test_static_estimate_resolves_resource_and_provider_regions_across_files(monkeypatch, tmp_path):
+    calls = []
+    prices = {"eu-west-1": "0.1", "us-west-2": "0.2", "us-east-1": "0.3"}
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        region = url.split("/")[-2]
+        calls.append(region)
+        yield _Response(_offer(region=region, price=prices[region]))
+
+    monkeypatch.setattr("optimizemycosts.pricing.regional.httpx.stream", stream)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "providers.tf").write_text("""
+        provider "aws" { region = "eu-west-1" }
+        provider "aws" { alias = "west" region = "us-west-2" }
+        provider "aws" { alias = "unknown" region = var.region }
+    """)
+    (source / "main.tf").write_text("""
+        resource "aws_instance" "default" { instance_type = "m7i.large" }
+        resource "aws_instance" "west" { instance_type = "m7i.large" provider = aws.west }
+        resource "aws_instance" "override" { instance_type = "m7i.large" provider = aws.west region = "us-east-1" }
+        resource "aws_instance" "dynamic" { instance_type = "m7i.large" region = var.region }
+        resource "aws_instance" "unknown" { instance_type = "m7i.large" provider = aws.unknown }
+        resource "aws_instance" "missing" { instance_type = "m7i.large" provider = aws.missing region = "us-east-1" }
+    """)
+    result = CliRunner().invoke(app, ["estimate", str(source), "--pricing-source", "aws-regional", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
+    for name, region, source_name, amount in (
+        ("default", "eu-west-1", "provider", 73.0),
+        ("west", "us-west-2", "provider", 146.0),
+        ("override", "us-east-1", "resource", 219.0),
+    ):
+        row = rows[f"aws_instance.{name}"]
+        assert (row["region"], row["region_source"], row["monthly_usd"]) == (region, source_name, amount)
+    for name in ("dynamic", "unknown", "missing"):
+        row = rows[f"aws_instance.{name}"]
+        assert row["region"] is None and row["status"] == "unknown" and row["monthly_usd"] is None
+    assert set(calls) == set(prices)
+    offline = CliRunner().invoke(app, ["estimate", str(source), "--pricing-source", "aws-regional", "--offline", "--json"])
+    assert offline.exit_code == 0, offline.output
+    assert len(calls) == 3
+
+
+def test_usage_scenarios_use_resolved_regions_and_reject_dynamic_region(tmp_path):
+    _create_usage_fixtures(tmp_path)
+    payload = json.loads((tmp_path / "AmazonSNS-usage.json").read_text())
+    requested_regions = []
+
+    class FixtureCatalog:
+        def prices(self, service, region, **kwargs):
+            assert service == "AmazonSNS"
+            assert kwargs["attributes"]["regionCode"] == region
+            requested_regions.append(region)
+            product = payload["products"]["sns-standard"].copy()
+            product["attributes"] = {**product["attributes"], "regionCode": region}
+            term = payload["terms"]["OnDemand"]["sns-standard"]
+            return {"products": [{"product": product, "terms": {"OnDemand": term}}],
+                    "next_offset": None, "publication_date": payload["publicationDate"], "warnings": []}
+
+    (tmp_path / "providers.tf").write_text('provider "aws" { alias = "west" region = "us-west-2" }')
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_sns_topic" "west" { fifo_topic = false provider = aws.west }
+        resource "aws_sns_topic" "override" { fifo_topic = false provider = aws.west region = "eu-west-1" }
+        resource "aws_sns_topic" "dynamic" { fifo_topic = false region = var.region }
+    """)
+    pricing = RegionalCatalogPricing(region="eu-central-1", cache_dir=tmp_path, offline=True)
+    usage = {"aws_sns_topic.west": {"monthly_standard_request_units": Decimal(150)},
+             "aws_sns_topic.override": {"monthly_standard_request_units": Decimal(150)}}
+    result = estimate_root_module(tmp_path, pricing, usage=usage, usage_catalog=FixtureCatalog())
+    rows = {row["address"]: row for row in result["resources"]}
+    assert (rows["aws_sns_topic.west"]["region"], rows["aws_sns_topic.west"]["monthly_usd"]) == ("us-west-2", 1.0)
+    assert (rows["aws_sns_topic.override"]["region"], rows["aws_sns_topic.override"]["monthly_usd"]) == ("eu-west-1", 1.0)
+    assert requested_regions == ["us-west-2", "eu-west-1"]
+    with pytest.raises(ValueError, match="region cannot be resolved"):
+        estimate_root_module(tmp_path, pricing, usage={"aws_sns_topic.dynamic": {"monthly_standard_request_units": Decimal(1)}},
+                             usage_catalog=FixtureCatalog())
+
+
+@pytest.mark.parametrize("providers", [
+    'provider "aws" { region = var.region }',
+    'provider "aws" { region = "eu-west-1" } provider "aws" { region = "us-east-1" }',
+])
+def test_unresolved_or_duplicate_default_provider_never_uses_assumed_region(tmp_path, providers):
+    (tmp_path / "main.tf").write_text(
+        providers + '\nresource "aws_instance" "data" { instance_type = "m7i.large" }'
+    )
+    pricing = RegionalCatalogPricing(region="eu-central-1", cache_dir=tmp_path, offline=True)
+    row = estimate_root_module(tmp_path, pricing)["resources"][0]
+    assert row["region"] is None
+    assert row["monthly_usd"] is None
+    assert "provider" in row["reason"].lower()
+
+
 def test_redshift_regional_offer_in_an_additional_region_and_offline_cache(monkeypatch, tmp_path):
     region = "eu-north-1"
     payload = json.loads(_offer(service="AmazonRedshift", region=region))
@@ -461,14 +559,14 @@ def _create_s3_fixture(tmp_path):
     raw.write_text(json.dumps({
         "offerCode": "AmazonS3", "version": "20260102000000",
         "publicationDate": "2026-01-02T00:00:00Z",
-        "products": {"s3-sku": {
-            "sku": "s3-sku", "productFamily": "Storage",
+        "products": {"S3SKU": {
+            "sku": "S3SKU", "productFamily": "Storage",
             "attributes": {
                 "regionCode": "eu-central-1", "storageClass": "General Purpose",
                 "volumeType": "Standard", "operation": "", "usagetype": "EUC1-TimedStorage-ByteHrs",
             },
         }},
-        "terms": {"OnDemand": {"s3-sku": {"term": {
+        "terms": {"OnDemand": {"S3SKU": {"term": {
             "effectiveDate": "2026-01-01T00:00:00Z", "termAttributes": {},
             "priceDimensions": {
                 "first": {"unit": "GB-Mo", "beginRange": "0", "endRange": "100",
@@ -509,6 +607,42 @@ def _create_usage_fixtures(tmp_path):
             ("http-api", "API Calls", {"description": "HTTP API Requests", "operation": "ApiGatewayHttpApi"},
              "ApiGatewayHttpRequest", "Requests", [("0", "100", "0.02"), ("100", "Inf", "0.01")]),
         ],
+        "AWSQueueService": [
+            ("sqs-standard", "API Request", {"group": "SQS-APIRequest-Tier1", "queueType": "Standard"},
+             "Requests-Tier1", "Requests", [("0", "100", "0.02"), ("100", "Inf", "0.01")]),
+            ("sqs-fifo", "API Request", {"group": "SQS-APIRequest-Tier1", "queueType": "FIFO (first-in, first-out)"},
+             "Requests-FIFO-Tier1", "Requests", [("0", "Inf", "0.03")]),
+        ],
+        "AmazonDynamoDB": [
+            ("ddb-read", "Amazon DynamoDB PayPerRequest Throughput",
+             {"group": "DDB-ReadUnits", "operation": "PayPerRequestThroughput"},
+             "ReadRequestUnits", "ReadRequestUnits", [("0", "Inf", "0.001")]),
+            ("ddb-write", "Amazon DynamoDB PayPerRequest Throughput",
+             {"group": "DDB-WriteUnits", "operation": "PayPerRequestThroughput"},
+             "WriteRequestUnits", "WriteRequestUnits", [("0", "Inf", "0.002")]),
+            ("ddb-storage", "Database Storage", {"volumeType": "Amazon DynamoDB - Indexed DataStore"},
+             "TimedStorage-ByteHrs", "GB-Mo", [("0", "25", "0"), ("25", "Inf", "0.25")]),
+        ],
+        "AmazonSNS": [
+            ("sns-fifo", None, {"group": "SNS-FIFO-Requests"},
+             "F-Request-Tier1", "Requests", [("0", "Inf", "0.04")]),
+            ("sns-standard", "API Request", {"group": "SNS-Requests-Tier1"},
+             "Requests-Tier1", "Requests", [("0", "100", "0"), ("100", "Inf", "0.02")]),
+        ],
+        "AmazonAthena": [
+            ("athena-sql", "Athena Queries",
+             {"description": "Charged for total data scanned per query with a minimum 10MB for each successful or cancelled queries"},
+             "DataScannedInTB", "Terabytes", [("0", "Inf", "5")]),
+            ("athena-spark", "Athena Spark",
+             {"operation": "Spark_Execution", "nodeType": "NA", "nodeSize": "1"},
+             "CodeExecutionInDPUHours", "DPU-Hour", [("0", "Inf", "0.35")]),
+        ],
+        "AmazonKinesis": [
+            ("kinesis-shard", "Kinesis Streams", {"group": "Provisioned shard hour", "operation": "shardHourStorage"},
+             "Storage-ShardHour", "ShardHour", [("0", "Inf", "0.015")]),
+            ("kinesis-put", "Kinesis Streams", {"group": "Payload Units", "operation": "PutRequest"},
+             "PutRequestPayloadUnits", "PutRequest", [("0", "Inf", "0.000000014")]),
+        ],
     }
     catalog = OfferCatalog(cache_dir=tmp_path / "producer")
     for service, products in services.items():
@@ -531,6 +665,31 @@ def _create_usage_fixtures(tmp_path):
         OfferCatalog._build_database(raw, target, service, "eu-central-1")
 
 
+def test_model_audit_checks_both_lambda_architectures(tmp_path):
+    _create_usage_fixtures(tmp_path)
+    payload = json.loads((tmp_path / "AWSLambda-usage.json").read_text())
+
+    class FixtureCatalog(OfferCatalog):
+        def prices(self, service, region, **kwargs):
+            assert service == "AWSLambda"
+            group = kwargs["attributes"]["group"]
+            matching = [product for product in payload["products"].values()
+                        if product["attributes"]["group"] == group]
+            assert len(matching) == 1
+            product = matching[0]
+            return {"products": [{"product": product, "terms": {
+                "OnDemand": payload["terms"]["OnDemand"][product["sku"]]
+            }}], "next_offset": None, "publication_date": payload["publicationDate"], "warnings": []}
+
+    catalog = FixtureCatalog(cache_dir=tmp_path, offline=True)
+    report = audit_usage_models(catalog, ["aws_lambda_function"], ["eu-central-1"])
+    assert report["counts"] == {"compatible": 4, "incompatible": 0, "unavailable": 0}
+    assert {(row["architecture"], row["sku"]) for row in report["results"]} == {
+        ("x86_64", "lambda-request-x86"), ("x86_64", "lambda-duration-x86"),
+        ("arm64", "lambda-request-arm"), ("arm64", "lambda-duration-arm"),
+    }
+
+
 def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path):
     _create_s3_fixture(tmp_path)
     _create_usage_fixtures(tmp_path)
@@ -550,6 +709,23 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
         resource "aws_cloudwatch_log_group" "logs" { log_group_class = "STANDARD" }
         resource "aws_ecr_repository" "repo" {}
         resource "aws_apigatewayv2_api" "api" { protocol_type = "HTTP" }
+        resource "aws_sqs_queue" "standard" { fifo_queue = false }
+        resource "aws_sqs_queue" "fifo" { fifo_queue = true }
+        resource "aws_dynamodb_table" "db" { billing_mode = "PAY_PER_REQUEST" table_class = "STANDARD" }
+        resource "aws_sns_topic" "fifo" { fifo_topic = true }
+        resource "aws_sns_topic" "standard" { fifo_topic = false }
+        resource "aws_athena_workgroup" "sql" {
+          configuration { engine_version { selected_engine_version = "Athena engine version 3" } }
+        }
+        resource "aws_athena_workgroup" "spark" {
+          configuration { engine_version { selected_engine_version = "PySpark engine version 3" } }
+        }
+        resource "aws_kinesis_stream" "provisioned" {
+          shard_count = 2
+          stream_mode_details { stream_mode = "PROVISIONED" }
+        }
+        resource "aws_other_resource" "manual" {}
+        resource "aws_other_resource" "multiple" {}
     """)
     usage = tmp_path / "usage.json"
     usage.write_text(json.dumps({
@@ -560,6 +736,25 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
         "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 10, "stored_gb_month": 20},
         "aws_ecr_repository.repo": {"active_storage_gb_month": 30},
         "aws_apigatewayv2_api.api": {"monthly_http_request_units": 150},
+        "aws_sqs_queue.standard": {"monthly_standard_request_units": 150},
+        "aws_sqs_queue.fifo": {"monthly_fifo_request_units": 100, "monthly_standard_request_units": 50},
+        "aws_dynamodb_table.db": {"monthly_read_request_units": 1000, "monthly_write_request_units": 500,
+                                  "stored_gb_month": 50},
+        "aws_sns_topic.fifo": {"monthly_fifo_publish_requests": 100},
+        "aws_sns_topic.standard": {"monthly_standard_request_units": 150},
+        "aws_athena_workgroup.sql": {"monthly_on_demand_sql_billable_tb": 1.5},
+        "aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 10},
+        "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000},
+        "aws_other_resource.manual": {"catalog_scenario": {
+            "offer_code": "AmazonS3", "sku": "S3SKU", "unit": "GB-Mo",
+            "quantity": 150, "tier_start": 90, "period": "month",
+        }},
+        "aws_other_resource.multiple": {"catalog_scenarios": [
+            {"offer_code": "AmazonS3", "sku": "S3SKU", "unit": "GB-Mo",
+             "quantity": 20, "tier_start": 90, "period": "month"},
+            {"offer_code": "AmazonS3", "sku": "S3SKU", "unit": "GB-Mo",
+             "quantity": 10, "tier_start": 110, "period": "month"},
+        ]},
     }))
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
     requests = []
@@ -574,19 +769,63 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
             "aws_lambda_function.arm": 1.0, "aws_lambda_function.small": 0.01,
             "aws_cloudwatch_log_group.logs": 6.6,
             "aws_ecr_repository.repo": 3.0, "aws_apigatewayv2_api.api": 2.5,
+            "aws_sqs_queue.standard": 2.5, "aws_sqs_queue.fifo": 4.0,
+            "aws_dynamodb_table.db": 8.25, "aws_sns_topic.fifo": 4.0,
+            "aws_sns_topic.standard": 1.0, "aws_athena_workgroup.sql": 7.5,
+            "aws_athena_workgroup.spark": 3.5,
+            "aws_kinesis_stream.provisioned": 21.91,
         }.items():
             assert rows[address]["status"] == "scenario"
             assert rows[address]["monthly_usd"] == expected
         assert rows["aws_lambda_function.unknown"]["monthly_usd"] is None
+        assert "Usage quantities are unknown" in rows["aws_lambda_function.unknown"]["reason"]
+        manual = rows["aws_other_resource.manual"]
+        assert manual["status"] == "manual-scenario" and manual["monthly_usd"] == 1.6
+        assert "applicability" in manual["reason"]
+        assert manual["catalog_pricing"]["sku"] == "S3SKU"
+        multiple = rows["aws_other_resource.multiple"]
+        assert multiple["status"] == "manual-scenario" and multiple["monthly_usd"] == 0.4
+        assert [component["tier_start"] for component in multiple["catalog_pricing"]["components"]] == ["90", "110"]
+        assert multiple["catalog_pricing"]["component_usd"] == "0.40"
         arm = rows["aws_lambda_function.arm"]["catalog_pricing"]["components"]
         assert set(arm) == {"monthly_duration_gb_seconds"}
         assert arm["monthly_duration_gb_seconds"]["sku"] == "lambda-duration-arm"
         assert rows["aws_apigatewayv2_api.api"]["catalog_pricing"]["components"]["monthly_http_request_units"]["tiers"][1]["quantity"] == "50"
-        assert len(requests) == 6
+        assert rows["aws_dynamodb_table.db"]["catalog_pricing"]["components"]["stored_gb_month"]["tiers"][0]["unit_price_usd"] == "0"
+        assert len(requests) == 11
         before = list(requests)
         offline = runner.invoke(app, [*args, "--offline"])
         assert offline.exit_code == 0, offline.output
         assert requests == before
+        generic = runner.invoke(app, [
+            "catalog", "estimate", "AmazonS3", "--region", "eu-central-1", "--sku", "S3SKU",
+            "--unit", "GB-Mo", "--quantity", "20", "--tier-start", "90",
+            "--catalog-url", url, "--offline",
+        ])
+        assert generic.exit_code == 0, generic.output
+        assert json.loads(generic.stdout)["component_usd_rounded"] == 0.3
+        assert requests == before
+
+
+@pytest.mark.parametrize(("field", "sku", "usage_type", "expected"), [
+    ("monthly_standard_request_units", "sqs-standard", "Requests-RBP", 2.5),
+    ("monthly_fifo_request_units", "sqs-fifo", "Requests-FIFO-RBP", 4.5),
+])
+def test_sqs_supports_us_east_regional_usage_types(tmp_path, field, sku, usage_type, expected):
+    _create_usage_fixtures(tmp_path)
+    raw = json.loads((tmp_path / "AWSQueueService-usage.json").read_text())
+    product = raw["products"][sku]
+    product["attributes"]["usagetype"] = usage_type
+    product["attributes"]["regionCode"] = "us-east-1"
+    data = {"products": [{"product": product, "terms": {"OnDemand": raw["terms"]["OnDemand"][sku]}}],
+            "next_offset": None, "publication_date": raw["publicationDate"], "warnings": []}
+
+    class FixtureCatalog:
+        def prices(self, *args, **kwargs):
+            return data
+
+    amount, _, _ = estimate_usage(FixtureCatalog(), "us-east-1", "aws_sqs_queue", {field: Decimal(150)})
+    assert amount == expected
 
 
 @pytest.mark.parametrize(("resource", "entry", "message"), [
@@ -599,6 +838,40 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
      {"monthly_http_request_units": 1}, "explicit HTTP"),
     ('resource "aws_ecr_repository" "data" {}', {"active_storage_gb_month": -1}, "must be between"),
     ('resource "aws_ecr_repository" "data" {}', {}, "requires only"),
+    ('resource "aws_sqs_queue" "data" {}', {"monthly_standard_request_units": 1}, "explicit boolean fifo_queue"),
+    ('resource "aws_sqs_queue" "data" { fifo_queue = false }', {"monthly_fifo_request_units": 1}, "require a FIFO queue"),
+    ('resource "aws_dynamodb_table" "data" { billing_mode = "PROVISIONED" table_class = "STANDARD" }',
+     {"monthly_read_request_units": 1}, "PAY_PER_REQUEST"),
+    ('resource "aws_sns_topic" "data" { fifo_topic = false }',
+     {"monthly_fifo_publish_requests": 1}, "FIFO publish requests require a FIFO topic"),
+    ('resource "aws_sns_topic" "data" { fifo_topic = true }',
+     {"monthly_standard_request_units": 1}, "Standard request units require a Standard topic"),
+    ('resource "aws_sns_topic" "data" {}',
+     {"monthly_standard_request_units": 1}, "explicit boolean fifo_topic"),
+    ('resource "aws_athena_workgroup" "data" {}',
+     {"monthly_on_demand_sql_billable_tb": 1}, "explicit Athena engine version 3"),
+    ('resource "aws_athena_workgroup" "data" { configuration { engine_version { selected_engine_version = "PySpark engine version 3" } } }',
+     {"monthly_on_demand_sql_billable_tb": 1}, "explicit Athena engine version 3"),
+    ('resource "aws_athena_workgroup" "data" { configuration { engine_version { selected_engine_version = var.engine } } }',
+     {"monthly_on_demand_sql_billable_tb": 1}, "explicit Athena engine version 3"),
+    ('resource "aws_athena_workgroup" "data" { configuration { engine_version { selected_engine_version = "Athena engine version 3" } } }',
+     {"monthly_spark_billable_dpu_hours": 1}, "explicit PySpark engine version 3"),
+    ('resource "aws_athena_workgroup" "data" { configuration { engine_version { selected_engine_version = "PySpark engine version 3" } } }',
+     {"monthly_on_demand_sql_billable_tb": 1, "monthly_spark_billable_dpu_hours": 1}, "one usage field"),
+    ('resource "aws_kinesis_stream" "data" { shard_count = 1 stream_mode_details { stream_mode = "ON_DEMAND" } }',
+     {"monthly_standard_shard_hours": 1}, "explicit PROVISIONED"),
+    ('resource "aws_kinesis_stream" "data" { shard_count = var.shards stream_mode_details { stream_mode = "PROVISIONED" } }',
+     {"monthly_standard_shard_hours": 1}, "positive shard_count"),
+    ('resource "aws_kinesis_stream" "data" { shard_count = 1 stream_mode_details { stream_mode = "PROVISIONED" } }',
+     {"monthly_put_payload_units": 0.5}, "must be an integer"),
+    ('resource "aws_other" "data" {}',
+     {"catalog_scenario": {"offer_code": "AmazonS3", "sku": "S3SKU", "unit": "GB-Mo",
+                           "quantity": 1, "tier_start": 0, "period": "day"}}, "period must be month"),
+    ('resource "aws_other" "data" {}',
+     {"catalog_scenario": {"offer_code": "AmazonS3", "sku": "S3SKU", "unit": "GB-Mo",
+                           "quantity": 1, "tier_start": True, "period": "month"}}, "non-negative number"),
+    ('resource "aws_other" "data" {}', {"catalog_scenarios": []}, "must be a non-empty list"),
+    ('resource "aws_other" "data" {}', {"catalog_scenarios": [None]}, "component 1: catalog_scenario requires"),
 ])
 def test_usage_rejects_ambiguous_or_invalid_scenarios(monkeypatch, tmp_path, resource, entry, message):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -651,7 +924,7 @@ def test_s3_usage_scenario_distributed_selective_and_offline(monkeypatch, tmp_pa
         rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
         assert rows["aws_s3_bucket.data"]["status"] == "scenario"
         assert rows["aws_s3_bucket.data"]["monthly_usd"] == 2.5
-        assert rows["aws_s3_bucket.data"]["catalog_pricing"]["sku"] == "s3-sku"
+        assert rows["aws_s3_bucket.data"]["catalog_pricing"]["sku"] == "S3SKU"
         assert [tier["quantity"] for tier in rows["aws_s3_bucket.data"]["catalog_pricing"]["tiers"]] == ["100", "50"]
         assert "shared account tiers" in rows["aws_s3_bucket.data"]["reason"]
         assert rows["aws_s3_bucket.unknown"]["monthly_usd"] is None

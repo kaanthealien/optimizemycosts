@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Protocol
@@ -23,11 +24,61 @@ _USAGE_FIELDS = {
     "aws_cloudwatch_log_group": {"standard_custom_ingested_gb", "stored_gb_month"},
     "aws_ecr_repository": {"active_storage_gb_month"},
     "aws_apigatewayv2_api": {"monthly_http_request_units"},
+    "aws_sqs_queue": {"monthly_standard_request_units", "monthly_fifo_request_units"},
+    "aws_dynamodb_table": {"monthly_read_request_units", "monthly_write_request_units", "stored_gb_month"},
+    "aws_sns_topic": {"monthly_fifo_publish_requests", "monthly_standard_request_units"},
+    "aws_athena_workgroup": {"monthly_on_demand_sql_billable_tb", "monthly_spark_billable_dpu_hours"},
+    "aws_kinesis_stream": {"monthly_standard_shard_hours", "monthly_put_payload_units"},
 }
-_INTEGER_FIELDS = {"monthly_requests", "monthly_http_request_units"}
+_INTEGER_FIELDS = {
+    "monthly_requests", "monthly_http_request_units", "monthly_standard_request_units",
+    "monthly_fifo_request_units", "monthly_read_request_units", "monthly_write_request_units",
+    "monthly_fifo_publish_requests",
+    "monthly_put_payload_units",
+}
 
 
-def load_usage(path: Path) -> dict[str, dict[str, Decimal]]:
+@dataclass(frozen=True)
+class ManualCatalogScenario:
+    offer_code: str
+    sku: str
+    unit: str
+    quantity: Decimal
+    tier_start: Decimal
+
+
+@dataclass(frozen=True)
+class ManualCatalogScenarios:
+    components: tuple[ManualCatalogScenario, ...]
+
+
+UsageSpec = dict[str, Decimal] | ManualCatalogScenario | ManualCatalogScenarios
+
+
+def _usage_number(value: object, label: str) -> Decimal:
+    if type(value) not in (int, Decimal):
+        raise ValueError(f"{label} must be a non-negative number.")
+    amount = Decimal(value)
+    if not amount.is_finite() or amount < 0 or amount > Decimal("1000000000000000"):
+        raise ValueError(f"{label} must be between 0 and 1e15.")
+    return amount
+
+
+def _manual_scenario(value: object, label: str) -> ManualCatalogScenario:
+    if not isinstance(value, dict) or set(value) != {"offer_code", "sku", "unit", "quantity", "tier_start", "period"}:
+        raise ValueError(f"{label}: catalog_scenario requires offer_code, sku, unit, quantity, tier_start and period.")
+    if any(not isinstance(value[key], str) or not value[key].strip() for key in ("offer_code", "sku", "unit")):
+        raise ValueError(f"{label}: offer_code, sku and unit must be non-empty strings.")
+    if value["period"] != "month":
+        raise ValueError(f"{label}: catalog_scenario period must be month.")
+    return ManualCatalogScenario(
+        offer_code=value["offer_code"], sku=value["sku"], unit=value["unit"],
+        quantity=_usage_number(value["quantity"], f"{label}: quantity"),
+        tier_start=_usage_number(value["tier_start"], f"{label}: tier_start"),
+    )
+
+
+def load_usage(path: Path) -> dict[str, UsageSpec]:
     def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
         for key, value in pairs:
@@ -42,21 +93,31 @@ def load_usage(path: Path) -> dict[str, dict[str, Decimal]]:
         raise ValueError(f"Could not read usage file: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError("Usage file must be a JSON object keyed by Terraform resource address.")
-    usage = {}
+    usage: dict[str, UsageSpec] = {}
     for address, entry in data.items():
         resource_type, separator, name = address.partition(".")
-        if not separator or resource_type not in _USAGE_FIELDS or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        if not separator or not re.fullmatch(r"aws_[a-z0-9_]+", resource_type) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
             raise ValueError(f"Unsupported usage address: {address}.")
+        if isinstance(entry, dict) and set(entry) == {"catalog_scenario"}:
+            usage[address] = _manual_scenario(entry["catalog_scenario"], address)
+            continue
+        if isinstance(entry, dict) and set(entry) == {"catalog_scenarios"}:
+            components = entry["catalog_scenarios"]
+            if not isinstance(components, list) or not components:
+                raise ValueError(f"{address}: catalog_scenarios must be a non-empty list.")
+            usage[address] = ManualCatalogScenarios(tuple(
+                _manual_scenario(component, f"{address}: component {index}")
+                for index, component in enumerate(components, start=1)
+            ))
+            continue
+        if resource_type not in _USAGE_FIELDS:
+            raise ValueError(f"Unsupported usage address: {address}; select an explicit catalog_scenario or catalog_scenarios.")
         allowed = _USAGE_FIELDS[resource_type]
         if not isinstance(entry, dict) or not entry or not set(entry) <= allowed:
             raise ValueError(f"{address} requires only these usage fields: {', '.join(sorted(allowed))}.")
         quantities = {}
         for field, value in entry.items():
-            if type(value) not in (int, Decimal):
-                raise ValueError(f"{address}: {field} must be a non-negative number.")
-            amount = Decimal(value)
-            if not amount.is_finite() or amount < 0 or amount > Decimal("1000000000000000"):
-                raise ValueError(f"{address}: {field} must be between 0 and 1e15.")
+            amount = _usage_number(value, f"{address}: {field}")
             if field in _INTEGER_FIELDS and amount != amount.to_integral_value():
                 raise ValueError(f"{address}: {field} must be an integer.")
             quantities[field] = amount
@@ -66,8 +127,8 @@ def load_usage(path: Path) -> dict[str, dict[str, Decimal]]:
 
 def _tiered_price(
     catalog: PriceCatalog, region: str, quantity: Decimal, *,
-    service: str, product_family: str, attributes: dict[str, str],
-    usage_suffix: str, units: tuple[str, ...],
+    service: str, product_family: str | None, attributes: dict[str, str],
+    usage_suffix: str | tuple[str, ...], units: tuple[str, ...],
 ) -> tuple[Decimal, dict[str, Any], list[str]]:
     result = catalog.prices(
         service, region, product_family=product_family,
@@ -84,11 +145,20 @@ def _tiered_price(
     ):
         raise ValueError(f"Invalid {service} product for {region}.")
     product = entry["product"]
-    attributes = product.get("attributes")
-    if not isinstance(attributes, dict) or not isinstance(product.get("sku"), str):
+    product_attributes = product.get("attributes")
+    if not isinstance(product_attributes, dict) or not isinstance(product.get("sku"), str):
         raise ValueError(f"Invalid {service} product attributes for {region}.")
-    usage_type = attributes.get("usagetype")
-    if not isinstance(usage_type, str) or not re.fullmatch(rf"(?:[A-Z0-9]+-)?{re.escape(usage_suffix)}", usage_type):
+    if (
+        product_attributes.get("regionCode") != region
+        or (product_family is not None and product.get("productFamily") != product_family)
+        or any(product_attributes.get(key) != value for key, value in attributes.items())
+    ):
+        raise ValueError(f"{service} product does not match the requested region or attributes.")
+    usage_type = product_attributes.get("usagetype")
+    suffixes = (usage_suffix,) if isinstance(usage_suffix, str) else usage_suffix
+    if not isinstance(usage_type, str) or not any(
+        re.fullmatch(rf"(?:[A-Z0-9]+-)?{re.escape(suffix)}", usage_type) for suffix in suffixes
+    ):
         raise ValueError(f"Unexpected {service} usage type for {region}.")
     terms = entry["terms"].get("OnDemand", {})
     if not isinstance(terms, dict) or len(terms) != 1:
@@ -99,6 +169,21 @@ def _tiered_price(
         or not isinstance(term.get("effectiveDate"), str) or not term["effectiveDate"]
     ):
         raise ValueError(f"Unsupported {service} term for {region}.")
+    total, unit, breakdown = _calculate_tiers(term, quantity, Decimal(0), units, service)
+    return total, {
+        "sku": product["sku"],
+        "unit": unit,
+        "quantity": float(quantity),
+        "effective_date": term["effectiveDate"],
+        "catalog_publication_date": result["publication_date"],
+        "tiers": breakdown,
+    }, result["warnings"]
+
+
+def _calculate_tiers(
+    term: dict[str, Any], quantity: Decimal, tier_start: Decimal,
+    units: tuple[str, ...], service: str,
+) -> tuple[Decimal, str, list[dict[str, str]]]:
     tiers = []
     unit = None
     try:
@@ -123,7 +208,7 @@ def _tiered_price(
         for begin, end, rate in tiers:
             if begin != previous:
                 raise ValueError(f"{service} price tiers have gaps or overlap.")
-            used = max(Decimal(0), min(quantity, end) - begin)
+            used = max(Decimal(0), min(tier_start + quantity, end) - max(tier_start, begin))
             total += used * rate
             breakdown.append({"begin": str(begin), "end": "Inf" if end.is_infinite() else str(end),
                               "unit_price_usd": str(rate), "quantity": str(used)})
@@ -132,23 +217,113 @@ def _tiered_price(
         raise ValueError(f"{service} price calculation exceeds supported precision.") from exc
     if not tiers or not previous.is_infinite():
         raise ValueError(f"{service} price tiers do not cover all usage.")
-    return total, {
-        "sku": product["sku"],
+    if not isinstance(unit, str):
+        raise ValueError(f"{service} price unit is invalid.")
+    return total, unit, breakdown
+
+
+def estimate_catalog_scenario(
+    catalog: PriceCatalog, service: str, region: str, sku: str,
+    quantity: Decimal, unit: str, tier_start: Decimal,
+) -> dict[str, Any]:
+    if not re.fullmatch(r"[A-Za-z0-9]{1,128}", sku):
+        raise ValueError("SKU must be an AWS product SKU.")
+    for label, value in (("quantity", quantity), ("tier start", tier_start)):
+        if not value.is_finite() or value < 0 or value > Decimal("1000000000000000"):
+            raise ValueError(f"{label} must be between 0 and 1e15.")
+    if not unit:
+        raise ValueError("An exact AWS price unit is required.")
+    result = catalog.prices(service, region, sku=sku, limit=2)
+    products = result["products"]
+    if len(products) != 1 or result["next_offset"] is not None:
+        raise ValueError(f"SKU {sku} was not found uniquely in {service}/{region}.")
+    entry = products[0]
+    if not isinstance(entry, dict) or not isinstance(entry.get("product"), dict) or not isinstance(entry.get("terms"), dict):
+        raise ValueError("Invalid catalog product.")
+    product = entry["product"]
+    attributes = product.get("attributes")
+    if product.get("sku") != sku or not isinstance(attributes, dict) or attributes.get("regionCode") != region:
+        raise ValueError("Product SKU or region does not match the requested scenario.")
+    terms = entry["terms"].get("OnDemand", {})
+    if not isinstance(terms, dict) or len(terms) != 1:
+        raise ValueError("Scenario requires exactly one On-Demand term.")
+    term = next(iter(terms.values()))
+    if (
+        not isinstance(term, dict) or term.get("termAttributes", {})
+        or not isinstance(term.get("effectiveDate"), str) or not term["effectiveDate"]
+    ):
+        raise ValueError("Unsupported On-Demand term.")
+    total, _, tiers = _calculate_tiers(term, quantity, tier_start, (unit,), service)
+    return {
+        "status": "manual-scenario",
+        "offer_code": service,
+        "region": region,
+        "sku": sku,
+        "product": product,
         "unit": unit,
-        "quantity": float(quantity),
+        "quantity": str(quantity),
+        "tier_start": str(tier_start),
+        "component_usd": str(total),
+        "component_usd_rounded": _rounded(total),
         "effective_date": term["effectiveDate"],
         "catalog_publication_date": result["publication_date"],
-        "tiers": breakdown,
-    }, result["warnings"]
+        "tiers": tiers,
+        "warnings": [
+            "Manual SKU scenario; Terraform applicability, billing period and account-wide usage are not verified.",
+            "Only the selected On-Demand price dimensions are included; other charges and discounts are excluded.",
+            "Catalog tiers can include free allowances; tier start must reflect the applicable shared usage.",
+            *result["warnings"],
+        ],
+    }
+
+
+def estimate_catalog_scenarios(
+    catalog: PriceCatalog, region: str, scenarios: ManualCatalogScenarios,
+) -> dict[str, Any]:
+    if not scenarios.components:
+        raise ValueError("At least one catalog scenario component is required.")
+    components = []
+    warnings = [
+        "Manual components may overlap; applicability, shared tiers and completeness are not verified."
+    ]
+    total = Decimal(0)
+    publication_dates = set()
+    for index, scenario in enumerate(scenarios.components, start=1):
+        try:
+            component = estimate_catalog_scenario(
+                catalog, scenario.offer_code, region, scenario.sku,
+                scenario.quantity, scenario.unit, scenario.tier_start,
+            )
+        except ValueError as exc:
+            raise ValueError(f"Catalog scenario component {index}: {exc}") from exc
+        component["period"] = "month"
+        total += Decimal(component["component_usd"])
+        publication_dates.add(component["catalog_publication_date"])
+        components.append(component)
+        for warning in component["warnings"]:
+            if warning not in warnings:
+                warnings.append(warning)
+    if len(publication_dates) > 1:
+        warnings.append("Components use different catalog publication dates; see each component.")
+    return {
+        "status": "manual-scenario",
+        "region": region,
+        "period": "month",
+        "components": components,
+        "component_usd": str(total),
+        "component_usd_rounded": _rounded(total),
+        "catalog_publication_date": next(iter(publication_dates)) if len(publication_dates) == 1 else None,
+        "warnings": warnings,
+    }
 
 
 def s3_standard_storage(
     catalog: PriceCatalog, region: str, quantity: Decimal
 ) -> tuple[float, dict[str, Any], list[str]]:
+    service, family, attributes, suffix, units = usage_component_rules("aws_s3_bucket")["standard_storage_gb_month"]
     total, quote, warnings = _tiered_price(
-        catalog, region, quantity, service="AmazonS3", product_family="Storage",
-        attributes={"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
-        usage_suffix="TimedStorage-ByteHrs", units=("GB-Mo",),
+        catalog, region, quantity, service=service, product_family=family,
+        attributes=attributes, usage_suffix=suffix, units=units,
     )
     return _rounded(total), quote, warnings
 
@@ -160,14 +335,17 @@ def _rounded(total: Decimal) -> float:
         raise ValueError("Usage price calculation exceeds supported precision.") from exc
 
 
-def estimate_usage(
-    catalog: PriceCatalog, region: str, resource_type: str,
-    quantities: dict[str, Decimal], *, architecture: str | None = None,
-) -> tuple[float, dict[str, Any], list[str]]:
+def usage_component_rules(
+    resource_type: str, *, architecture: str | None = None,
+) -> dict[str, tuple[str, str | None, dict[str, str], str | tuple[str, ...], tuple[str, ...]]]:
+    configs: dict[str, tuple[str, str | None, dict[str, str], str | tuple[str, ...], tuple[str, ...]]]
     if resource_type == "aws_s3_bucket":
-        return s3_standard_storage(catalog, region, quantities["standard_storage_gb_month"])
-    configs: dict[str, tuple[str, str, dict[str, str], str, tuple[str, ...]]]
-    if resource_type == "aws_lambda_function":
+        configs = {
+            "standard_storage_gb_month": ("AmazonS3", "Storage",
+                {"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
+                "TimedStorage-ByteHrs", ("GB-Mo",)),
+        }
+    elif resource_type == "aws_lambda_function":
         if architecture not in ("x86_64", "arm64"):
             raise ValueError("Lambda usage requires an explicit x86_64 or arm64 architecture.")
         arm = architecture == "arm64"
@@ -194,8 +372,70 @@ def estimate_usage(
         configs = {"monthly_http_request_units": ("AmazonApiGateway", "API Calls",
                    {"description": "HTTP API Requests", "operation": "ApiGatewayHttpApi"},
                    "ApiGatewayHttpRequest", ("Requests",))}
+    elif resource_type == "aws_sqs_queue":
+        configs = {
+            "monthly_standard_request_units": ("AWSQueueService", "API Request",
+                {"group": "SQS-APIRequest-Tier1", "queueType": "Standard", "operation": ""},
+                ("Requests-Tier1", "Requests-RBP"), ("Requests",)),
+            "monthly_fifo_request_units": ("AWSQueueService", "API Request",
+                {"group": "SQS-APIRequest-Tier1", "queueType": "FIFO (first-in, first-out)", "operation": ""},
+                ("Requests-FIFO-Tier1", "Requests-FIFO-RBP"), ("Requests",)),
+        }
+    elif resource_type == "aws_dynamodb_table":
+        configs = {
+            "monthly_read_request_units": ("AmazonDynamoDB", "Amazon DynamoDB PayPerRequest Throughput",
+                {"group": "DDB-ReadUnits", "operation": "PayPerRequestThroughput"},
+                "ReadRequestUnits", ("ReadRequestUnits",)),
+            "monthly_write_request_units": ("AmazonDynamoDB", "Amazon DynamoDB PayPerRequest Throughput",
+                {"group": "DDB-WriteUnits", "operation": "PayPerRequestThroughput"},
+                "WriteRequestUnits", ("WriteRequestUnits",)),
+            "stored_gb_month": ("AmazonDynamoDB", "Database Storage",
+                {"volumeType": "Amazon DynamoDB - Indexed DataStore", "operation": ""},
+                "TimedStorage-ByteHrs", ("GB-Mo",)),
+        }
+    elif resource_type == "aws_sns_topic":
+        configs = {
+            "monthly_fifo_publish_requests": ("AmazonSNS", None,
+                {"group": "SNS-FIFO-Requests", "operation": ""}, "F-Request-Tier1", ("Requests",)),
+            "monthly_standard_request_units": ("AmazonSNS", "API Request",
+                {"group": "SNS-Requests-Tier1", "operation": ""}, "Requests-Tier1", ("Requests",)),
+        }
+    elif resource_type == "aws_athena_workgroup":
+        configs = {
+            "monthly_on_demand_sql_billable_tb": ("AmazonAthena", "Athena Queries",
+                {"description": "Charged for total data scanned per query with a minimum 10MB for each successful or cancelled queries",
+                 "operation": ""}, "DataScannedInTB", ("Terabytes",)),
+            "monthly_spark_billable_dpu_hours": ("AmazonAthena", "Athena Spark",
+                {"operation": "Spark_Execution", "nodeType": "NA", "nodeSize": "1"},
+                "CodeExecutionInDPUHours", ("DPU-Hour",)),
+        }
+    elif resource_type == "aws_kinesis_stream":
+        configs = {
+            "monthly_standard_shard_hours": ("AmazonKinesis", "Kinesis Streams",
+                {"group": "Provisioned shard hour", "operation": "shardHourStorage"},
+                "Storage-ShardHour", ("ShardHour",)),
+            "monthly_put_payload_units": ("AmazonKinesis", "Kinesis Streams",
+                {"group": "Payload Units", "operation": "PutRequest"},
+                "PutRequestPayloadUnits", ("PutRequest",)),
+        }
     else:
         raise ValueError(f"Unsupported usage resource: {resource_type}.")
+    if set(configs) != _USAGE_FIELDS[resource_type]:
+        raise ValueError(f"Usage fields and component rules disagree for {resource_type}.")
+    return configs
+
+
+def usage_rule_resources() -> tuple[str, ...]:
+    return tuple(sorted(_USAGE_FIELDS))
+
+
+def estimate_usage(
+    catalog: PriceCatalog, region: str, resource_type: str,
+    quantities: dict[str, Decimal], *, architecture: str | None = None,
+) -> tuple[float, dict[str, Any], list[str]]:
+    configs = usage_component_rules(resource_type, architecture=architecture)
+    if resource_type == "aws_s3_bucket":
+        return s3_standard_storage(catalog, region, quantities["standard_storage_gb_month"])
 
     total = Decimal(0)
     components = {}
