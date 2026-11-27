@@ -233,6 +233,14 @@ class DistributedCatalog:
             raise OfferCatalogError(f"Distributed catalog does not contain {service}/{region}.")
         return entry
 
+    def regions(self, service: str) -> dict:
+        if not _CODE.fullmatch(service):
+            raise OfferCatalogError("Invalid service.")
+        regions = self.manifest()["offers"].get(service)
+        if regions is None:
+            raise OfferCatalogError(f"Distributed catalog does not contain service {service}.")
+        return {"regions": {region: {"regionCode": region} for region in regions}}
+
     def _download_shard(self, entry: dict, output) -> None:
         self._download(f"{self.base_url}/objects/{entry['sha256']}.sqlite3", output, entry["size"])
 
@@ -275,12 +283,13 @@ class DistributedCatalog:
     def prices(
         self, service: str, region: str, *, sku: str | None = None,
         product_family: str | None = None, attributes: dict[str, str] | None = None,
+        usage_suffix: str | tuple[str, ...] | None = None,
         limit: int = 20, offset: int = 0,
     ) -> dict:
         reader = _DistributedOfferReader(self)
         return reader.prices(
             service, region, sku=sku, product_family=product_family,
-            attributes=attributes, limit=limit, offset=offset,
+            attributes=attributes, usage_suffix=usage_suffix, limit=limit, offset=offset,
         )
 
 

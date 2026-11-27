@@ -240,6 +240,13 @@ class RegistryCatalog(DistributedCatalog):
         _validate_manifest({"schema_version": 1, "offers": {service: regions}})
         return regions
 
+    def regions(self, service: str) -> dict:
+        desc = self._index().get(service)
+        if desc is None:
+            raise OfferCatalogError(f"OCI catalog does not contain service {service}.")
+        regions = self._service_manifest(service, desc)
+        return {"regions": {region: {"regionCode": region} for region in regions}}
+
     def _entry(self, service: str, region: str) -> dict:
         desc = self._index().get(service)
         if desc is None:

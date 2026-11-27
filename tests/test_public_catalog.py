@@ -361,7 +361,8 @@ def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypat
         assert resources[address]["status"] == "unknown"
     assert resources["aws_instance.other_region"]["region"] == "us-west-2"
     assert resources["aws_instance.other_region"]["region_source"] == "resource"
-    assert payload["warnings"] == ["main.tf: module calls are not evaluated."]
+    assert resources["module.child"]["status"] == "unknown"
+    assert "source" in resources["module.child"]["reason"].lower()
     assert payload["catalog_publication_date"]
 
 
@@ -398,11 +399,11 @@ def test_static_estimate_rejects_empty_or_invalid_root(tmp_path):
     runner = CliRunner()
     empty = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
     assert empty.exit_code == 2
-    assert "No Terraform files found" in empty.output
+    assert "No Terraform files or Terragrunt units found" in empty.output
     (tmp_path / "broken.tf").write_text("resource {")
     invalid = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
     assert invalid.exit_code == 2
-    assert "Could not parse broken.tf" in invalid.output
+    assert "Could not parse" in invalid.output and "broken.tf" in invalid.output
 
 
 def test_static_estimate_prices_rds_and_ebs_only_with_known_inputs(monkeypatch, tmp_path):

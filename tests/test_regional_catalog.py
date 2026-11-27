@@ -1439,6 +1439,40 @@ def test_oci_registry_selective_estimate_and_offline(monkeypatch, tmp_path):
     assert "offline" in result.output.lower()
 
 
+@pytest.mark.parametrize("kind", ["oci", "http"])
+def test_batch_estimate_discovers_distributed_regions_and_reuses_cached_shard(monkeypatch, tmp_path, kind):
+    _create_s3_fixture(tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "producer"))
+    runner = CliRunner()
+    export, layout = tmp_path / "export", tmp_path / "oci"
+    assert runner.invoke(app, ["catalog", "export", str(export)]).exit_code == 0
+    if kind == "oci":
+        assert runner.invoke(app, ["catalog", "export-oci", str(export), str(layout)]).exit_code == 0
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "consumer"))
+    batch = tmp_path / "batch.json"
+    batch.write_text(json.dumps({"schema_version": 1, "scenarios": [{
+        "id": "storage", "offer_code": "AmazonS3", "regions": "all",
+        "product_family": "Storage",
+        "attributes": {"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
+        "usage_type_suffix": "TimedStorage-ByteHrs", "unit": "GB-Mo",
+        "quantity": 40, "tier_start": 90, "period": "month",
+    }]}))
+    requests = []
+    server = _serve_oci(layout, requests) if kind == "oci" else _serve_catalog(export, requests)
+    with server as url:
+        args = ["catalog", "batch-estimate", str(batch), "--catalog-url", url]
+        result = runner.invoke(app, [*args, "--fetch"])
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)
+        assert data["counts"] == {"estimated": 1, "unresolved": 0}
+        assert data["results"][0]["scenario"]["component_usd_rounded"] == 0.5
+        assert len(requests) == (3 if kind == "oci" else 2)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["results"][0]["scenario"]["sku"] == "S3SKU"
+    assert len(requests) == (3 if kind == "oci" else 2)
+
+
 def test_oci_registry_rejects_tampered_shard_and_never_falls_back(monkeypatch, tmp_path):
     layout, manifest = _oci_fixture(monkeypatch, tmp_path)
     ec2 = manifest["offers"]["AmazonEC2"]["eu-central-1"]["sha256"]

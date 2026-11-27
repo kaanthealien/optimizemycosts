@@ -564,6 +564,39 @@ class TerraformPlanScanner:
             plan_source_id = hashlib.sha256(
                 str(plan_file.resolve()).encode("utf-8")
             ).hexdigest()
+            ecs_tasks: dict[str, dict[tuple[str | None, str], list[dict]]] = {
+                "before": {}, "after": {},
+            }
+            for change in changes:
+                if (
+                    not isinstance(change, dict)
+                    or change.get("mode") != "managed"
+                    or change.get("type") != "aws_ecs_task_definition"
+                    or not isinstance(change.get("address"), str)
+                    or not isinstance(change.get("change"), dict)
+                ):
+                    continue
+                task_change = change["change"]
+                actions = task_change.get("actions")
+                if not isinstance(actions, list) or not (
+                    actions == ["no-op"] or any(a in {"create", "update", "delete"} for a in actions)
+                ):
+                    continue
+                address = change["address"]
+                task_meta = _ecs_task_metadata(
+                    task_change, address_regions.get(address) or self.region, plan_source_id
+                )
+                for side in ("before", "after"):
+                    arn = task_meta[f"{side}_ecs_arn"]
+                    region = task_meta[f"{side}_ecs_region"]
+                    if not isinstance(arn, str) or not arn:
+                        continue
+                    ecs_tasks[side].setdefault((region, arn), []).append({
+                        "address": address,
+                        "cpu_units": task_meta[f"{side}_ecs_cpu_units"],
+                        "memory_mib": task_meta[f"{side}_ecs_memory_mib"],
+                        "architecture": task_meta[f"{side}_ecs_architecture"],
+                    })
             for change in changes:
                 if not isinstance(change, dict) or change.get("mode") != "managed":
                     continue
@@ -608,42 +641,8 @@ class TerraformPlanScanner:
                         "documentation_url": documentation_url,
                     }
                     if resource_type == "aws_ecs_task_definition":
-                        before = change_data.get("before")
-                        after = change_data.get("after")
-                        unknown = change_data.get("after_unknown")
-                        before = before if isinstance(before, dict) else {}
-                        after = after if isinstance(after, dict) else {}
-                        unknown = unknown if isinstance(unknown, dict) else {}
                         resource_meta.update(
-                            {
-                                "plan_source_id": plan_source_id,
-                                "before_ecs_region": _ecs_region(before, resource_region),
-                                "after_ecs_region": (
-                                    None if _ecs_has_unknown(unknown.get("region"))
-                                    else _ecs_region(after, resource_region)
-                                ),
-                                "before_ecs_arn": before.get("arn"),
-                                "after_ecs_arn": (
-                                    None if _ecs_has_unknown(unknown.get("arn"))
-                                    else after.get("arn")
-                                ),
-                                "before_ecs_cpu_units": _ecs_cpu_units(before.get("cpu")),
-                                "after_ecs_cpu_units": (
-                                    None if _ecs_has_unknown(unknown.get("cpu"))
-                                    else _ecs_cpu_units(after.get("cpu"))
-                                ),
-                                "before_ecs_memory_mib": _ecs_memory_mib(before.get("memory")),
-                                "after_ecs_memory_mib": (
-                                    None if _ecs_has_unknown(unknown.get("memory"))
-                                    else _ecs_memory_mib(after.get("memory"))
-                                ),
-                                "before_ecs_architecture": _ecs_architecture(
-                                    before.get("runtime_platform")
-                                ),
-                                "after_ecs_architecture": _ecs_architecture(
-                                    after.get("runtime_platform")
-                                ) if not _ecs_has_unknown(unknown.get("runtime_platform")) else None,
-                            }
+                            _ecs_task_metadata(change_data, resource_region, plan_source_id)
                         )
                     findings.append(
                         Finding(
@@ -978,6 +977,36 @@ class TerraformPlanScanner:
                             or _ecs_has_unknown(unknown.get("capacity_provider_strategy"))
                         ):
                             cost_change.meta["after_ecs_launch_type"] = None
+                        for side in ("before", "after"):
+                            region = cost_change.meta[f"{side}_ecs_region"]
+                            arn = cost_change.meta[f"{side}_ecs_task_definition"]
+                            match = None
+                            if not cost_change.meta[f"{side}_exists"]:
+                                status = "resource-absent"
+                            elif not isinstance(arn, str) or not arn:
+                                status = "unknown-task-arn"
+                            elif not isinstance(region, str) or not region:
+                                status = "unknown-region"
+                            else:
+                                matches = ecs_tasks[side].get((region, arn), [])
+                                unknown_region = ecs_tasks[side].get((None, arn), [])
+                                if len(matches) > 1 or (matches and unknown_region):
+                                    status = "ambiguous"
+                                elif unknown_region:
+                                    status = "unknown-task-region"
+                                elif not matches:
+                                    status = "task-not-in-plan"
+                                else:
+                                    match = matches[0]
+                                    status = (
+                                        "matched"
+                                        if all(match[field] is not None for field in (
+                                            "cpu_units", "memory_mib", "architecture"
+                                        ))
+                                        else "matched-incomplete-task-values"
+                                    )
+                            cost_change.meta[f"{side}_ecs_task_match"] = match
+                            cost_change.meta[f"{side}_ecs_task_match_status"] = status
                     findings.append(cost_change)
                 if resource_type == "aws_instance":
                     inline_findings = self._inline_ebs_cost_changes(
@@ -1772,6 +1801,53 @@ def _ecs_region(values: dict, fallback: str) -> str | None:
     if region is None:
         return fallback
     return region.strip() if isinstance(region, str) and region.strip() else None
+
+
+def _ecs_task_metadata(change: dict, fallback_region: str, plan_source_id: str) -> dict:
+    before = change.get("before")
+    after = change.get("after")
+    unknown = change.get("after_unknown")
+    before = before if isinstance(before, dict) else {}
+    after = after if isinstance(after, dict) else {}
+    unknown = unknown if isinstance(unknown, dict) else {}
+    metadata = {
+        "plan_source_id": plan_source_id,
+        "before_ecs_region": _ecs_region(before, fallback_region),
+        "after_ecs_region": (
+            None if _ecs_has_unknown(unknown.get("region"))
+            else _ecs_region(after, fallback_region)
+        ),
+        "before_ecs_arn": before.get("arn"),
+        "after_ecs_arn": None if _ecs_has_unknown(unknown.get("arn")) else after.get("arn"),
+        "before_ecs_cpu_units": _ecs_cpu_units(before.get("cpu")),
+        "after_ecs_cpu_units": (
+            None if _ecs_has_unknown(unknown.get("cpu")) else _ecs_cpu_units(after.get("cpu"))
+        ),
+        "before_ecs_memory_mib": _ecs_memory_mib(before.get("memory")),
+        "after_ecs_memory_mib": (
+            None if _ecs_has_unknown(unknown.get("memory")) else _ecs_memory_mib(after.get("memory"))
+        ),
+        "before_ecs_architecture": _ecs_architecture(before.get("runtime_platform")),
+        "after_ecs_architecture": (
+            None if _ecs_has_unknown(unknown.get("runtime_platform"))
+            else _ecs_architecture(after.get("runtime_platform"))
+        ),
+    }
+    if change.get("actions") == ["no-op"]:
+        fields = {
+            "region": "region", "arn": "arn", "cpu_units": "cpu",
+            "memory_mib": "memory", "architecture": "runtime_platform",
+        }
+        inconsistent = any(
+            not _ecs_has_unknown(unknown.get(unknown_field))
+            and metadata[f"before_ecs_{field}"] != metadata[f"after_ecs_{field}"]
+            for field, unknown_field in fields.items()
+        )
+        if inconsistent:
+            for side in ("before", "after"):
+                for field in ("cpu_units", "memory_mib", "architecture"):
+                    metadata[f"{side}_ecs_{field}"] = None
+    return metadata
 
 
 def _ecs_architecture(runtime_platform: Any) -> str | None:

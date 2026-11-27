@@ -14,6 +14,7 @@ class PriceCatalog(Protocol):
     def prices(
         self, service: str, region: str, *, sku: str | None = None,
         product_family: str | None = None, attributes: dict[str, str] | None = None,
+        usage_suffix: str | tuple[str, ...] | None = None,
         limit: int = 20, offset: int = 0,
     ) -> dict[str, Any]: ...
 
@@ -52,7 +53,26 @@ class ManualCatalogScenarios:
     components: tuple[ManualCatalogScenario, ...]
 
 
-UsageSpec = dict[str, Decimal] | ManualCatalogScenario | ManualCatalogScenarios
+@dataclass(frozen=True)
+class ManualCatalogSelector:
+    offer_code: str
+    product_family: str | None
+    attributes: dict[str, str]
+    usage_type_suffix: str
+    unit: str
+    quantity: Decimal
+    tier_start: Decimal
+
+
+@dataclass(frozen=True)
+class ManualCatalogSelectors:
+    components: tuple[ManualCatalogSelector, ...]
+
+
+UsageSpec = (
+    dict[str, Decimal] | ManualCatalogScenario | ManualCatalogScenarios
+    | ManualCatalogSelector | ManualCatalogSelectors
+)
 
 
 def _usage_number(value: object, label: str) -> Decimal:
@@ -78,6 +98,39 @@ def _manual_scenario(value: object, label: str) -> ManualCatalogScenario:
     )
 
 
+def _manual_selector(value: object, label: str) -> ManualCatalogSelector:
+    keys = {
+        "offer_code", "product_family", "attributes", "usage_type_suffix",
+        "unit", "quantity", "tier_start", "period",
+    }
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ValueError(f"{label}: catalog selector requires exactly the documented fields.")
+    service, family, attributes = value["offer_code"], value["product_family"], value["attributes"]
+    if not isinstance(service, str) or not re.fullmatch(r"[A-Za-z0-9]{1,128}", service):
+        raise ValueError(f"{label}: invalid AWS offer code.")
+    if family is not None and (not isinstance(family, str) or not family.strip()):
+        raise ValueError(f"{label}: product_family must be a non-empty string or null.")
+    if (
+        not isinstance(attributes, dict)
+        or any(not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,127}", key)
+               or key == "regionCode" or not isinstance(item, str)
+               for key, item in attributes.items())
+        or (not attributes and family is None)
+    ):
+        raise ValueError(f"{label}: provide a product family or exact attributes; regionCode is automatic.")
+    if any(not isinstance(value[key], str) or not value[key].strip() for key in ("usage_type_suffix", "unit")):
+        raise ValueError(f"{label}: usage_type_suffix and unit must be non-empty strings.")
+    if len(value["usage_type_suffix"]) > 512:
+        raise ValueError(f"{label}: usage_type_suffix is too long.")
+    if value["period"] != "month":
+        raise ValueError(f"{label}: period must be month.")
+    return ManualCatalogSelector(
+        service, family, attributes, value["usage_type_suffix"], value["unit"],
+        _usage_number(value["quantity"], f"{label}: quantity"),
+        _usage_number(value["tier_start"], f"{label}: tier_start"),
+    )
+
+
 def load_usage(path: Path) -> dict[str, UsageSpec]:
     def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
@@ -95,9 +148,14 @@ def load_usage(path: Path) -> dict[str, UsageSpec]:
         raise ValueError("Usage file must be a JSON object keyed by Terraform resource address.")
     usage: dict[str, UsageSpec] = {}
     for address, entry in data.items():
-        resource_type, separator, name = address.partition(".")
-        if not separator or not re.fullmatch(r"aws_[a-z0-9_]+", resource_type) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        index = r'(?:\[(?:[0-9]+|"(?:[^"\\]|\\.)*")\])?'
+        match = re.fullmatch(
+            rf'(?:[^:]+::)?(?:module\.[A-Za-z0-9_-]+{index}\.)*'
+            rf'(aws_[a-z0-9_]+)\.[A-Za-z0-9_-]+{index}', address,
+        )
+        if match is None:
             raise ValueError(f"Unsupported usage address: {address}.")
+        resource_type = match.group(1)
         if isinstance(entry, dict) and set(entry) == {"catalog_scenario"}:
             usage[address] = _manual_scenario(entry["catalog_scenario"], address)
             continue
@@ -110,8 +168,20 @@ def load_usage(path: Path) -> dict[str, UsageSpec]:
                 for index, component in enumerate(components, start=1)
             ))
             continue
+        if isinstance(entry, dict) and set(entry) == {"catalog_selector"}:
+            usage[address] = _manual_selector(entry["catalog_selector"], address)
+            continue
+        if isinstance(entry, dict) and set(entry) == {"catalog_selectors"}:
+            components = entry["catalog_selectors"]
+            if not isinstance(components, list) or not components:
+                raise ValueError(f"{address}: catalog_selectors must be a non-empty list.")
+            usage[address] = ManualCatalogSelectors(tuple(
+                _manual_selector(component, f"{address}: component {index}")
+                for index, component in enumerate(components, start=1)
+            ))
+            continue
         if resource_type not in _USAGE_FIELDS:
-            raise ValueError(f"Unsupported usage address: {address}; select an explicit catalog_scenario or catalog_scenarios.")
+            raise ValueError(f"Unsupported usage address: {address}; select an explicit catalog scenario or selector.")
         allowed = _USAGE_FIELDS[resource_type]
         if not isinstance(entry, dict) or not entry or not set(entry) <= allowed:
             raise ValueError(f"{address} requires only these usage fields: {', '.join(sorted(allowed))}.")
@@ -133,7 +203,7 @@ def _tiered_price(
     result = catalog.prices(
         service, region, product_family=product_family,
         attributes={"regionCode": region, **attributes},
-        limit=2,
+        usage_suffix=usage_suffix, limit=2,
     )
     products = result["products"]
     if len(products) != 1 or result["next_offset"] is not None:
@@ -277,8 +347,38 @@ def estimate_catalog_scenario(
     }
 
 
+def estimate_catalog_selector(
+    catalog: PriceCatalog, region: str, selector: ManualCatalogSelector,
+) -> dict[str, Any]:
+    _, quote, selection_warnings = _tiered_price(
+        catalog, region, Decimal(0), service=selector.offer_code,
+        product_family=selector.product_family, attributes=selector.attributes,
+        usage_suffix=selector.usage_type_suffix, units=(selector.unit,),
+    )
+    estimate = estimate_catalog_scenario(
+        catalog, selector.offer_code, region, quote["sku"], selector.quantity,
+        selector.unit, selector.tier_start,
+    )
+    product = estimate["product"]
+    attributes = product["attributes"]
+    if (
+        (selector.product_family is not None and product.get("productFamily") != selector.product_family)
+        or any(attributes.get(key) != value for key, value in selector.attributes.items())
+        or not isinstance(attributes.get("usagetype"), str)
+        or not re.fullmatch(
+            rf"(?:[A-Z0-9]+-)?{re.escape(selector.usage_type_suffix)}",
+            attributes["usagetype"],
+        )
+    ):
+        raise ValueError("Selected product changed or does not match the scenario filters.")
+    estimate["period"] = "month"
+    estimate["warnings"] = list(dict.fromkeys([*estimate["warnings"], *selection_warnings]))
+    return estimate
+
+
 def estimate_catalog_scenarios(
-    catalog: PriceCatalog, region: str, scenarios: ManualCatalogScenarios,
+    catalog: PriceCatalog, region: str,
+    scenarios: ManualCatalogScenarios | ManualCatalogSelectors,
 ) -> dict[str, Any]:
     if not scenarios.components:
         raise ValueError("At least one catalog scenario component is required.")
@@ -290,9 +390,13 @@ def estimate_catalog_scenarios(
     publication_dates = set()
     for index, scenario in enumerate(scenarios.components, start=1):
         try:
-            component = estimate_catalog_scenario(
-                catalog, scenario.offer_code, region, scenario.sku,
-                scenario.quantity, scenario.unit, scenario.tier_start,
+            component = (
+                estimate_catalog_selector(catalog, region, scenario)
+                if isinstance(scenario, ManualCatalogSelector)
+                else estimate_catalog_scenario(
+                    catalog, scenario.offer_code, region, scenario.sku,
+                    scenario.quantity, scenario.unit, scenario.tier_start,
+                )
             )
         except ValueError as exc:
             raise ValueError(f"Catalog scenario component {index}: {exc}") from exc

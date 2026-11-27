@@ -21,6 +21,7 @@
   scenarios in static `estimate` ✅
 - Additional usage dimensions, shared account tiers and plan-based scenarios
 - Explicit multi-component raw-SKU scenarios for unmodeled Terraform resources ✅
+- Generic explicit product selectors and multi-service/location scenario batches ✅
 - Offline provider-schema candidate discovery and regional usage-rule catalog audit ✅
 - Offline audit snapshot comparison for price and catalog-filter drift ✅
 - Validated rule authoring and promotion of new candidate models
@@ -38,7 +39,8 @@
 - More real Terragrunt plan fixtures
 - Plan-secret and secret-redaction tests
 - Static root-module literal provider and resource region resolution ✅
-- Dynamic and module provider region resolution
+- Local module provider aliases and a conservative Terragrunt static subset ✅
+- Broader dynamic expression, Terragrunt dependency and remote module resolution
 - Performance tests for large plan directories
 
 ## Community

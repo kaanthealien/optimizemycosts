@@ -288,17 +288,16 @@ def _record_recommendation_pricing(
 
 def _fargate_service_plan_price(
     pricing: AWSPricing,
-    task: Finding | None,
-    side: str,
+    task: dict | None,
     count: int | None,
     launch_type: str | None,
     region: str | None,
 ) -> tuple[float | None, CatalogPrice | None, int | None]:
     if task is None or count is None or launch_type != "FARGATE" or region is None:
         return None, None, None
-    cpu = task.meta.get(f"{side}_ecs_cpu_units")
-    memory = task.meta.get(f"{side}_ecs_memory_mib")
-    architecture = task.meta.get(f"{side}_ecs_architecture")
+    cpu = task.get("cpu_units")
+    memory = task.get("memory_mib")
+    architecture = task.get("architecture")
     quote_method = getattr(pricing, "fargate_hourly_quote", None)
     if not cpu or not memory or not architecture or not callable(quote_method):
         return None, None, None
@@ -323,41 +322,18 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
             and f.resource_type == "aws_ecs_service"
             and f.meta.get("plan_change")
         ):
-            source_id = f.meta.get("plan_source_id")
-            candidates = [
-                candidate for candidate in findings
-                if source_id is not None
-                and candidate.resource_type == "aws_ecs_task_definition"
-                and candidate.meta.get("plan_source_id") == source_id
-            ]
             before_exists = f.meta["before_exists"]
             after_exists = f.meta["after_exists"]
             before_region = f.meta.get("before_ecs_region") if before_exists else None
             after_region = f.meta.get("after_ecs_region") if after_exists else None
-            before_reference = f.meta.get("before_ecs_task_definition")
-            after_reference = f.meta.get("after_ecs_task_definition")
-            before_tasks = [
-                candidate for candidate in candidates
-                if isinstance(before_reference, str)
-                and before_reference == candidate.meta.get("before_ecs_arn")
-                and before_region is not None
-                and before_region == candidate.meta.get("before_ecs_region")
-            ]
-            after_tasks = [
-                candidate for candidate in candidates
-                if isinstance(after_reference, str)
-                and after_reference == candidate.meta.get("after_ecs_arn")
-                and after_region is not None
-                and after_region == candidate.meta.get("after_ecs_region")
-            ]
             before_price, before_quote, before_quantity = _fargate_service_plan_price(
-                pricing, before_tasks[0] if len(before_tasks) == 1 else None,
-                "before", f.meta.get("before_ecs_desired_count"),
+                pricing, f.meta.get("before_ecs_task_match"),
+                f.meta.get("before_ecs_desired_count"),
                 f.meta.get("before_ecs_launch_type"), before_region,
             ) if before_exists else (0.0, None, None)
             after_price, after_quote, after_quantity = _fargate_service_plan_price(
-                pricing, after_tasks[0] if len(after_tasks) == 1 else None,
-                "after", f.meta.get("after_ecs_desired_count"),
+                pricing, f.meta.get("after_ecs_task_match"),
+                f.meta.get("after_ecs_desired_count"),
                 f.meta.get("after_ecs_launch_type"), after_region,
             ) if after_exists else (0.0, None, None)
 

@@ -350,6 +350,7 @@ class OfferCatalog:
         sku: str | None = None,
         product_family: str | None = None,
         attributes: dict[str, str] | None = None,
+        usage_suffix: str | tuple[str, ...] | None = None,
         limit: int = 20,
         offset: int = 0,
     ) -> dict[str, Any]:
@@ -368,6 +369,15 @@ class OfferCatalog:
                 raise OfferCatalogError(f"Invalid product attribute name: {key!r}.")
             conditions.append("json_extract(payload_json(payload), ?) = ?")
             params.extend((f"$.attributes.{key}", value))
+        patterns: tuple[re.Pattern[str], ...] = ()
+        if usage_suffix is not None:
+            suffixes = (usage_suffix,) if isinstance(usage_suffix, str) else usage_suffix
+            if not isinstance(suffixes, tuple) or not suffixes or any(
+                not isinstance(suffix, str) or not suffix or len(suffix) > 512 for suffix in suffixes
+            ):
+                raise OfferCatalogError("Invalid usage type suffix.")
+            patterns = tuple(re.compile(rf"(?:[A-Z0-9]+-)?{re.escape(suffix)}") for suffix in suffixes)
+            conditions.append("usage_type_match(json_extract(payload_json(payload), '$.attributes.usagetype')) = 1")
         path, metadata = self.fetch(service, region)
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         try:
@@ -376,6 +386,12 @@ class OfferCatalog:
                     "payload_json", 1, lambda value: zlib.decompress(value).decode("utf-8"),
                     deterministic=True,
                 )
+                if patterns:
+                    db.create_function(
+                        "usage_type_match", 1,
+                        lambda value: int(isinstance(value, str) and any(pattern.fullmatch(value) for pattern in patterns)),
+                        deterministic=True,
+                    )
                 rows = db.execute(
                     f"SELECT sku, payload FROM products{where} ORDER BY sku LIMIT ? OFFSET ?",
                     (*params, limit + 1, offset),

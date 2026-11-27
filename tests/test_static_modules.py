@@ -1,0 +1,499 @@
+import json
+
+import pytest
+from typer.testing import CliRunner
+
+from optimizemycosts.cli import app
+from optimizemycosts.pricing.aws import CatalogPrice
+from optimizemycosts.pricing.declarative import load_specs
+from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
+from optimizemycosts.pricing.usage import load_usage
+from optimizemycosts.scanner.static_cost import estimate_root_module
+
+
+class FixturePricing:
+    region = "eu-central-1"
+    source_name = "test catalog"
+    catalog_published_at = "2026-01-01"
+    pricing_checked_at = None
+
+    def available(self):
+        return True
+
+    def on_demand_hourly_quote(self, instance_type, region):
+        prices = {"t3.micro": 0.1, "t4g.micro": 0.08, "t3.small": 0.2}
+        amount = prices.get(instance_type)
+        if amount is None:
+            return None
+        return CatalogPrice(amount, "USD", "Hrs", "2026-01-01", "test", instance_type)
+
+
+def test_declarative_specs_use_resolved_attributes_and_resource_region(tmp_path):
+    class Catalog:
+        def prices(self, service, region, **kwargs):
+            assert (service, region) == ("ExampleService", "us-west-2")
+            assert kwargs["attributes"] == {"regionCode": region, "instanceType": "large"}
+            product = {
+                "sku": "sku", "productFamily": "Compute",
+                "attributes": {**kwargs["attributes"], "usagetype": "USW2-InstanceHours"},
+            }
+            term = {
+                "effectiveDate": "2026-01-01",
+                "priceDimensions": {"hour": {
+                    "unit": "Hrs", "beginRange": "0", "endRange": "Inf",
+                    "pricePerUnit": {"USD": "0.1"},
+                }},
+            }
+            return {
+                "products": [{"product": product, "terms": {"OnDemand": {"term": term}}}],
+                "next_offset": None, "publication_date": "2026-01-01", "warnings": [],
+            }
+
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { region = "us-west-2" }
+        resource "aws_example_service" "server" { instance_type = "large" count = 2 }
+        resource "aws_example_service" "unknown" { instance_type = var.size }
+    """)
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("""
+version: 1
+resources:
+  aws_example_service:
+    components:
+      - name: compute
+        service_code: ExampleService
+        product_family: Compute
+        filters:
+          instanceType: {attribute: instance_type}
+        usage_type_suffix: InstanceHours
+        unit: Hrs
+        quantity: {fixed: 730}
+""")
+    rows = {row["address"]: row for row in estimate_root_module(
+        tmp_path, FixturePricing(), specs=load_specs(spec), usage_catalog=Catalog(),
+    )["resources"]}
+    row = rows["aws_example_service.server"]
+    assert row["status"] == "manual-scenario"
+    assert row["monthly_usd"] == 146
+    assert row["catalog_pricing"]["components"]["compute"]["quantity"] == 1460
+    assert "not verified" in row["reason"]
+    assert rows["aws_example_service.unknown"]["monthly_usd"] is None
+    assert "not a resolved string" in rows["aws_example_service.unknown"]["reason"]
+
+
+def test_declarative_specs_reject_duplicate_keys_and_need_raw_catalog(tmp_path):
+    path = tmp_path / "spec.yaml"
+    path.write_text("version: 1\nversion: 1\nresources: {}\n")
+    with pytest.raises(ValueError, match="duplicate spec key"):
+        load_specs(path)
+    path.write_text("""
+version: 1
+resources:
+  aws_example_service:
+    components:
+      - name: compute
+        service_code: ExampleService
+        product_family: Compute
+        filters: {instanceType: large}
+        usage_type_suffix: InstanceHours
+        unit: Hrs
+        quantity: {fixed: 730}
+""")
+    (tmp_path / "main.tf").write_text('resource "aws_example_service" "server" {}')
+    with pytest.raises(ValueError, match="require a regional or distributed catalog"):
+        estimate_root_module(tmp_path, FixturePricing(), specs=load_specs(path))
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--specs-file", str(path)])
+    assert result.exit_code == 2
+    assert "requires --pricing-source" in result.output
+
+
+def test_declarative_specs_query_real_sqlite_shards_and_reject_ambiguous_products(tmp_path, monkeypatch):
+    shards = {}
+    for region, price, duplicate in (("eu-central-1", "0.10", False), ("us-west-2", "0.08", True)):
+        products = {}
+        terms = {}
+        for sku in (["sku1", "sku2"] if duplicate else ["sku1"]):
+            products[sku] = {
+                "sku": sku, "productFamily": "Compute",
+                "attributes": {"regionCode": region, "instanceType": "large", "usagetype": "InstanceHours"},
+            }
+            terms[sku] = {"term": {
+                "effectiveDate": "2026-01-01",
+                "priceDimensions": {"hour": {
+                    "unit": "Hrs", "beginRange": "0", "endRange": "Inf",
+                    "pricePerUnit": {"USD": price},
+                }},
+            }}
+        raw = tmp_path / f"{region}.json"
+        database = tmp_path / f"{region}.sqlite3"
+        raw.write_text(json.dumps({
+            "offerCode": "ExampleService", "publicationDate": "2026-01-01",
+            "products": products, "terms": {"OnDemand": terms},
+        }))
+        OfferCatalog._build_database(raw, database, "ExampleService", region)
+        shards[region] = database
+    catalog = OfferCatalog(cache_dir=tmp_path, offline=True)
+    def fetch(service, region):
+        if region not in shards:
+            raise OfferCatalogError(f"No catalog shard for {service}/{region}.")
+        return shards[region], {"publicationDate": "2026-01-01"}
+
+    monkeypatch.setattr(catalog, "fetch", fetch)
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("""
+version: 1
+resources:
+  aws_example_service:
+    components:
+      - name: compute
+        service_code: ExampleService
+        product_family: Compute
+        filters: {instanceType: {attribute: instance_type}}
+        usage_type_suffix: InstanceHours
+        unit: Hrs
+        quantity: {attribute: size}
+""")
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { region = "eu-central-1" }
+        provider "aws" { alias = "west" region = "us-west-2" }
+        provider "aws" { alias = "missing" region = "ap-south-1" }
+        resource "aws_example_service" "east" { instance_type = "large" size = 100 count = 2 }
+        resource "aws_example_service" "west" { provider = aws.west instance_type = "large" size = 100 }
+        resource "aws_example_service" "unknown" { instance_type = "large" size = var.size }
+        resource "aws_example_service" "missing" { provider = aws.missing instance_type = "large" size = 100 }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(
+        tmp_path, FixturePricing(), specs=load_specs(spec), usage_catalog=catalog,
+    )["resources"]}
+    assert rows["aws_example_service.east"]["monthly_usd"] == 20
+    assert rows["aws_example_service.west"]["monthly_usd"] is None
+    assert "exactly one" in rows["aws_example_service.west"]["reason"]
+    assert "quantity is not a resolved" in rows["aws_example_service.unknown"]["reason"]
+    assert "No catalog shard" in rows["aws_example_service.missing"]["reason"]
+
+
+def test_local_modules_resolve_inputs_defaults_and_provider_alias(tmp_path):
+    module = tmp_path / "modules" / "worker"
+    module.mkdir(parents=True)
+    (module / "main.tf").write_text("""
+        variable "instance_type" { default = "t3.small" }
+        resource "aws_instance" "worker" { instance_type = var.instance_type count = 2 }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { alias = "west" region = "us-west-2" }
+        module "worker" {
+          source = "./modules/worker"
+          instance_type = "t3.micro"
+          providers = { aws = aws.west }
+        }
+    """)
+    result = estimate_root_module(tmp_path, FixturePricing())
+    row = result["resources"][0]
+    assert row["address"] == "module.worker.aws_instance.worker"
+    assert (row["region"], row["monthly_usd"]) == ("us-west-2", 146.0)
+    assert row["recommendations"][0]["alternative_monthly_usd"] == 116.8
+    assert row["recommendations"][0]["catalog_pricing"]["quantity"] == 1460
+
+
+def test_gp2_recommendation_uses_regional_gp3_price_and_resource_count(tmp_path):
+    class StoragePricing(FixturePricing):
+        def ebs_storage_quote(self, volume_type, region):
+            assert region == "us-west-2"
+            amount = {"gp2": 0.10, "gp3": 0.08}.get(volume_type)
+            return CatalogPrice(amount, "USD", "GB-Mo", "2026-01-01", "test", volume_type)
+
+        def ebs_storage_monthly(self, volume_type, size, region, *, iops=None, throughput=None):
+            quote = self.ebs_storage_quote(volume_type, region)
+            return quote.amount * size
+
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { region = "us-west-2" }
+        resource "aws_ebs_volume" "data" { type = "gp2" size = 100 count = 2 }
+    """)
+    row = estimate_root_module(tmp_path, StoragePricing())["resources"][0]
+    assert row["monthly_usd"] == 20
+    recommendation = row["recommendations"][0]
+    assert recommendation["alternative"] == "gp3"
+    assert recommendation["alternative_monthly_usd"] == 16
+    assert recommendation["catalog_pricing"]["quantity"] == 200
+    assert "verify IOPS" in recommendation["limitations"]
+
+
+def test_gp2_recommendation_requires_cheaper_available_gp3_price(tmp_path):
+    class StoragePricing(FixturePricing):
+        gp3_amount = None
+
+        def ebs_storage_quote(self, volume_type, region):
+            amount = 0.10 if volume_type == "gp2" else self.gp3_amount
+            return None if amount is None else CatalogPrice(
+                amount, "USD", "GB-Mo", "2026-01-01", "test", volume_type
+            )
+
+        def ebs_storage_monthly(self, volume_type, size, region, *, iops=None, throughput=None):
+            quote = self.ebs_storage_quote(volume_type, region)
+            return None if quote is None else quote.amount * size
+
+    (tmp_path / "main.tf").write_text('resource "aws_ebs_volume" "data" { type = "gp2" size = 100 }')
+    pricing = StoragePricing()
+    for gp3_amount in (None, 0.10, 0.12):
+        pricing.gp3_amount = gp3_amount
+        row = estimate_root_module(tmp_path, pricing)["resources"][0]
+        assert row["monthly_usd"] == 10
+        assert "recommendations" not in row
+
+
+def test_terragrunt_units_resolve_local_sources_inherited_inputs_and_locals(tmp_path):
+    module = tmp_path / "modules" / "worker"
+    module.mkdir(parents=True)
+    (module / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        variable "region" { type = string }
+        provider "aws" { region = var.region }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "root.hcl").write_text('inputs = { region = "us-east-1" }')
+    for name, size in (("app", "t3.micro"), ("jobs", "t3.small")):
+        unit = live / name
+        unit.mkdir()
+        (unit / "terragrunt.hcl").write_text(f"""
+            include "root" {{ path = find_in_parent_folders("root.hcl") }}
+            terraform {{ source = "../../modules/worker" }}
+            locals {{ selected = "{size}" }}
+            inputs = {{ instance_type = local.selected }}
+        """)
+    result = estimate_root_module(live, FixturePricing())
+    rows = {r["address"]: r for r in result["resources"]}
+    assert rows["app::aws_instance.worker"]["monthly_usd"] == 73.0
+    assert rows["jobs::aws_instance.worker"]["monthly_usd"] == 146.0
+    assert all(row["region"] == "us-east-1" for row in rows.values())
+
+
+def test_unresolved_module_input_and_remote_source_are_never_guessed(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "instance_type" { default = "t3.micro" }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        module "local" { source = "./module" instance_type = var.unknown }
+        module "remote" { source = "git::https://example.invalid/module.git" }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["module.local.aws_instance.worker"]["monthly_usd"] is None
+    assert rows["module.remote"]["monthly_usd"] is None
+    assert "source" in rows["module.remote"]["reason"].lower()
+
+
+def test_terragrunt_static_estimate_cli_uses_no_subprocess_or_cloud(monkeypatch, tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    (unit / "terragrunt.hcl").write_text("""
+        terraform { source = "../module" }
+        inputs = { instance_type = "t3.micro" }
+    """)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Static analysis must not execute Terraform or access the network")
+
+    monkeypatch.setattr("subprocess.run", unexpected)
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected)
+    result = CliRunner().invoke(app, ["estimate", str(unit), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["resources"][0]["monthly_usd"] is not None
+    terminal = CliRunner().invoke(app, ["estimate", str(unit), "--offline"])
+    assert terminal.exit_code == 0, terminal.output
+    assert "Alternative t4g.micro" in terminal.output
+
+
+def test_module_and_resource_for_each_keep_distinct_addresses_and_inputs(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        resource "aws_instance" "worker" {
+          for_each = { primary = var.instance_type, other = "t3.small" }
+          instance_type = each.value
+        }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        module "workers" {
+          source = "./module"
+          for_each = { app = "t3.micro", jobs = "t3.small" }
+          instance_type = each.value
+        }
+        module "copies" {
+          source = "./module"
+          count = 2
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows['module.workers["app"].aws_instance.worker["primary"]']["monthly_usd"] == 73.0
+    assert rows['module.workers["jobs"].aws_instance.worker["primary"]']["monthly_usd"] == 146.0
+    assert rows['module.copies[1].aws_instance.worker["other"]']["monthly_usd"] == 146.0
+    assert len(rows) == 8
+    usage_file = tmp_path / "usage.json"
+    address = 'unit::module.workers["app"].aws_s3_bucket.data["primary"]'
+    usage_file.write_text(json.dumps({address: {"standard_storage_gb_month": 3}}))
+    assert address in load_usage(usage_file)
+
+
+def test_tfvars_lexical_precedence_across_json_and_hcl(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        variable "instance_type" { default = "t3.small" }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    (tmp_path / "a.auto.tfvars.json").write_text('{"instance_type":"t3.small"}')
+    (tmp_path / "z.auto.tfvars").write_text('instance_type = "t3.micro"')
+    row = estimate_root_module(tmp_path, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] == 73.0
+
+
+def test_legacy_terragrunt_include_and_unresolved_provider(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "region" { type = string }
+        provider "aws" { region = var.region }
+        resource "aws_instance" "worker" { instance_type = "t3.micro" }
+    """)
+    (tmp_path / "root.hcl").write_text('inputs = { region = "us-west-2" }')
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    unit_file = unit / "terragrunt.hcl"
+    unit_file.write_text("""
+        include { path = find_in_parent_folders("root.hcl") }
+        terraform { source = "../module" }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["region"] == "us-west-2"
+    unit_file.write_text("""
+        include { path = find_in_parent_folders("missing.hcl") }
+        terraform { source = "../module" }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None
+    assert "include" in row["reason"].lower()
+
+
+def test_generated_file_collision_and_override_are_not_priced(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text('resource "aws_instance" "worker" { instance_type = "t3.micro" }')
+    (module / "provider.tf").write_text('provider "aws" { region = "us-west-2" }')
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    (unit / "terragrunt.hcl").write_text("""
+        terraform { source = "../module" }
+        generate "provider" {
+          path = "provider.tf"
+          if_exists = "overwrite"
+          contents = <<EOF
+provider "aws" { region = "us-east-1" }
+EOF
+        }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None
+    assert "collide" in row["reason"]
+    (module / "override.tf").write_text('provider "aws" { region = "us-east-1" }')
+    row = estimate_root_module(module, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None
+    assert "override" in row["reason"]
+
+
+def test_unresolved_for_each_and_module_provider_do_not_guess(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text('resource "aws_instance" "worker" { instance_type = "t3.micro" }')
+    (tmp_path / "main.tf").write_text("""
+        module "worker" { source = "./module" providers = { aws = aws.missing } }
+        resource "aws_instance" "dynamic" { for_each = var.unknown instance_type = "t3.micro" }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["module.worker.aws_instance.worker"]["monthly_usd"] is None
+    assert rows["aws_instance.dynamic"]["monthly_usd"] is None
+
+
+def test_generated_provider_and_nested_units_are_resolved(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text('resource "aws_instance" "worker" { instance_type = "t3.micro" }')
+    (tmp_path / "main.tf").write_text('resource "aws_instance" "root" { instance_type = "t3.small" }')
+    unit = tmp_path / "live" / "app"
+    unit.mkdir(parents=True)
+    (unit / "terragrunt.hcl").write_text("""
+        terraform { source = "../../module" }
+        generate "provider" {
+          path = "provider.tf"
+          if_exists = "overwrite_terragrunt"
+          contents = <<EOF
+provider "aws" { region = "us-east-1" }
+EOF
+        }
+    """)
+    result = estimate_root_module(tmp_path, FixturePricing())
+    rows = {r["address"]: r for r in result["resources"]}
+    assert rows["aws_instance.root"]["region"] == "eu-central-1"
+    assert rows["live/app::aws_instance.worker"]["region"] == "us-east-1"
+    assert rows["live/app::aws_instance.worker"]["monthly_usd"] == 73.0
+    assert result["warnings"]
+
+
+def test_alternative_requires_cheaper_usd_hourly_catalog_quote(tmp_path):
+    (tmp_path / "main.tf").write_text('resource "aws_instance" "worker" { instance_type = "t3.micro" }')
+
+    class OtherQuote(FixturePricing):
+        def on_demand_hourly_quote(self, instance_type, region):
+            if instance_type == "t4g.micro":
+                return CatalogPrice(0.08, "EUR", "Hrs", "2026-01-01", "test", instance_type)
+            return super().on_demand_hourly_quote(instance_type, region)
+
+    row = estimate_root_module(tmp_path, OtherQuote())["resources"][0]
+    assert row["monthly_usd"] == 73.0
+    assert "recommendations" not in row
+
+    class MoreExpensive(FixturePricing):
+        def on_demand_hourly_quote(self, instance_type, region):
+            if instance_type == "t4g.micro":
+                return CatalogPrice(0.2, "USD", "Hrs", "2026-01-01", "test", instance_type)
+            return super().on_demand_hourly_quote(instance_type, region)
+
+    row = estimate_root_module(tmp_path, MoreExpensive())["resources"][0]
+    assert "recommendations" not in row
+
+
+def test_cyclic_modules_are_unknown(tmp_path):
+    (tmp_path / "main.tf").write_text('module "loop" { source = "./child" }')
+    child = tmp_path / "child"
+    child.mkdir()
+    (child / "main.tf").write_text('module "loop" { source = "../" }')
+    row = estimate_root_module(tmp_path, FixturePricing())["resources"][0]
+    assert row["address"] == "module.loop.module.loop"
+    assert row["monthly_usd"] is None
+    assert "cycle" in row["reason"].lower()
+
+
+def test_terragrunt_unit_local_tfvars_are_not_silently_ignored(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "instance_type" { default = "t3.micro" }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    (unit / "terragrunt.hcl").write_text('terraform { source = "../module" }')
+    (unit / "terraform.tfvars").write_text('instance_type = "t3.small"')
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None
+    assert "unit-local" in row["reason"]

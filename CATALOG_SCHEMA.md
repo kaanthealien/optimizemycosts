@@ -63,6 +63,13 @@ For explicitly selected SKUs, `catalog estimate` and an opt-in
 more regional raw On-Demand components. They require a supplied tier start
 and quantity for each component, reject ambiguous terms and do not establish
 Terraform applicability, non-overlap or complete cost coverage.
+Explicit `catalog_selector` and `catalog_selectors` usage entries can select
+unique regional products by offer, product family, exact attributes and usage
+type instead of a region-specific SKU. `catalog batch-estimate` applies the same
+selectors to multiple services and catalog locations. Both remain manual
+scenarios: resource applicability, usage, shared tiers and complete charges
+are not inferred. Batch lookup is offline unless `--fetch` is specified; `"all"`
+selects only locations listed by the chosen catalog.
 `catalog audit-models` checks the same usage-component filters and tier parser
 against cached offer/location data, entirely offline. Its compatibility results
 do not establish Terraform applicability, complete costs or recommendation
