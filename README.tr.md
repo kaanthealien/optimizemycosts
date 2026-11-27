@@ -236,8 +236,22 @@ o kaynak türünün yerleşik statik tahminini geçersiz kılar ve sonuç
 `manual-scenario` olarak gösterilir: uygulanabilirlik, bileşen çakışmaları,
 hesap genelindeki kademeler ve diğer ücretler doğrulanmaz. Kademe hesabı
 paylaşılan kullanımın sıfır olduğu varsayımıyla başlar. Bu kurallar Python
-çalıştırmaz, Terraform plan değişikliklerini çözmez, otomatik fiyat modeli
-keşfetmez ve tüm AWS servisleri ve bölgeleri için kapsam sağlamaz.
+çalıştırmaz, otomatik fiyat modeli keşfetmez ve tüm AWS servisleri ve
+bölgeleri için kapsam sağlamaz.
+
+Aynı dosya `scan-plan --specs-file kurallar.yaml --pricing-source aws-regional`
+(veya `distributed`) ile de kullanılabilir. Eşleşen kaynak değişikliklerinde
+kullanıcı senaryosu yerleşik plan modelinin yerine geçer ve önceki/sonraki
+bileşenleri karşılaştırır. Gerekli bilinmeyen veya hassas değerler ve
+çözümlenemeyen provider bölgeleri bilinmeyen kalır. Kullanıcı senaryoları
+`--fail-on-cost-increase` hesabına katılmaz.
+
+Statik tahminlerde `--compare-region us-west-2` seçeneğini tekrarlayarak
+desteklenen fiyat bileşenlerini veya açık kullanım senaryolarını başka
+bölgelerle karşılaştırabilirsiniz. Her karşılaştırma aynı miktarları kullanır;
+eksik veya belirsiz fiyatlar bilinmeyen olarak gösterilir. Bunlar kısmi fiyat
+karşılaştırmalarıdır, taşıma önerisi değildir: göç, veri transferi, gecikme,
+uyumluluk ve diğer ücretler değerlendirilmez.
 
 Açık kullanım girdili bağımsız senaryolar için tahminde görülen, varsa modül
 ve Terragrunt unit öneklerini de içeren adreslerle `usage.json` oluşturun:

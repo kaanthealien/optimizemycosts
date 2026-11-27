@@ -235,8 +235,22 @@ scenario takes precedence. User rules override built-in static estimates for
 their resource type and are labeled `manual-scenario`: applicability,
 component overlap, account-wide tiers and all other charges are not verified.
 Tier calculations start at zero shared usage. These rules do not execute Python,
-resolve Terraform plan changes, automatically discover pricing models, or
-provide coverage for all AWS services and locations.
+automatically discover pricing models, or provide coverage for all AWS services
+and locations.
+
+The same file can be used with `scan-plan --specs-file rules.yaml
+--pricing-source aws-regional` (or `distributed`). For matching resource
+changes, user-defined scenarios replace the built-in plan model and compare
+the before/after components. Required unknown or sensitive values and
+unresolved provider regions remain unknown. User-defined scenarios do not
+contribute to `--fail-on-cost-increase`.
+
+For static estimates, repeat `--compare-region us-west-2` to compare supported
+priced components or explicit usage scenarios in additional regions. Each
+comparison preserves the same quantities and reports missing or ambiguous
+prices as unknown. Results are partial price comparisons, not relocation
+recommendations: migration, data transfer, latency, compliance and other
+charges are not evaluated.
 
 For explicit, standalone usage scenarios, create a JSON file such as
 `usage.json`, using the exact addresses in the estimate, including module and

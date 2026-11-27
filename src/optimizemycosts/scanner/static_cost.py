@@ -19,6 +19,104 @@ from optimizemycosts.scanner.terraform import TerraformPlanScanner, TerraformSca
 
 
 _INSTANCE_TYPE = re.compile(r"^[a-z0-9]+\.[a-z0-9]+$")
+_REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$")
+
+
+def _region_comparisons(
+    row: dict, resource_type: str, attributes: dict, count: int,
+    regions: tuple[str, ...], pricing: PublicCatalogPricing,
+    specs: dict[str, tuple[ComponentSpec, ...]] | None, catalog: PriceCatalog | None,
+) -> list[dict]:
+    comparisons = []
+    for region in regions:
+        if region == row["region"]:
+            continue
+        comparison = {"region": region, "monthly_usd": None, "difference_usd": None}
+        try:
+            if row["status"] == "manual-scenario" and specs and resource_type in specs and catalog:
+                amount, quote, warnings = estimate_components(
+                    catalog, region, attributes, count, specs[resource_type]
+                )
+                comparison["catalog_pricing"] = quote
+                comparison["warnings"] = warnings
+            elif row["status"] == "scenario" and resource_type == "aws_eks_cluster":
+                quote = pricing.eks_standard_cluster_hourly_quote(region)
+                if quote is None or quote.currency != "USD" or quote.unit != row["catalog_pricing"]["unit"]:
+                    raise ValueError("No comparable EKS standard-support price is available.")
+                amount = round(quote.amount * 730 * count, 2)
+                comparison["catalog_pricing"] = {
+                    "sku": quote.sku, "unit": quote.unit, "unit_price": quote.amount,
+                    "quantity": 730 * count, "effective_date": quote.effective_date,
+                    "catalog_publication_date": quote.catalog_publication_date,
+                }
+            elif row["status"] == "partial":
+                values = {key: _scalar(value) for key, value in attributes.items()}
+                amount, quote, quantity = _monthly_plan_price(pricing, resource_type, values, region)
+                if (
+                    amount is None or quote is None or quantity is None
+                    or quote.currency != "USD"
+                    or quote.unit != row["catalog_pricing"]["unit"]
+                    or quantity * count != row["catalog_pricing"]["quantity"]
+                ):
+                    raise ValueError("No comparable catalog price is available.")
+                amount = round(quote.amount * quantity * count, 2)
+                comparison["catalog_pricing"] = {
+                    "sku": quote.sku, "unit": quote.unit, "unit_price": quote.amount,
+                    "quantity": quantity * count, "effective_date": quote.effective_date,
+                    "catalog_publication_date": quote.catalog_publication_date,
+                }
+            else:
+                raise ValueError("Region comparison is not supported for this scenario.")
+            comparison["monthly_usd"] = amount
+            comparison["difference_usd"] = round(amount - row["monthly_usd"], 2)
+            comparison["reason"] = (
+                "Only the same priced components are compared; availability, migration, data transfer, "
+                "latency, compliance and other charges are not assessed."
+            )
+        except (ValueError, OfferCatalogError) as exc:
+            comparison["reason"] = str(exc)
+        comparisons.append(comparison)
+    return comparisons
+
+
+def _usage_region_comparisons(
+    row: dict, resource_type: str, selected: UsageSpec, catalog: PriceCatalog,
+    regions: tuple[str, ...], architecture: str | None = None,
+) -> list[dict]:
+    comparisons = []
+    for region in regions:
+        if region == row["region"]:
+            continue
+        comparison = {"region": region, "monthly_usd": None, "difference_usd": None}
+        try:
+            if isinstance(selected, (ManualCatalogScenarios, ManualCatalogSelectors)):
+                quote = estimate_catalog_scenarios(catalog, region, selected)
+                amount = quote["component_usd_rounded"]
+            elif isinstance(selected, ManualCatalogSelector):
+                quote = estimate_catalog_selector(catalog, region, selected)
+                amount = quote["component_usd_rounded"]
+            elif isinstance(selected, ManualCatalogScenario):
+                quote = estimate_catalog_scenario(
+                    catalog, selected.offer_code, region, selected.sku,
+                    selected.quantity, selected.unit, selected.tier_start,
+                )
+                amount = quote["component_usd_rounded"]
+            else:
+                amount, quote, warnings = estimate_usage(
+                    catalog, region, resource_type, selected, architecture=architecture
+                )
+                comparison["warnings"] = warnings
+            comparison["catalog_pricing"] = quote
+            comparison["monthly_usd"] = amount
+            comparison["difference_usd"] = round(amount - row["monthly_usd"], 2)
+            comparison["reason"] = (
+                "Only the selected usage scenario is compared; shared tiers, migration, "
+                "data transfer, latency, compliance and other charges are not assessed."
+            )
+        except (ValueError, OfferCatalogError) as exc:
+            comparison["reason"] = str(exc)
+        comparisons.append(comparison)
+    return comparisons
 
 
 def _static_resources(document: dict):
@@ -40,8 +138,13 @@ def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
     usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
     specs: dict[str, tuple[ComponentSpec, ...]] | None = None,
+    compare_regions: tuple[str, ...] = (),
 ) -> dict:
     """Estimate selected components from statically resolved local configuration."""
+    if any(not isinstance(region, str) or not _REGION.fullmatch(region) for region in compare_regions):
+        raise ValueError("Comparison regions must be valid AWS region codes.")
+    if len(set(compare_regions)) != len(compare_regions):
+        raise ValueError("Comparison regions must be unique.")
     modules, resources, warnings = resolve_static_project(root, pricing.region)
     used_usage: set[str] = set()
     seen_addresses: set[str] = set()
@@ -106,6 +209,10 @@ def estimate_root_module(
                     for warning in scenario["warnings"]:
                         if warning not in warnings:
                             warnings.append(warning)
+                    if compare_regions:
+                        row["region_comparisons"] = _usage_region_comparisons(
+                            row, resource_type, selected_usage, usage_catalog, compare_regions
+                        )
                     resources.append(row)
                     continue
                 architecture = None
@@ -174,6 +281,10 @@ def estimate_root_module(
                 for warning in catalog_warnings:
                     if warning not in warnings:
                         warnings.append(warning)
+                if compare_regions:
+                    row["region_comparisons"] = _usage_region_comparisons(
+                        row, resource_type, selected_usage, usage_catalog, compare_regions, architecture
+                    )
                 resources.append(row)
                 continue
             if "for_each" in attributes or type(count) is not int or count < 0:
@@ -517,6 +628,10 @@ def estimate_root_module(
                             "throughput, volume compatibility and additional performance charges."
                         ),
                     }]
+            if compare_regions and row["monthly_usd"] is not None and row["status"] in {"partial", "scenario", "manual-scenario"}:
+                row["region_comparisons"] = _region_comparisons(
+                    row, resource_type, attributes, count, compare_regions, pricing, specs, usage_catalog
+                )
             resources.append(row)
 
     unmatched = set(usage or {}) - used_usage

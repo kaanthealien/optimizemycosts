@@ -56,6 +56,7 @@ from optimizemycosts.scanner import (
 )
 from optimizemycosts.scanner.static_cost import estimate_root_module
 from optimizemycosts.pricing.declarative import load_specs
+from optimizemycosts.scanner.declarative_plan import scenario_finding
 from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
 
 app = typer.Typer(
@@ -421,6 +422,9 @@ def estimate(
     specs_file: Optional[Path] = typer.Option(
         None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
     ),
+    compare_region: Optional[list[str]] = typer.Option(
+        None, "--compare-region", help="Compare supported components in this region; repeatable."
+    ),
 ) -> None:
     """Estimate selected components from local Terraform or Terragrunt code."""
     if not path.is_dir():
@@ -443,7 +447,10 @@ def estimate(
                 usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
             else:
                 raise ValueError("--usage-file or --specs-file requires --pricing-source aws-regional or distributed.")
-        result = estimate_root_module(path, pricing, usage=usage, usage_catalog=usage_catalog, specs=specs)
+        result = estimate_root_module(
+            path, pricing, usage=usage, usage_catalog=usage_catalog, specs=specs,
+            compare_regions=tuple(compare_region or ()),
+        )
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
@@ -467,6 +474,15 @@ def estimate(
                 f"${recommendation['alternative_monthly_usd']:.2f}/month. "
                 f"{recommendation['limitations']}"
             )
+        for comparison in resource.get("region_comparisons", []):
+            region_amount = comparison["monthly_usd"]
+            if region_amount is None:
+                reason.append(f"\n{comparison['region']}: unknown ({comparison['reason']})")
+            else:
+                reason.append(
+                    f"\n{comparison['region']}: ${region_amount:.2f}/month "
+                    f"({comparison['difference_usd']:+.2f} USD). {comparison['reason']}"
+                )
         table.add_row(
             resource["address"], f"${amount:.2f}" if amount is not None else "unknown",
             resource["status"], reason
@@ -752,6 +768,9 @@ def scan_plan(
     offline: bool = typer.Option(
         False, "--offline", help="Use the bundled or cached regional catalog without network access."
     ),
+    specs_file: Optional[Path] = typer.Option(
+        None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
+    ),
     output_format: Literal["terminal", "json", "markdown", "csv", "sarif"] = typer.Option(
         "terminal",
         "--format",
@@ -767,14 +786,35 @@ def scan_plan(
     if offline and pricing_source == "api" and not skip_pricing:
         typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
         raise typer.Exit(code=2)
-    distributed_pricing = (
+    if specs_file is not None and (skip_pricing or pricing_source not in {"aws-regional", "distributed"}):
+        typer.secho("--specs-file requires --pricing-source aws-regional or distributed.", fg="red", err=True)
+        raise typer.Exit(code=2)
+    plan_pricing = (
         _create_pricing(pricing_source, region, profile, offline, catalog_url)
-        if pricing_source == "distributed" and not skip_pricing else None
+        if not skip_pricing and (pricing_source == "distributed" or specs_file is not None) else None
     )
     scanner = TerraformPlanScanner(region=region)
     try:
-        findings = scanner.scan(plan_files)
-    except ValueError as exc:
+        specs = load_specs(specs_file) if specs_file is not None else None
+        scenario_handler = None
+        if specs is not None:
+            if isinstance(plan_pricing, DistributedCatalogPricing):
+                scenario_catalog = plan_pricing.distribution
+            elif isinstance(plan_pricing, RegionalCatalogPricing):
+                scenario_catalog = OfferCatalog(cache_dir=plan_pricing.cache_path.parent.parent, offline=offline)
+            else:
+                raise ValueError("Declarative scenarios require a regional or distributed catalog.")
+
+            def scenario_handler(resource_type, address, actions, data, file, resource_region):
+                if resource_type not in specs:
+                    return None
+                return scenario_finding(
+                    scenario_catalog, specs[resource_type], resource_type, address,
+                    actions, data, file, resource_region,
+                )
+
+        findings = scanner.scan(plan_files, scenario_handler=scenario_handler)
+    except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
 
@@ -788,7 +828,7 @@ def scan_plan(
         )
         for f in findings
     ):
-        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        aws_pricing = plan_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         if aws_pricing.available():
@@ -858,6 +898,7 @@ def scan_plan(
             change
             for f in findings
             if (change := f.estimated_monthly_change) is not None
+            and f.meta.get("pricing_support") != "manual-scenario"
             and change > 0
         )
         if monthly_increase >= fail_on_cost_increase:

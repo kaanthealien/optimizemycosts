@@ -1,6 +1,9 @@
 import json
+from decimal import Decimal
+from io import StringIO
 
 import pytest
+from rich.console import Console
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
@@ -164,8 +167,12 @@ resources:
     """)
     rows = {row["address"]: row for row in estimate_root_module(
         tmp_path, FixturePricing(), specs=load_specs(spec), usage_catalog=catalog,
+        compare_regions=("us-west-2", "ap-south-1"),
     )["resources"]}
     assert rows["aws_example_service.east"]["monthly_usd"] == 20
+    alternatives = rows["aws_example_service.east"]["region_comparisons"]
+    assert "exactly one" in alternatives[0]["reason"]
+    assert "No catalog shard" in alternatives[1]["reason"]
     assert rows["aws_example_service.west"]["monthly_usd"] is None
     assert "exactly one" in rows["aws_example_service.west"]["reason"]
     assert "quantity is not a resolved" in rows["aws_example_service.unknown"]["reason"]
@@ -193,6 +200,89 @@ def test_local_modules_resolve_inputs_defaults_and_provider_alias(tmp_path):
     assert (row["region"], row["monthly_usd"]) == ("us-west-2", 146.0)
     assert row["recommendations"][0]["alternative_monthly_usd"] == 116.8
     assert row["recommendations"][0]["catalog_pricing"]["quantity"] == 1460
+
+
+def test_static_region_comparisons_use_same_components_and_preserve_unknowns(tmp_path):
+    class RegionalPricing(FixturePricing):
+        def on_demand_hourly_quote(self, instance_type, region):
+            rates = {"eu-central-1": 0.1, "us-west-2": 0.08}
+            if region not in rates:
+                return None
+            return CatalogPrice(rates[region], "USD", "Hrs", "2026-01-01", "test", region)
+
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_instance" "server" { instance_type = "t3.micro" count = 2 }
+        resource "aws_instance" "unknown" { instance_type = var.type }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(
+        tmp_path, RegionalPricing(),
+        compare_regions=("eu-central-1", "us-west-2", "ap-south-1"),
+    )["resources"]}
+    row = rows["aws_instance.server"]
+    assert row["monthly_usd"] == 146
+    west, missing = row["region_comparisons"]
+    assert (west["region"], west["monthly_usd"], west["difference_usd"]) == ("us-west-2", 116.8, -29.2)
+    assert west["catalog_pricing"]["quantity"] == 1460
+    assert "migration" in west["reason"]
+    assert missing["monthly_usd"] is None
+    assert "No comparable" in missing["reason"]
+    assert rows["aws_instance.unknown"]["monthly_usd"] is None
+    with pytest.raises(ValueError, match="unique"):
+        estimate_root_module(tmp_path, RegionalPricing(), compare_regions=("us-west-2", "us-west-2"))
+    with pytest.raises(ValueError, match="valid AWS region"):
+        estimate_root_module(tmp_path, RegionalPricing(), compare_regions=("not-a-region",))
+
+
+def test_static_region_comparison_cli_displays_source_and_alternative(tmp_path, monkeypatch):
+    class RegionalPricing(FixturePricing):
+        pricing_errors = set()
+
+        def on_demand_hourly_quote(self, instance_type, region):
+            rates = {"eu-central-1": 0.1, "us-west-2": 0.08}
+            return CatalogPrice(rates[region], "USD", "Hrs", "2026-01-01", "test", region)
+
+    (tmp_path / "main.tf").write_text(
+        'resource "aws_instance" "server" { instance_type = "t3.micro" count = 2 }'
+    )
+    monkeypatch.setattr("optimizemycosts.cli._create_pricing", lambda *args: RegionalPricing())
+    output = StringIO()
+    monkeypatch.setattr("optimizemycosts.cli.console", Console(file=output, width=200))
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--compare-region", "us-west-2"])
+    assert result.exit_code == 0, result.output
+    assert "$146.00" in output.getvalue()
+    assert "$116.80" in output.getvalue()
+
+
+def test_usage_region_comparison_uses_explicit_quantity_and_each_regions_tiers(tmp_path):
+    class Catalog:
+        def prices(self, service, region, **kwargs):
+            price = {"eu-central-1": "0.05", "us-west-2": "0.03"}[region]
+            return {
+                "products": [{
+                    "product": {
+                        "sku": region, "productFamily": "Storage",
+                        "attributes": {**kwargs["attributes"], "usagetype": "TimedStorage-ByteHrs"},
+                    },
+                    "terms": {"OnDemand": {"term": {
+                        "effectiveDate": "2026-01-01",
+                        "priceDimensions": {
+                            "first": {"unit": "GB-Mo", "beginRange": "0", "endRange": "100", "pricePerUnit": {"USD": "0"}},
+                            "rest": {"unit": "GB-Mo", "beginRange": "100", "endRange": "Inf", "pricePerUnit": {"USD": price}},
+                        },
+                    }}},
+                }],
+                "next_offset": None, "publication_date": "2026-01-01", "warnings": [],
+            }
+
+    (tmp_path / "main.tf").write_text('resource "aws_s3_bucket" "data" {}')
+    row = estimate_root_module(
+        tmp_path, FixturePricing(), usage={"aws_s3_bucket.data": {"standard_storage_gb_month": Decimal(150)}},
+        usage_catalog=Catalog(), compare_regions=("us-west-2",),
+    )["resources"][0]
+    assert row["monthly_usd"] == 2.5
+    comparison = row["region_comparisons"][0]
+    assert (comparison["monthly_usd"], comparison["difference_usd"]) == (1.5, -1.0)
+    assert "shared tiers" in comparison["reason"]
 
 
 def test_gp2_recommendation_uses_regional_gp3_price_and_resource_count(tmp_path):
