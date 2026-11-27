@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import hcl2
 
 from optimizemycosts.enrich import _monthly_plan_price
 from optimizemycosts.pricing.aws import PublicCatalogPricing
+from optimizemycosts.pricing.usage import PriceCatalog, estimate_usage
 from optimizemycosts.scanner.terraform import _iter_resources, _scalar
 
 
 _INSTANCE_TYPE = re.compile(r"^[a-z0-9]+\.[a-z0-9]+$")
 
 
-def estimate_root_module(root: Path, pricing: PublicCatalogPricing) -> dict:
+def estimate_root_module(
+    root: Path, pricing: PublicCatalogPricing, *,
+    usage: dict[str, dict[str, Decimal]] | None = None, usage_catalog: PriceCatalog | None = None,
+) -> dict:
     """Estimate selected components without evaluating expressions or modules."""
     resources = []
     warnings = []
+    used_usage: set[str] = set()
     paths = sorted(root.glob("*.tf"))
     if not paths:
         raise ValueError(f"No Terraform files found in {root}.")
@@ -45,6 +51,44 @@ def estimate_root_module(root: Path, pricing: PublicCatalogPricing) -> dict:
                 "catalog_pricing": None,
             }
             count = _scalar(attributes.get("count", 1))
+            address = row["address"]
+            if usage is not None and address in usage:
+                if address in used_usage:
+                    raise ValueError(f"Duplicate Terraform resource address: {address}.")
+                used_usage.add(address)
+                if (
+                    type(count) is not int or count != 1 or "for_each" in attributes
+                    or "provider" in attributes or "region" in attributes
+                ):
+                    raise ValueError(f"{address}: usage requires one resource without an explicit provider or region.")
+                if usage_catalog is None:
+                    raise ValueError("Usage scenarios require a regional or distributed catalog.")
+                architecture = None
+                if resource_type == "aws_lambda_function":
+                    architecture = _scalar(attributes.get("architectures"))
+                    if architecture not in ("x86_64", "arm64"):
+                        raise ValueError(f"{address}: a literal x86_64 or arm64 architecture is required.")
+                elif resource_type == "aws_cloudwatch_log_group":
+                    if _scalar(attributes.get("log_group_class")) != "STANDARD":
+                        raise ValueError(f"{address}: explicit STANDARD log_group_class is required.")
+                elif resource_type == "aws_apigatewayv2_api":
+                    if _scalar(attributes.get("protocol_type")) != "HTTP":
+                        raise ValueError(f"{address}: explicit HTTP protocol_type is required.")
+                amount, quote, catalog_warnings = estimate_usage(
+                    usage_catalog, pricing.region, resource_type, usage[address], architecture=architecture
+                )
+                row["status"] = "scenario"
+                row["monthly_usd"] = amount
+                row["reason"] = (
+                    "Standalone usage scenario for the supplied components only; shared account tiers, "
+                    "free tier, discounts and all other charges are excluded."
+                )
+                row["catalog_pricing"] = quote
+                for warning in catalog_warnings:
+                    if warning not in warnings:
+                        warnings.append(warning)
+                resources.append(row)
+                continue
             if "for_each" in attributes or type(count) is not int or count < 0:
                 row["reason"] = "Resource count or for_each cannot be resolved."
             elif "provider" in attributes:
@@ -284,6 +328,10 @@ def estimate_root_module(root: Path, pricing: PublicCatalogPricing) -> dict:
                     else:
                         row["reason"] = "No matching load balancer price is available."
             resources.append(row)
+
+    unmatched = set(usage or {}) - used_usage
+    if unmatched:
+        raise ValueError(f"Usage addresses not found in the root module: {', '.join(sorted(unmatched))}.")
 
     publication_dates = {
         row["catalog_pricing"]["catalog_publication_date"]

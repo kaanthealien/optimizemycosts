@@ -30,6 +30,7 @@ from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
+from optimizemycosts.pricing.usage import load_usage
 from optimizemycosts.pricing.llm import (
     DEFAULT_INPUT_TOKENS,
     DEFAULT_OUTPUT_TOKENS,
@@ -294,6 +295,9 @@ def estimate(
         None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
         help="HTTP(S) or OCI URL for the distributed catalog.",
     ),
+    usage_file: Optional[Path] = typer.Option(
+        None, "--usage-file", help="JSON file with explicit per-resource usage scenarios."
+    ),
 ) -> None:
     """Estimate selected components directly from literal Terraform resources."""
     if not path.is_dir():
@@ -306,8 +310,17 @@ def estimate(
         typer.secho(_pricing_query_warning(pricing), fg="red", err=True)
         raise typer.Exit(code=2)
     try:
-        result = estimate_root_module(path, pricing)
-    except ValueError as exc:
+        usage = load_usage(usage_file) if usage_file is not None else None
+        usage_catalog = None
+        if usage is not None:
+            if isinstance(pricing, DistributedCatalogPricing):
+                usage_catalog = pricing.distribution
+            elif isinstance(pricing, RegionalCatalogPricing):
+                usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
+            else:
+                raise ValueError("--usage-file requires --pricing-source aws-regional or distributed.")
+        result = estimate_root_module(path, pricing, usage=usage, usage_catalog=usage_catalog)
+    except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
     result["pricing_note"] = _pricing_query_warning(pricing) if pricing.pricing_errors else ""

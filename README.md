@@ -168,12 +168,58 @@ OpenSearch estimates only data-node hours when `instance_type` and
 storage and extended support remain unpriced.
 RDS requires a literal supported engine, class, and `multi_az`;
 gp3 requires explicit baseline IOPS and throughput. An `aws_lb` must specify a literal `load_balancer_type`
-of `application` or `network`. All other AWS resources, dynamic
+of `application` or `network`. Other AWS resources, dynamic
 counts, expressions, and explicit resource providers are reported as unknown;
 dedicated or unresolved EC2 tenancy, EC2 instance market options, and EKS
 Outposts clusters are also unknown. Module calls are not evaluated. The selected `--region` is an assumption, not
 a resolved provider region. Even priced resources are partial: storage,
 traffic, and other charges may be missing. It does not produce a total.
+
+For explicit, standalone usage scenarios, create a JSON file such as
+`usage.json`, using addresses from the Terraform root module:
+
+```json
+{
+  "aws_s3_bucket.data": {"standard_storage_gb_month": 60000},
+  "aws_lambda_function.worker": {"monthly_requests": 1000000, "monthly_duration_gb_seconds": 400000},
+  "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 100, "stored_gb_month": 200},
+  "aws_ecr_repository.images": {"active_storage_gb_month": 100},
+  "aws_apigatewayv2_api.http": {"monthly_http_request_units": 1000000}
+}
+```
+
+```bash
+uv run optimizemycosts estimate ./terraform --region eu-central-1 \
+  --pricing-source aws-regional --usage-file usage.json --json
+```
+
+`--pricing-source distributed --catalog-url <catalog-url>` is also supported;
+`--offline` requires the relevant catalog data to be cached. The bundled
+`public` catalog does not contain these usage tiers. Each address must identify
+one root-module resource without an explicit provider or region, `for_each`, or
+multiple instances. Only the supplied fields are priced; omitted fields remain
+unknown, not zero:
+
+- S3: average Standard storage in GB-month; other storage classes and requests
+  are excluded.
+- Lambda: On-Demand invocation requests and **billable** GB-seconds; explicitly
+  set `architectures = ["x86_64"]` or `["arm64"]` in the resource. GB-seconds
+  must already account for billed duration and configured memory. Lambda@Edge,
+  provisioned concurrency and other charges are excluded.
+- CloudWatch Logs: Standard-class custom log ingestion in GB and average stored
+  GB-month. Set `log_group_class = "STANDARD"`; vended logs, Infrequent Access,
+  queries and other charges are excluded.
+- ECR: private repository active storage in GB-month; archived storage, public
+  repositories, scanning and transfer are excluded.
+- API Gateway: HTTP API billable request units. Set `protocol_type = "HTTP"`;
+  REST/WebSocket APIs, transfer and other charges are excluded. Enter billable
+  units, accounting for request payload size, rather than assuming every call
+  consumes one unit.
+
+Each resource starts independently at the first tier: shared account usage,
+free tier, discounts, taxes and other charges are not included. Results are
+`scenario` components, not bills or complete resource costs. Usage files are
+supported only by `estimate`, not `scan-plan`.
 
 Scan a project for supported Terraform, Docker, and application-code findings:
 
@@ -248,8 +294,9 @@ or recommendation models exist for it.
 `inventory` scans root `.tf` resources or, with `--plan`, managed resources in
 one Terraform/Terragrunt plan JSON, including module addresses. It reports
 name-based candidates as **unverified**. The `related` mappings associate S3
-buckets, Lambda functions, CloudWatch log groups and OpenSearch domains with
-their service offers; they do not imply a resource-level cost model or that
+buckets, Lambda functions, CloudWatch log groups, ECR repositories, HTTP APIs
+and OpenSearch domains with
+their service offers; they do not imply a complete resource-level cost model or that
 every offer price applies to the resource. `--map aws_type=OfferCode` overrides
 one mapping. `--fetch` explicitly downloads unique candidates and reports
 individual failures with a nonzero exit code. HCL module calls, provider regions,
@@ -417,7 +464,7 @@ provide integrity relative to that index, not publisher authentication.
 
 An opt-in [OCI catalog publishing workflow](.github/workflows/publish-oci-catalog.yml)
 prepares all published locations, uploads a candidate to a separate GHCR
-package, verifies its root digest and only then updates `latest`. The full
+package, verifies its root digest and only then updates `latest`. Production
 publication has not been run on GitHub. Its weekly schedule is disabled unless the
 repository variable `OMC_CATALOG_PUBLISH_ENABLED` is set to `true`; manual
 full publication requires explicitly checking the `publish` input. A manual
@@ -432,7 +479,8 @@ the separate `-aws-catalog-candidate` package, checks its root digest and
 verifies selective OpenSearch pricing and an offline CLI estimate. It does not
 download the entire catalog again or promote `latest`. It may create the
 candidate package and uploads the complete catalog; check an existing package's
-visibility first. A manual
+visibility first. A full candidate upload and these checks passed on GitHub;
+they do not validate every service's cost model. A manual
 `verify` dispatch instead publishes two QuickSight regions to a separate
 `-aws-catalog-smoke` package, copies it back and verifies the digest without
 updating `latest`. It then checks that the application downloads only the
@@ -458,7 +506,9 @@ even if preparation fails. Cancellation or runner failure can prevent saving;
 GitHub may also evict the cache or it may exceed available quota, requiring a
 full AWS download later. A full `prepare_only` run succeeded on GitHub in
 about 20 minutes, with 6.3 GB of runner disk free after preparation and cache
-saving. Full-catalog upload time and disk usage have not been verified.
+saving. A subsequent full candidate run took about 53 minutes in total, including
+about 47 minutes for upload and digest verification; upload-time disk usage has
+not been verified.
 Candidate tags and old OCI blobs are not automatically deleted. Standard
 public-repository runners are currently free; private-repository usage has
 limits and may incur charges. The example URL is not a ready-to-use endpoint.

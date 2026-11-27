@@ -15,7 +15,9 @@
 - ALB and NLB regional fixed hourly components in static `estimate` ✅
 - ALB and NLB regional fixed-hour plan review ✅
 - ALB and NLB usage-based capacity-unit components
-- S3, Lambda, API Gateway, ECR, and CloudWatch usage-aware components
+- S3 Standard, Lambda On-Demand, CloudWatch Standard custom logs, ECR active storage,
+  and API Gateway HTTP usage scenarios in static `estimate` ✅
+- Additional usage dimensions, shared account tiers and plan-based scenarios
 - EKS standard-support cluster-hour scenario in static `estimate` ✅
 - EKS extended support and plan review; WAF and Bedrock provider/model adapters
 - Additional public catalog regions

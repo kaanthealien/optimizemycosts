@@ -52,6 +52,11 @@ stored as compressed JSON, preserving raw price tiers and currency strings.
 These records are not normalized estimates or validated resource mappings.
 Supported regional cost adapters can derive their existing normalized
 components from this cache; they do not model every stored product or term.
+Static `estimate` usage scenarios also read selected raw On-Demand tiers from
+the generic or distributed cache for S3, Lambda, CloudWatch Logs, ECR and API
+Gateway HTTP; their explicit input fields and exclusions are documented in the
+README. These standalone scenarios do not resolve account-wide tiers or free
+allowances.
 `catalog preload` refreshes public indexes and uses their validated
 service/location versioned paths to reuse unchanged files or atomically replace
 changed ones. Interrupted and failed entries can be retried on a later run.
@@ -110,16 +115,17 @@ must not share a cache or output concurrently. The optional GitHub publishing
 workflow uses four workers, attempts to save partial cache progress on
 preparation failure, uploads a candidate, verifies its root digest and updates
 `latest` only after successful preparation and upload. Its schedule is disabled
-by default and full publication has not
+by default and production publication has not
 been run on GitHub. Manual `prepare_only` builds the complete layout without
 GHCR authentication or publication, reports counts, preparation time and disk
 usage after preparation, and attempts to save the producer cache; it still
 consumes AWS bandwidth and runner resources. A full preparation completed on
-GitHub; the full upload has not been tested. Manual `verify_full` uploads a
+GitHub. Manual `verify_full` uploads a
 run-tagged full catalog to a separate candidate package, verifies its root
 digest, and checks selective OpenSearch pricing and an offline CLI estimate
-without downloading every shard again. It can create that package and does not
-change its visibility. A separate manual `verify` mode publishes a two-region
+without downloading every shard again. A full candidate upload and these checks
+passed on GitHub; they do not validate every service's cost model. It can create
+that package and does not change its visibility. A separate manual `verify` mode publishes a two-region
 smoke catalog to a different package and checks both an ORAS round trip and
 selective private reads by the application, using workflow credentials. It also
 checks that an unlisted location causes a partial preparation to fail, saves
