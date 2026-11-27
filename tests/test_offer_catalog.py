@@ -13,12 +13,15 @@ from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
 from optimizemycosts.pricing.catalog_preload import preload_catalog
+from optimizemycosts.pricing.catalog_batch import estimate_catalog_batch
 from optimizemycosts.pricing.model_audit import audit_usage_models, compare_audit_files
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.usage import (
     ManualCatalogScenario, ManualCatalogScenarios, estimate_catalog_scenario, estimate_catalog_scenarios,
-    estimate_usage,
+    estimate_usage, load_usage,
 )
+from optimizemycosts.pricing.aws import PublicCatalogPricing
+from optimizemycosts.scanner.static_cost import estimate_root_module
 
 
 REGION = "eu-central-1"
@@ -41,7 +44,7 @@ def _offer(service):
             "SKU1": {
                 "sku": "SKU1",
                 "productFamily": "Business Analytics",
-                "attributes": {"regionCode": REGION, "group": "Reader"},
+                "attributes": {"regionCode": REGION, "group": "Reader", "usagetype": "EUC1-Request"},
             },
             "SKU2": {
                 "sku": "SKU2",
@@ -185,6 +188,228 @@ def test_multiple_catalog_components_sum_before_rounding_and_report_publication_
         ManualCatalogScenario("Second", "SKU1", "GB", Decimal(1), Decimal(0))))
     with pytest.raises(ValueError, match="component 2: Unsupported"):
         estimate_catalog_scenarios(FixtureCatalog(), REGION, invalid)
+
+
+def test_batch_scenarios_find_skus_across_services_and_regions_without_guessing():
+    class Catalog:
+        def regions(self, service):
+            return {"regions": {REGION: {}, "us-east-1": {}, "us-west-2": {}}}
+
+        def prices(self, service, region, *, sku=None, **kwargs):
+            if region == "us-west-2":
+                raise OfferCatalogError("missing shard")
+            offer = _offer(service)
+            product = offer["products"]["SKU1"]
+            product["sku"] = f"{service}{'A' if region == REGION else 'B'}"
+            product["attributes"]["regionCode"] = region
+            product["attributes"]["usagetype"] = "EUC1-Request"
+            entries = [{"product": product, "terms": {"OnDemand": offer["terms"]["OnDemand"]["SKU1"]}}]
+            if sku is None and region == "us-east-1":
+                entries.append(entries[0])
+            return {"products": entries, "next_offset": None,
+                    "publication_date": offer["publicationDate"], "warnings": []}
+
+    scenarios = {"schema_version": 1, "scenarios": [
+        {"id": service, "offer_code": service, "regions": "all",
+         "product_family": "Business Analytics", "attributes": {"group": "Reader"},
+         "usage_type_suffix": "Request", "unit": "Requests",
+         "quantity": 40, "tier_start": 90, "period": "month"}
+        for service in ("AmazonQuickSight", "OtherService")
+    ]}
+    result = estimate_catalog_batch(Catalog(), scenarios)
+    assert result["counts"] == {"estimated": 2, "unresolved": 4}
+    for service in ("AmazonQuickSight", "OtherService"):
+        rows = [r for r in result["results"] if r["id"] == service]
+        assert [r["region"] for r in rows] == [REGION, "us-east-1", "us-west-2"]
+        assert rows[0]["status"] == "manual-scenario"
+        assert rows[0]["scenario"]["component_usd_rounded"] == 0.25
+        assert rows[0]["scenario"]["sku"] == f"{service}A"
+        assert rows[1]["status"] == "unresolved"
+        assert "exactly one" in rows[1]["reason"]
+        assert rows[2]["status"] == "unresolved"
+        assert "missing shard" in rows[2]["reason"]
+    assert result["requires_review"]
+
+
+@pytest.mark.parametrize("invalid", [
+    {"quantity": -1},
+    {"tier_start": None},
+    {"period": "hour"},
+    {"regions": []},
+    {"attributes": {}},
+    {"usage_type_suffix": ""},
+])
+def test_batch_scenario_validates_all_inputs_before_accessing_catalog(invalid):
+    class Catalog:
+        def regions(self, service):
+            raise AssertionError("Invalid input must not access the catalog")
+
+    scenario = {"id": "test", "offer_code": "AmazonQuickSight", "regions": "all",
+                "product_family": None, "attributes": {"group": "Reader"},
+                "usage_type_suffix": "Request", "unit": "Requests",
+                "quantity": 40, "tier_start": 90, "period": "month", **invalid}
+    with pytest.raises(ValueError):
+        estimate_catalog_batch(Catalog(), {"schema_version": 1, "scenarios": [scenario]})
+
+
+def test_batch_cli_uses_cached_catalog_and_reports_missing_locations(monkeypatch, tmp_path):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    OfferCatalog(cache_dir=tmp_path).prices("AmazonQuickSight", REGION)
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("Batch estimates are offline unless --fetch is supplied")
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", unexpected_network)
+    scenario = {"id": "reader", "offer_code": "AmazonQuickSight", "regions": "all",
+                "product_family": "Business Analytics", "attributes": {"group": "Reader"},
+                "usage_type_suffix": "Request", "unit": "Requests",
+                "quantity": 40, "tier_start": 90, "period": "month"}
+    path = tmp_path / "batch.json"
+    path.write_text(json.dumps({"schema_version": 1, "scenarios": [scenario]}))
+    runner = CliRunner()
+    result = runner.invoke(app, ["catalog", "batch-estimate", str(path)])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["counts"] == {"estimated": 1, "unresolved": 0}
+    assert data["results"][0]["scenario"]["component_usd_rounded"] == 0.25
+    scenario["regions"] = [REGION, "us-east-1"]
+    path.write_text(json.dumps({"schema_version": 1, "scenarios": [scenario]}))
+    result = runner.invoke(app, ["catalog", "batch-estimate", str(path)])
+    assert result.exit_code == 2
+    data = json.loads(result.stdout)
+    assert data["counts"] == {"estimated": 1, "unresolved": 1}
+    assert data["results"][1]["status"] == "unresolved"
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize(("second_usage", "status"), [
+    ("EUC1-DifferentUsage", "manual-scenario"),
+    ("EUC1-Request", "unresolved"),
+])
+def test_batch_filters_usage_type_before_checking_for_ambiguity(tmp_path, second_usage, status):
+    catalog = OfferCatalog(cache_dir=tmp_path, offline=True)
+    catalog.root.mkdir(parents=True)
+    (catalog.root / "services.json").write_text(json.dumps({
+        "offers": {"AmazonQuickSight": {"offerCode": "AmazonQuickSight"}},
+    }))
+    (catalog.root / "regions").mkdir()
+    (catalog.root / "regions" / "AmazonQuickSight.json").write_text(json.dumps(_indexes("AmazonQuickSight")))
+    offer = _offer("AmazonQuickSight")
+    offer["products"]["SKU2"]["attributes"]["group"] = "Reader"
+    offer["products"]["SKU2"]["attributes"]["usagetype"] = second_usage
+    raw = tmp_path / "offer.json"
+    raw.write_text(json.dumps(offer))
+    database = catalog.root / "offers" / "AmazonQuickSight" / f"{REGION}.sqlite3"
+    database.parent.mkdir(parents=True)
+    OfferCatalog._build_database(raw, database, "AmazonQuickSight", REGION)
+    scenario = {"id": "reader", "offer_code": "AmazonQuickSight", "regions": [REGION],
+                "product_family": "Business Analytics", "attributes": {"group": "Reader"},
+                "usage_type_suffix": "Request", "unit": "Requests",
+                "quantity": 40, "tier_start": 90, "period": "month"}
+    result = estimate_catalog_batch(catalog, {"schema_version": 1, "scenarios": [scenario]})
+    assert result["results"][0]["status"] == status
+    if status == "manual-scenario":
+        assert result["results"][0]["scenario"]["sku"] == "SKU1"
+
+
+def test_batch_scenario_rechecks_selected_product_after_catalog_change():
+    class Catalog:
+        def prices(self, service, region, *, sku=None, **kwargs):
+            offer = _offer(service)
+            product = offer["products"]["SKU1"]
+            if sku is not None:
+                product["attributes"]["group"] = "Author"
+            return {"products": [{"product": product, "terms": {"OnDemand": offer["terms"]["OnDemand"]["SKU1"]}}],
+                    "next_offset": None, "publication_date": offer["publicationDate"], "warnings": []}
+
+    scenario = {"id": "reader", "offer_code": "AmazonQuickSight", "regions": [REGION],
+                "product_family": "Business Analytics", "attributes": {"group": "Reader"},
+                "usage_type_suffix": "Request", "unit": "Requests",
+                "quantity": 40, "tier_start": 90, "period": "month"}
+    result = estimate_catalog_batch(Catalog(), {"schema_version": 1, "scenarios": [scenario]})
+    assert result["counts"]["unresolved"] == 1
+    assert "does not match" in result["results"][0]["reason"]
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_static_estimate_selects_catalog_skus_for_any_resource_and_its_region(
+    monkeypatch, tmp_path, multiple
+):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    OfferCatalog(cache_dir=tmp_path).prices("AmazonQuickSight", REGION)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "main.tf").write_text(
+        'resource "aws_quicksight_analysis" "example" { region = "eu-central-1" }\n'
+    )
+    selector = {"offer_code": "AmazonQuickSight", "product_family": "Business Analytics",
+                "attributes": {"group": "Reader"}, "usage_type_suffix": "Request",
+                "unit": "Requests", "quantity": 40, "tier_start": 90, "period": "month"}
+    entry = {"catalog_selectors": [selector, selector]} if multiple else {"catalog_selector": selector}
+    usage_file = tmp_path / "usage.json"
+    usage_file.write_text(json.dumps({"aws_quicksight_analysis.example": entry}))
+    usage = load_usage(usage_file)
+    pricing = PublicCatalogPricing(region="us-east-1", cache_dir=tmp_path, offline=True)
+    catalog = OfferCatalog(cache_dir=tmp_path, offline=True)
+    result = estimate_root_module(source, pricing, usage=usage, usage_catalog=catalog)
+    resource = result["resources"][0]
+    assert resource["status"] == "manual-scenario"
+    assert resource["region"] == REGION
+    assert resource["monthly_usd"] == (0.50 if multiple else 0.25)
+    assert "not verified" in resource["reason"]
+
+
+def test_static_selector_does_not_fall_back_to_an_unmatched_product(monkeypatch, tmp_path):
+    calls = []
+    _mock_aws(monkeypatch, calls)
+    OfferCatalog(cache_dir=tmp_path).prices("AmazonQuickSight", REGION)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "main.tf").write_text('resource "aws_quicksight_analysis" "example" {}\n')
+    selector = {"offer_code": "AmazonQuickSight", "product_family": "Business Analytics",
+                "attributes": {"group": "NotPresent"}, "usage_type_suffix": "Request",
+                "unit": "Requests", "quantity": 40, "tier_start": 90, "period": "month"}
+    usage_file = tmp_path / "usage.json"
+    usage_file.write_text(json.dumps({"aws_quicksight_analysis.example": {"catalog_selector": selector}}))
+    pricing = PublicCatalogPricing(region=REGION, cache_dir=tmp_path, offline=True)
+    with pytest.raises(ValueError, match="Expected exactly one"):
+        estimate_root_module(source, pricing, usage=load_usage(usage_file),
+                             usage_catalog=OfferCatalog(cache_dir=tmp_path, offline=True))
+
+
+def test_usage_scenario_matches_one_terragrunt_resource_instance(monkeypatch, tmp_path):
+    _mock_aws(monkeypatch, [])
+    OfferCatalog(cache_dir=tmp_path).prices("AmazonQuickSight", REGION)
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        resource "aws_quicksight_analysis" "example" {
+          for_each = { first = 1, second = 2 }
+          region = "eu-central-1"
+        }
+    """)
+    live = tmp_path / "live"
+    unit = live / "app"
+    unit.mkdir(parents=True)
+    (unit / "terragrunt.hcl").write_text('terraform { source = "../../module" }')
+    selector = {"offer_code": "AmazonQuickSight", "product_family": "Business Analytics",
+                "attributes": {"group": "Reader"}, "usage_type_suffix": "Request",
+                "unit": "Requests", "quantity": 40, "tier_start": 90, "period": "month"}
+    usage_file = tmp_path / "usage.json"
+    usage_file.write_text(json.dumps({
+        'app::aws_quicksight_analysis.example["first"]': {"catalog_selector": selector}
+    }))
+    pricing = PublicCatalogPricing(region=REGION, cache_dir=tmp_path, offline=True)
+    result = estimate_root_module(
+        live, pricing, usage=load_usage(usage_file),
+        usage_catalog=OfferCatalog(cache_dir=tmp_path, offline=True),
+    )
+    rows = {row["address"]: row for row in result["resources"]}
+    assert rows['app::aws_quicksight_analysis.example["first"]']["monthly_usd"] == 0.25
+    assert rows['app::aws_quicksight_analysis.example["second"]']["monthly_usd"] is None
 
 
 def test_model_audit_reports_compatible_incompatible_and_unavailable_offline(monkeypatch, tmp_path):

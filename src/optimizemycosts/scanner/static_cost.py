@@ -1,117 +1,69 @@
-"""Conservative estimates for literal resources in a Terraform root module."""
+"""Conservative estimates from local Terraform and Terragrunt configuration."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-import hcl2
-
-from optimizemycosts.enrich import _monthly_plan_price
+from optimizemycosts.enrich import _monthly_plan_price, enrich_findings
 from optimizemycosts.pricing.aws import PublicCatalogPricing
+from optimizemycosts.pricing.declarative import ComponentSpec, estimate_components
+from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import (
-    ManualCatalogScenario, ManualCatalogScenarios, PriceCatalog, UsageSpec, _USAGE_FIELDS,
-    estimate_catalog_scenario, estimate_catalog_scenarios, estimate_usage,
+    ManualCatalogScenario, ManualCatalogScenarios, ManualCatalogSelector, ManualCatalogSelectors,
+    PriceCatalog, UsageSpec, _USAGE_FIELDS, estimate_catalog_scenario, estimate_catalog_scenarios,
+    estimate_catalog_selector, estimate_usage,
 )
-from optimizemycosts.scanner.terraform import TerraformPlanScanner, _iter_resources, _scalar
+from optimizemycosts.scanner.static_modules import _instances, _resolve, _resource_region, resolve_static_project
+from optimizemycosts.scanner.terraform import TerraformPlanScanner, TerraformScanner, _iter_resources, _scalar
 
 
 _INSTANCE_TYPE = re.compile(r"^[a-z0-9]+\.[a-z0-9]+$")
-_REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$")
-_PROVIDER_REFERENCE = re.compile(r"^(?:\$\{(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?)\}|(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?))$")
 
 
-def _literal_region(value: object) -> str | None:
-    region = _scalar(value)
-    return region if isinstance(region, str) and _REGION.fullmatch(region) else None
-
-
-def _provider_regions(documents: list[tuple[Path, dict]]) -> dict[str, tuple[str | None, bool, bool]]:
-    providers: dict[str, tuple[str | None, bool, bool]] = {}
-    for _, document in documents:
-        blocks = document.get("provider", [])
-        if isinstance(blocks, dict):
-            blocks = [blocks]
-        if not isinstance(blocks, list):
+def _static_resources(document: dict):
+    for resource_type, name, attributes in _iter_resources(document):
+        if "for_each" not in attributes:
+            yield resource_type, name, attributes
             continue
-        for block in blocks:
-            if not isinstance(block, dict):
-                continue
-            for name, config in block.items():
-                if _scalar(name) != "aws" or not isinstance(config, dict):
-                    continue
-                alias = _scalar(config.get("alias"))
-                if alias is not None and (
-                    not isinstance(alias, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", alias)
-                ):
-                    continue
-                key = f"aws.{alias}" if alias else "aws"
-                if key in providers:
-                    providers[key] = (None, True, False)
-                else:
-                    providers[key] = (_literal_region(config.get("region")), "region" in config, True)
-    return providers
-
-
-def _resource_region(
-    attributes: dict, providers: dict[str, tuple[str | None, bool, bool]], assumed_region: str,
-) -> tuple[str | None, str | None, str | None]:
-    reference = "aws"
-    if "provider" in attributes:
-        value = _scalar(attributes["provider"])
-        match = _PROVIDER_REFERENCE.fullmatch(value) if isinstance(value, str) else None
-        if match is None:
-            return None, None, "Explicit provider reference cannot be resolved."
-        reference = match.group(1) or match.group(2)
-        if reference != "aws" and reference not in providers:
-            return None, None, "Explicit provider configuration cannot be resolved."
-    if reference in providers and not providers[reference][2]:
-        return None, None, "Duplicate provider configuration cannot be resolved."
-    if "region" in attributes:
-        region = _literal_region(attributes["region"])
-        if region is None:
-            return None, None, "Explicit resource region cannot be resolved to a literal."
-        return region, "resource", None
-    if reference in providers:
-        region, specified, _ = providers[reference]
-        if region is not None:
-            return region, "provider", None
-        if specified or reference != "aws":
-            return None, None, "Provider region cannot be resolved to a literal."
-    return assumed_region, "assumed", None
+        instances = _instances(attributes)
+        if instances is None:
+            yield resource_type, name, attributes
+            continue
+        for suffix, context in instances:
+            resolved = _resolve(attributes, {}, {}, context)
+            resolved.pop("for_each")
+            yield resource_type, name + suffix, resolved
 
 
 def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
     usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
+    specs: dict[str, tuple[ComponentSpec, ...]] | None = None,
 ) -> dict:
-    """Estimate selected components without evaluating expressions or modules."""
-    resources = []
-    warnings = []
+    """Estimate selected components from statically resolved local configuration."""
+    modules, resources, warnings = resolve_static_project(root, pricing.region)
     used_usage: set[str] = set()
-    paths = sorted(root.glob("*.tf"))
-    if not paths:
-        raise ValueError(f"No Terraform files found in {root}.")
-    documents = []
-    for path in paths:
-        try:
-            with path.open() as stream:
-                document = hcl2.load(stream)
-        except Exception as exc:
-            raise ValueError(f"Could not parse {path.name}: {exc}") from exc
-        documents.append((path, document))
-
-    providers = _provider_regions(documents)
-    for path, document in documents:
-        if document.get("module"):
-            warnings.append(f"{path.name}: module calls are not evaluated.")
-
-        for resource_type, name, attributes in _iter_resources(document):
+    seen_addresses: set[str] = set()
+    documents = [
+        (path, document, module.prefix, module.providers)
+        for module in modules for path, document in module.documents
+    ]
+    for path, document, prefix, providers in documents:
+        for resource_type, name, attributes in _static_resources(document):
             if not resource_type.startswith("aws_"):
                 continue
             resource_region, region_source, region_error = _resource_region(attributes, providers, pricing.region)
+            address = (
+                f"{prefix}.{resource_type}.{name}"
+                if prefix and not prefix.endswith("::")
+                else f"{prefix}{resource_type}.{name}"
+            )
+            if address in seen_addresses:
+                raise ValueError(f"Duplicate Terraform resource address: {address}.")
+            seen_addresses.add(address)
             row = {
-                "address": f"{resource_type}.{name}",
+                "address": address,
                 "file": path.name,
                 "region": resource_region,
                 "region_source": region_source,
@@ -121,10 +73,7 @@ def estimate_root_module(
                 "catalog_pricing": None,
             }
             count = _scalar(attributes.get("count", 1))
-            address = row["address"]
             if usage is not None and address in usage:
-                if address in used_usage:
-                    raise ValueError(f"Duplicate Terraform resource address: {address}.")
                 used_usage.add(address)
                 if type(count) is not int or count != 1 or "for_each" in attributes:
                     raise ValueError(f"{address}: usage requires one resource without for_each.")
@@ -133,9 +82,14 @@ def estimate_root_module(
                 if usage_catalog is None:
                     raise ValueError("Usage scenarios require a regional or distributed catalog.")
                 selected_usage = usage[address]
-                if isinstance(selected_usage, (ManualCatalogScenario, ManualCatalogScenarios)):
-                    if isinstance(selected_usage, ManualCatalogScenarios):
+                if isinstance(selected_usage, (
+                    ManualCatalogScenario, ManualCatalogScenarios,
+                    ManualCatalogSelector, ManualCatalogSelectors,
+                )):
+                    if isinstance(selected_usage, (ManualCatalogScenarios, ManualCatalogSelectors)):
                         scenario = estimate_catalog_scenarios(usage_catalog, resource_region, selected_usage)
+                    elif isinstance(selected_usage, ManualCatalogSelector):
+                        scenario = estimate_catalog_selector(usage_catalog, resource_region, selected_usage)
                     else:
                         scenario = estimate_catalog_scenario(
                             usage_catalog, selected_usage.offer_code, resource_region, selected_usage.sku,
@@ -230,6 +184,26 @@ def estimate_root_module(
                 row["status"] = "not-created"
                 row["monthly_usd"] = 0.0
                 row["reason"] = "Literal count is zero."
+            elif specs and resource_type in specs:
+                if usage_catalog is None:
+                    raise ValueError("Pricing specs require a regional or distributed catalog.")
+                try:
+                    amount, quote, notes = estimate_components(
+                        usage_catalog, resource_region, attributes, count, specs[resource_type]
+                    )
+                except (ValueError, OfferCatalogError) as exc:
+                    row["reason"] = f"Declarative component scenario unavailable: {exc}"
+                else:
+                    row["status"] = "manual-scenario"
+                    row["monthly_usd"] = amount
+                    row["reason"] = (
+                        "User-defined catalog component scenario; applicability, shared tiers, "
+                        "component overlap, and other charges are not verified."
+                    )
+                    row["catalog_pricing"] = quote
+                    for note in notes:
+                        if note not in warnings:
+                            warnings.append(note)
             elif resource_type.startswith("aws_iam_") or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
                 if resource_type.startswith("aws_iam_"):
                     description = (
@@ -259,7 +233,7 @@ def estimate_root_module(
                     price, quote, quantity = _monthly_plan_price(
                         pricing, resource_type, {"instance_type": instance_type}, resource_region
                     )
-                    if price is not None and quote is not None and quantity is not None:
+                    if price is not None and quote is not None and quote.unit == "Hrs" and quantity is not None:
                         row["status"] = "partial"
                         row["monthly_usd"] = round(quote.amount * quantity * count, 2)
                         row["reason"] = (
@@ -477,11 +451,77 @@ def estimate_root_module(
                         }
                     else:
                         row["reason"] = "No matching load balancer price is available."
+            if resource_type == "aws_instance" and row["status"] == "partial" and resource_region is not None:
+                findings = TerraformScanner(region=resource_region)._scan_resource(
+                    resource_type, address, attributes, path.name
+                )
+                enrich_findings(findings, pricing)
+                recommendations = []
+                for finding in findings:
+                    alternative = finding.meta.get("alternative")
+                    comparison = finding.meta.get("catalog_pricing", {}).get("alternative")
+                    if (
+                        not alternative or not isinstance(comparison, dict)
+                        or comparison.get("currency") != "USD" or comparison.get("unit") != "Hrs"
+                        or finding.optimized_monthly_cost is None
+                        or comparison["unit_price"] >= row["catalog_pricing"]["unit_price"]
+                    ):
+                        continue
+                    alternative_monthly = round(comparison["unit_price"] * 730 * count, 2)
+                    recommendations.append({
+                        "message": finding.recommendation,
+                        "alternative": alternative,
+                        "alternative_monthly_usd": alternative_monthly,
+                        "catalog_pricing": {
+                            **comparison, "quantity": 730 * count, "estimated_monthly_usd": alternative_monthly,
+                        },
+                        "limitations": "On-Demand Linux compute comparison only; verify workload and architecture compatibility.",
+                    })
+                if recommendations:
+                    row["recommendations"] = recommendations
+            if (
+                resource_type == "aws_ebs_volume"
+                and row["status"] == "partial"
+                and _scalar(attributes.get("type")) == "gp2"
+                and resource_region is not None
+            ):
+                size = _scalar(attributes.get("size"))
+                alternative_price, alternative_quote, quantity = _monthly_plan_price(
+                    pricing, resource_type,
+                    {"type": "gp3", "size": size, "iops": 3000, "throughput": 125},
+                    resource_region,
+                )
+                if (
+                    alternative_price is not None and alternative_quote is not None
+                    and alternative_quote.currency == "USD"
+                    and alternative_quote.unit == "GB-Mo"
+                    and quantity is not None
+                    and alternative_quote.amount < row["catalog_pricing"]["unit_price"]
+                ):
+                    alternative_monthly = round(alternative_quote.amount * quantity * count, 2)
+                    row["recommendations"] = [{
+                        "message": "Consider gp3 instead of gp2.",
+                        "alternative": "gp3",
+                        "alternative_monthly_usd": alternative_monthly,
+                        "catalog_pricing": {
+                            "sku": alternative_quote.sku,
+                            "unit": alternative_quote.unit,
+                            "unit_price": alternative_quote.amount,
+                            "effective_date": alternative_quote.effective_date,
+                            "catalog_publication_date": alternative_quote.catalog_publication_date,
+                            "quantity": quantity * count,
+                            "estimated_monthly_usd": alternative_monthly,
+                        },
+                        "limitations": (
+                            "Storage-only comparison with gp3 baseline performance; verify IOPS, "
+                            "throughput, volume compatibility and additional performance charges."
+                        ),
+                    }]
             resources.append(row)
 
     unmatched = set(usage or {}) - used_usage
     if unmatched:
-        raise ValueError(f"Usage addresses not found in the root module: {', '.join(sorted(unmatched))}.")
+        raise ValueError(f"Usage addresses not found in the resolved configuration: {', '.join(sorted(unmatched))}.")
 
     publication_dates = {
         row["catalog_pricing"]["catalog_publication_date"]
@@ -499,7 +539,8 @@ def estimate_root_module(
         "pricing_source": pricing.source_name,
         "assumptions": [
             "The selected region is assumed when no resource or provider region is specified.",
-            "Only root-module Terraform files are scanned; expressions and modules are not evaluated.",
+            "Only supported static expressions, local Terraform modules and local Terragrunt inputs are resolved.",
+            "Environment variables, explicit variable files, Terraform state and workspaces are not read; defaults may be overridden at runtime.",
             "Hourly charges assume 730 hours per month. Estimates are not actual spend.",
         ],
         "warnings": warnings,

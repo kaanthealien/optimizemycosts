@@ -25,6 +25,7 @@ from optimizemycosts.config import DEFAULT_REGION
 from optimizemycosts.enrich import enrich_findings
 from optimizemycosts.models import Category, Finding
 from optimizemycosts.pricing.aws import AWSPricing, PublicCatalogPricing
+from optimizemycosts.pricing.catalog_batch import estimate_catalog_batch, load_catalog_batch
 from optimizemycosts.pricing.catalog_distribution import export_catalog, open_distributed_catalog
 from optimizemycosts.pricing.catalog_oci import export_oci_catalog
 from optimizemycosts.pricing.catalog_preload import preload_catalog
@@ -54,6 +55,7 @@ from optimizemycosts.scanner import (
     TerraformScanner,
 )
 from optimizemycosts.scanner.static_cost import estimate_root_module
+from optimizemycosts.pricing.declarative import load_specs
 from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
 
 app = typer.Typer(
@@ -190,6 +192,31 @@ def catalog_estimate(
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+@catalog_app.command("batch-estimate")
+def catalog_batch_estimate(
+    scenarios: Path = typer.Argument(..., help="JSON file of explicit catalog scenarios."),
+    fetch: bool = typer.Option(False, "--fetch", help="Allow downloading missing or stale catalog data."),
+    catalog_url: Optional[str] = typer.Option(
+        None, "--catalog-url", envvar="OPTIMIZEMYCOSTS_CATALOG_URL",
+        help="Use a distributed HTTP(S) or OCI catalog instead of the local AWS cache.",
+    ),
+) -> None:
+    """Run explicit component scenarios across multiple services and locations."""
+    try:
+        data = load_catalog_batch(scenarios)
+        catalog = (
+            open_distributed_catalog(catalog_url, offline=not fetch)
+            if catalog_url else OfferCatalog(offline=not fetch)
+        )
+        result = estimate_catalog_batch(catalog, data)
+    except (OfferCatalogError, ValueError) as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if result["counts"]["unresolved"] or result["catalog_warnings"]:
+        raise typer.Exit(code=2)
 
 
 @catalog_app.command("schema-candidates")
@@ -376,7 +403,7 @@ def catalog_inventory(
 
 @app.command("estimate")
 def estimate(
-    path: Path = typer.Argument(Path("."), help="Terraform root module directory."),
+    path: Path = typer.Argument(Path("."), help="Terraform root or local Terragrunt unit/directory."),
     region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="Assumed AWS region."),
     offline: bool = typer.Option(False, "--offline", help="Use the bundled or cached regional catalog without network access."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
@@ -391,8 +418,11 @@ def estimate(
     usage_file: Optional[Path] = typer.Option(
         None, "--usage-file", help="JSON file with explicit per-resource usage scenarios."
     ),
+    specs_file: Optional[Path] = typer.Option(
+        None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
+    ),
 ) -> None:
-    """Estimate selected components directly from literal Terraform resources."""
+    """Estimate selected components from local Terraform or Terragrunt code."""
     if not path.is_dir():
         typer.secho(f"Directory not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
@@ -404,15 +434,16 @@ def estimate(
         raise typer.Exit(code=2)
     try:
         usage = load_usage(usage_file) if usage_file is not None else None
+        specs = load_specs(specs_file) if specs_file is not None else None
         usage_catalog = None
-        if usage is not None:
+        if usage is not None or specs is not None:
             if isinstance(pricing, DistributedCatalogPricing):
                 usage_catalog = pricing.distribution
             elif isinstance(pricing, RegionalCatalogPricing):
                 usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
             else:
-                raise ValueError("--usage-file requires --pricing-source aws-regional or distributed.")
-        result = estimate_root_module(path, pricing, usage=usage, usage_catalog=usage_catalog)
+                raise ValueError("--usage-file or --specs-file requires --pricing-source aws-regional or distributed.")
+        result = estimate_root_module(path, pricing, usage=usage, usage_catalog=usage_catalog, specs=specs)
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
@@ -420,7 +451,7 @@ def estimate(
     if json_output:
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
         return
-    table = Table(title="Static Terraform component estimates (partial)")
+    table = Table(title="Static Terraform/Terragrunt component estimates (partial)")
     table.add_column("Resource")
     table.add_column("USD/month", justify="right")
     table.add_column("Status")
@@ -430,6 +461,12 @@ def estimate(
         reason = Text(resource["reason"])
         if "documentation_url" in resource:
             reason.append("\nAWS documentation", style=f"link {resource['documentation_url']}")
+        for recommendation in resource.get("recommendations", []):
+            reason.append(
+                f"\nAlternative {recommendation['alternative']}: "
+                f"${recommendation['alternative_monthly_usd']:.2f}/month. "
+                f"{recommendation['limitations']}"
+            )
         table.add_row(
             resource["address"], f"${amount:.2f}" if amount is not None else "unknown",
             resource["status"], reason

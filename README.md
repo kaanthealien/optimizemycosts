@@ -155,8 +155,23 @@ For an initial cost inventory without a Terraform plan:
 uv run optimizemycosts estimate examples/ --offline --json
 ```
 
-`estimate` reads only `.tf` files in the specified root directory. It currently
-prices the EC2 Linux shared-tenancy On-Demand compute and NAT Gateway fixed-hour
+`estimate` reads local Terraform modules and Terragrunt units without executing
+Terraform or Terragrunt. For example, `estimate ./live --offline` discovers
+local `terragrunt.hcl` units below `live`, skipping tool caches. It resolves
+local `./` or `../` sources, variable defaults and inputs, simple `var` and
+`local` references, literal module counts and map `for_each` values, provider
+aliases, and one shallow Terragrunt parent include. Literal map `for_each`
+resources are expanded too. Root automatic `.tfvars` files are read; environment
+variables, explicitly supplied variable files, state and workspaces are not, so
+defaults may be overridden in a real run. A limited literal Terragrunt
+`generate` block is supported when its target does not collide. Remote modules,
+dynamic expressions, multiple/deep includes, extra arguments, Terraform JSON and
+override files, unit-local Terraform files copied over a different source, and
+unsupported generation are not evaluated; affected results remain unknown.
+Terragrunt dependency outputs are not resolved. Root Terraform
+and nested Terragrunt configurations, when both exist, are reported separately.
+
+It currently prices the EC2 Linux shared-tenancy On-Demand compute and NAT Gateway fixed-hour
 components, plus RDS instance, EBS storage, and regional ALB/NLB fixed-hour
 components, for literal resources and counts. EKS standard-support cluster
 hours are shown as a scenario, not a determination of the cluster's current
@@ -171,8 +186,8 @@ gp3 requires explicit baseline IOPS and throughput. An `aws_lb` must specify a l
 of `application` or `network`. Other AWS resources, dynamic
 counts and unresolved expressions are reported as unknown;
 dedicated or unresolved EC2 tenancy, EC2 instance market options, and EKS
-Outposts clusters are also unknown. Module calls are not evaluated. A literal
-resource `region` takes precedence over a literal root-module AWS provider
+Outposts clusters are also unknown. A literal
+resource `region` takes precedence over a resolved AWS provider
 region, including a named provider alias. If no default provider region is
 specified, `--region` is assumed; unresolved provider references or regions
 are not guessed. Each result includes `region_source` (`resource`, `provider`
@@ -182,9 +197,50 @@ For selected resources with no direct charge, `estimate` reports
 `no-direct-charge`, explains that related services can still incur charges,
 and includes a clickable AWS documentation reference. Unknown resources
 remain unknown.
+Where a supported EC2 Graviton alternative has a cheaper regional hourly
+catalog quote, a conditional comparison is shown. Linux, runtime, architecture
+and workload compatibility must be verified; this is not guaranteed savings.
+For a statically estimated gp2 volume, a cheaper gp3 baseline storage quote is
+also shown as a conditional alternative. Verify performance requirements and
+additional performance charges before migrating.
+
+`estimate --specs-file rules.yaml --pricing-source aws-regional` (or
+`distributed`) can evaluate user-defined catalog components for a resolved
+resource type. For example, the following is a **fictional** rule illustrating
+the format, not a validated AWS pricing model:
+
+```yaml
+version: 1
+resources:
+  aws_example_service:
+    components:
+      - name: compute
+        service_code: ExampleService
+        product_family: Compute
+        filters:
+          instanceType: {attribute: instance_type}
+        usage_type_suffix: InstanceHours
+        unit: Hrs
+        quantity: {fixed: 730}
+```
+
+Each component requires an exact product family, at least one exact string
+filter (or `{attribute: terraform_attribute}`), usage-type suffix, unit, and
+integer monthly quantity (`{fixed: 730}` or `{attribute: size}`). Quantities
+are multiplied by the resolved resource count. Region is taken from the
+resource/provider or the `--region` assumption. The catalog must contain
+exactly one matching product and one supported On-Demand term; missing,
+ambiguous or unresolved inputs stay unknown. A matching explicit `--usage-file`
+scenario takes precedence. User rules override built-in static estimates for
+their resource type and are labeled `manual-scenario`: applicability,
+component overlap, account-wide tiers and all other charges are not verified.
+Tier calculations start at zero shared usage. These rules do not execute Python,
+resolve Terraform plan changes, automatically discover pricing models, or
+provide coverage for all AWS services and locations.
 
 For explicit, standalone usage scenarios, create a JSON file such as
-`usage.json`, using addresses from the Terraform root module:
+`usage.json`, using the exact addresses in the estimate, including module and
+Terragrunt unit prefixes where present:
 
 ```json
 {
@@ -307,6 +363,72 @@ overlap and completeness are not checked. The total is rounded only after
 summing the unrounded component prices. Other resource attributes and modules
 remain unresolved.
 
+Instead of entering a different SKU for every region, a usage file may supply
+an explicit `catalog_selector`. This works for any AWS Terraform resource type
+in the root module and uses its resolved region:
+
+```json
+{
+  "aws_s3_bucket.example": {
+    "catalog_selector": {
+      "offer_code": "AmazonS3",
+      "product_family": "Storage",
+      "attributes": {"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
+      "usage_type_suffix": "TimedStorage-ByteHrs",
+      "unit": "GB-Mo",
+      "quantity": 100,
+      "tier_start": 0,
+      "period": "month"
+    }
+  }
+}
+```
+
+Use `catalog_selectors` with a non-empty array of these objects for multiple
+components. Each selector must match exactly one regional product, with the
+specified usage type, unit and supported On-Demand tiers. Missing or ambiguous
+matches fail rather than guess. Selectors are still **manual scenarios**:
+their applicability to the Terraform resource, the quantities, tier start and
+excluded costs must be verified by the user; no automatic recommendation or
+complete cost is implied.
+
+To run selectors across multiple services and all their catalog locations,
+save a batch file:
+
+```json
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "s3-standard-storage",
+      "offer_code": "AmazonS3",
+      "regions": "all",
+      "product_family": "Storage",
+      "attributes": {"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
+      "usage_type_suffix": "TimedStorage-ByteHrs",
+      "unit": "GB-Mo",
+      "quantity": 100,
+      "tier_start": 0,
+      "period": "month"
+    }
+  ]
+}
+```
+
+```bash
+uv run optimizemycosts catalog batch-estimate scenarios.json
+uv run optimizemycosts catalog batch-estimate scenarios.json --catalog-url "$OPTIMIZEMYCOSTS_CATALOG_URL" --fetch
+```
+
+Add more scenario objects for other offers; use an explicit location array in
+place of `"all"` if needed. The batch is offline by default; `--fetch` permits
+network downloads, potentially including many catalog shards. `"all"` means
+locations listed by the chosen catalog, not proof of complete AWS coverage.
+The same supplied quantity and tier start are evaluated independently in each
+location, not summed as actual usage. Results include SKU, exact tiers and
+errors per location. Unresolved entries or stale-catalog warnings return a
+nonzero exit code while still emitting JSON.
+
 Scan a project for supported Terraform, Docker, and application-code findings:
 
 ```bash
@@ -357,13 +479,14 @@ This is a partial coverage list, not a claim that every AWS resource or cost
 dimension is supported. Unsupported resources are reported explicitly.
 
 For `scan-plan`, ECS estimates require the service's task-definition ARN to
-match exactly one changed task definition in the same plan and region, an
-explicit `FARGATE` launch type, and known Linux CPU, memory, architecture and
-desired count. Before and after are matched separately. Terraform's expression
-references alone do not prove the selected ARN, so newly created tasks with
-unknown ARNs, unchanged task definitions, Fargate Spot, Windows and unknown
-regions or values remain unpriced. The estimate assumes the desired count runs
-for 730 hours per month and excludes other charges.
+match exactly one task definition in the same plan's `resource_changes` and
+region, an explicit `FARGATE` launch type, and known Linux CPU, memory, architecture and
+desired count. Changed and unchanged task definitions are supported; before and
+after are matched separately. JSON metadata reports task-match status and
+matched address. Terraform's expression references alone do not prove the
+selected ARN, so unknown ARNs, ambiguous or absent matches, Fargate Spot,
+Windows and unknown regions or values remain unpriced. The estimate assumes
+the desired count runs for 730 hours per month and excludes other charges.
 
 ## Explore AWS offers on demand
 

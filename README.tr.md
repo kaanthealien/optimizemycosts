@@ -157,8 +157,23 @@ Terraform planı olmadan ilk maliyet envanteri için:
 uv run optimizemycosts estimate examples/ --offline --json
 ```
 
-`estimate` yalnızca belirtilen kök dizindeki `.tf` dosyalarını okur. Şimdilik
-sabit değerli kaynak ve adetler için EC2 Linux shared-tenancy On-Demand işlem,
+`estimate`, Terraform veya Terragrunt çalıştırmadan yerel Terraform modüllerini
+ve Terragrunt unit'lerini okur. Örneğin `estimate ./live --offline`, `live`
+altındaki yerel `terragrunt.hcl` unit'lerini araç cache'lerini atlayarak bulur.
+Yerel `./` veya `../` kaynakları, değişken varsayılanları ve girdileri, basit
+`var` ve `local` referansları, sabit modül `count` ve map `for_each` değerleri,
+provider alias'ları ve tek bir shallow Terragrunt parent include çözümlenir.
+Kaynaklardaki sabit map `for_each` de açılır. Kök otomatik `.tfvars` dosyaları
+okunur; ortam değişkenleri, ayrıca verilen değişken dosyaları, state ve workspace
+okunmaz, bu nedenle gerçek çalıştırmada varsayılanlar değişebilir. Hedef dosyası
+çakışmayan sınırlı sabit Terragrunt `generate` desteklenir. Uzak modüller,
+dinamik ifadeler, çoklu/deep include, extra arguments, Terraform JSON ve override
+dosyaları, farklı kaynağa kopyalanan unit içi Terraform dosyaları, desteklenmeyen
+generate ve Terragrunt dependency çıktıları çözümlenmez;
+etkilenen sonuçlar bilinmeyen kalır. Kök Terraform ve alt Terragrunt yapılandırmaları
+birlikte bulunursa ayrı ayrı raporlanır.
+
+Şimdilik sabit değerli kaynak ve adetler için EC2 Linux shared-tenancy On-Demand işlem,
 NAT Gateway, RDS instance, EBS depolama ve bölgesel ALB/NLB sabit ücret
 bileşenlerini fiyatlandırır. EKS standart destek cluster saati, cluster’ın
 gerçek destek durumunu belirlemeden senaryo olarak gösterilir.
@@ -174,8 +189,8 @@ throughput değerleri gerekir. `aws_lb` için
 kaynakları, dinamik adetler ve çözümlenemeyen ifadeler
 bilinmeyen olarak gösterilir; dedicated veya çözümlenemeyen EC2 tenancy ve
 instance market seçenekleri ve EKS Outposts cluster'ları da desteklenmez.
-Modüller çözümlenmez. Kaynakta sabit `region` varsa öncelikle o kullanılır;
-yoksa kök modüldeki varsayılan veya alias AWS provider'ın sabit bölgesi
+Kaynakta sabit `region` varsa öncelikle o kullanılır;
+yoksa çözümlenen varsayılan veya alias AWS provider'ın sabit bölgesi
 kullanılır. Varsayılan provider'da bölge belirtilmemişse `--region` varsayılır;
 çözümlenemeyen provider ve bölgeler tahmin edilmez. Her sonuçta `region_source`
 (`resource`, `provider` veya `assumed`) gösterilir. Fiyatlandırılan kaynaklar
@@ -183,9 +198,49 @@ da kısmidir: depolama, trafik ve diğer ücretler eksik olabilir. Toplam üreti
 Doğrudan ücreti olmayan seçili kaynaklar `no-direct-charge` olarak gösterilir;
 ilişkili servislerin ücretli olabileceği açıklanır ve tıklanabilir AWS
 dokümantasyon bağlantısı eklenir. Bilinmeyen kaynaklar bilinmeyen kalır.
+Desteklenen EC2 Graviton alternatifi için bölgesel saatlik katalog fiyatı daha
+düşükse koşullu karşılaştırma gösterilir. Linux, çalışma ortamı, mimari ve iş
+yükü uyumluluğu doğrulanmalıdır; tasarruf garantisi değildir.
+Statik olarak hesaplanan gp2 volume için daha ucuz gp3 temel depolama fiyatı
+varsa koşullu alternatif de gösterilir. Geçişten önce performans gereksinimleri
+ve ek performans ücretleri doğrulanmalıdır.
 
-Açık kullanım girdili bağımsız senaryolar için Terraform kök modülündeki
-adreslerle örneğin `usage.json` oluşturun:
+`estimate --specs-file kurallar.yaml --pricing-source aws-regional` (veya
+`distributed`), çözümlenen kaynak türleri için kullanıcı tanımlı katalog
+bileşenlerini hesaplayabilir. Aşağıdaki **kurgusal** kural biçimi gösterir;
+doğrulanmış bir AWS fiyat modeli değildir:
+
+```yaml
+version: 1
+resources:
+  aws_example_service:
+    components:
+      - name: compute
+        service_code: ExampleService
+        product_family: Compute
+        filters:
+          instanceType: {attribute: instance_type}
+        usage_type_suffix: InstanceHours
+        unit: Hrs
+        quantity: {fixed: 730}
+```
+
+Her bileşen tam ürün ailesi, en az bir tam metin filtresi (veya
+`{attribute: terraform_alani}`), kullanım türü soneki, birim ve aylık tam sayı
+miktarı (`{fixed: 730}` veya `{attribute: size}`) gerektirir. Miktar çözümlenen
+kaynak adediyle çarpılır. Bölge kaynaktan/provider'dan veya `--region`
+varsayımından alınır. Katalogda tam bir ürün ve desteklenen tek On-Demand
+term bulunmalıdır; eksik, belirsiz veya çözümlenemeyen girdiler bilinmeyen
+kalır. Eşleşen açık `--usage-file` senaryosu önceliklidir. Kullanıcı kuralı
+o kaynak türünün yerleşik statik tahminini geçersiz kılar ve sonuç
+`manual-scenario` olarak gösterilir: uygulanabilirlik, bileşen çakışmaları,
+hesap genelindeki kademeler ve diğer ücretler doğrulanmaz. Kademe hesabı
+paylaşılan kullanımın sıfır olduğu varsayımıyla başlar. Bu kurallar Python
+çalıştırmaz, Terraform plan değişikliklerini çözmez, otomatik fiyat modeli
+keşfetmez ve tüm AWS servisleri ve bölgeleri için kapsam sağlamaz.
+
+Açık kullanım girdili bağımsız senaryolar için tahminde görülen, varsa modül
+ve Terragrunt unit öneklerini de içeren adreslerle `usage.json` oluşturun:
 
 ```json
 {
@@ -308,6 +363,70 @@ Her bileşenin uygunluğu ve kademesi ayrıca kontrol edilmelidir; çakışma ve
 eksik ücretler otomatik doğrulanmaz. Toplam, yuvarlanmamış bileşenler
 toplandıktan sonra yuvarlanır. Diğer kaynak özellikleri ve modüller çözümlenmez.
 
+Her bölge için ayrı SKU girmek yerine kullanım dosyasında `catalog_selector`
+tanımlanabilir. Kök modüldeki herhangi bir AWS Terraform kaynak türünde,
+kaynağın çözümlenen bölgesi kullanılır:
+
+```json
+{
+  "aws_s3_bucket.example": {
+    "catalog_selector": {
+      "offer_code": "AmazonS3",
+      "product_family": "Storage",
+      "attributes": {"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
+      "usage_type_suffix": "TimedStorage-ByteHrs",
+      "unit": "GB-Mo",
+      "quantity": 100,
+      "tier_start": 0,
+      "period": "month"
+    }
+  }
+}
+```
+
+Birden fazla bileşen için aynı nesnelerden oluşan `catalog_selectors` listesi
+kullanılır. Her seçici belirtilen kullanım türü, birim ve desteklenen On-Demand
+kademeleriyle bölgede tam bir ürüne eşleşmelidir; eksik veya belirsiz sonuçta
+fiyat uydurulmaz. Bu hâlâ **manuel senaryodur**: ürünün Terraform kaynağına
+uygunluğunu, miktarı, kademe başlangıcını ve eksik maliyetleri kullanıcı
+doğrular; otomatik tavsiye veya toplam maliyet değildir.
+
+Birden fazla servis ve katalogdaki tüm bölgeleri toplu hesaplamak için:
+
+```json
+{
+  "schema_version": 1,
+  "scenarios": [
+    {
+      "id": "s3-standard-storage",
+      "offer_code": "AmazonS3",
+      "regions": "all",
+      "product_family": "Storage",
+      "attributes": {"storageClass": "General Purpose", "volumeType": "Standard", "operation": ""},
+      "usage_type_suffix": "TimedStorage-ByteHrs",
+      "unit": "GB-Mo",
+      "quantity": 100,
+      "tier_start": 0,
+      "period": "month"
+    }
+  ]
+}
+```
+
+```bash
+uv run optimizemycosts catalog batch-estimate scenarios.json
+uv run optimizemycosts catalog batch-estimate scenarios.json --catalog-url "$OPTIMIZEMYCOSTS_CATALOG_URL" --fetch
+```
+
+Başka servisler için listeye senaryo ekleyin; `"all"` yerine bölge listesi de
+verilebilir. Komut varsayılan olarak çevrimdışıdır; `--fetch` çok sayıda katalog
+parçası dahil ağ indirmelerine izin verir. `"all"` seçilen katalogda listelenen
+konumları ifade eder; AWS kapsamının eksiksiz olduğunun kanıtı değildir. Verilen
+miktar ve kademe başlangıcı her konumda bağımsız değerlendirilir; gerçek kullanım
+olarak toplanmaz. Sonuçta SKU, kademeler ve konum bazında hatalar bulunur.
+Çözülemeyen sonuçlar veya eski katalog uyarıları JSON ile birlikte sıfır olmayan
+çıkış kodu üretir.
+
 Projeyi desteklenen Terraform, Docker ve uygulama kodu bulguları için tarayın:
 
 ```bash
@@ -359,14 +478,16 @@ Bu tablo kısmi bir kapsam listesidir; tüm AWS kaynaklarının veya maliyet
 bileşenlerinin desteklendiği anlamına gelmez. Desteklenmeyen kaynaklar ayrıca
 bildirilir.
 
-`scan-plan` ECS tahmini için servisin görev tanımı ARN'sinin aynı plan ve
-bölgedeki değişen tek bir görev tanımıyla tam eşleşmesi, açık `FARGATE` launch
-type ve bilinen Linux CPU, bellek, mimari ve istenen görev sayısı gerekir.
-Öncesi ve sonrası ayrı eşleştirilir. Terraform'un ifade referansları seçilen
-ARN'yi tek başına kanıtlamaz; bu nedenle ARN'si bilinmeyen yeni görevler,
-değişmeyen görev tanımları, Fargate Spot, Windows ve bilinmeyen bölgeler veya
-değerler fiyatlandırılmaz. Tahmin, istenen görev sayısının ayda 730 saat
-çalıştığını varsayar ve diğer ücretleri içermez.
+`scan-plan` ECS tahmini için servisin görev tanımı ARN'sinin aynı planın
+`resource_changes` bölümünde ve aynı bölgede tek bir görev tanımıyla tam
+eşleşmesi, açık `FARGATE` launch type ve bilinen Linux CPU, bellek, mimari ve
+istenen görev sayısı gerekir.
+Değişen ve değişmeyen görev tanımları desteklenir; öncesi ve sonrası ayrı
+eşleştirilir. JSON metaverisi eşleşme durumunu ve eşleşen adresi gösterir.
+Terraform'un ifade referansları seçilen ARN'yi tek başına kanıtlamaz; bu nedenle
+bilinmeyen ARN'ler, belirsiz veya bulunamayan eşleşmeler, Fargate Spot, Windows
+ve bilinmeyen bölgeler veya değerler fiyatlandırılmaz. Tahmin, istenen görev
+sayısının ayda 730 saat çalıştığını varsayar ve diğer ücretleri içermez.
 
 ## AWS tekliflerini ihtiyaç oldukça inceleme
 
