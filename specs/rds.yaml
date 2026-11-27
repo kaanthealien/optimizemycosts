@@ -1,0 +1,54 @@
+version: 1
+
+# RDS instance specs — declarative catalog components for aws_db_instance.
+#
+# Limitations:
+#   - On-Demand instance hours only; storage (gp2/gp3/io1), PIOPS, automated
+#     backups, snapshot export, and data-transfer charges are excluded.
+#   - Supported engines: mysql, postgres, mariadb (community license).
+#     Oracle / SQL Server licensing is not modelled.
+#   - `multi_az` must be a literal boolean in the Terraform source.
+#   - 730 hours/month assumed.
+#
+# The `deploymentOption` filter is derived from the `multi_az` HCL attribute
+# via the {attribute, map} syntax: false → "Single-AZ", true → "Multi-AZ".
+
+resources:
+
+  aws_db_instance:
+    category: provisioned
+    components:
+      - name: instance_ondemand
+        service_code: AmazonRDS
+        product_family: Database Instance
+        filters:
+          instanceType:     {attribute: instance_class}
+          databaseEngine:   {attribute: engine}
+          deploymentOption:
+            attribute: multi_az
+            map:
+              "False": Single-AZ
+              "True":  Multi-AZ
+          licenseModel: General public license
+        usage_type_suffix:
+          attribute: multi_az
+          map:
+            "False": InstanceUsage
+            "True":  Multi-AZUsage
+        unit: Hrs
+        quantity: {fixed: 730}
+    optimizations:
+      - id: rds_graviton_upgrade
+        when:
+          attribute: instance_class
+          prefix_in: ["db.m5.", "db.m6i.", "db.r5.", "db.r6i.", "db.t3."]
+        mutate_prefix:
+          attribute: instance_class
+          map:
+            "db.m5.": "db.m6g."
+            "db.m6i.": "db.m6g."
+            "db.r5.": "db.r6g."
+            "db.r6i.": "db.r6g."
+            "db.t3.": "db.t4g."
+        message: "Consider migrating RDS instance class to AWS Graviton for lower compute cost."
+        limitations: "Verify engine version supports Graviton instance classes."

@@ -7,7 +7,13 @@ from pathlib import Path
 
 from optimizemycosts.enrich import _monthly_plan_price, enrich_findings
 from optimizemycosts.pricing.aws import PublicCatalogPricing
-from optimizemycosts.pricing.declarative import ComponentSpec, estimate_components
+from optimizemycosts.pricing.declarative import (
+    ComponentSpec,
+    ResourceSpec,
+    ZeroCostCategories,
+    estimate_components,
+    evaluate_optimizations,
+)
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import (
     ManualCatalogScenario, ManualCatalogScenarios, ManualCatalogSelector, ManualCatalogSelectors,
@@ -138,9 +144,13 @@ def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
     usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
     specs: dict[str, tuple[ComponentSpec, ...]] | None = None,
+    resource_specs: dict[str, ResourceSpec] | None = None,
+    zero_cost_categories: ZeroCostCategories | None = None,
     compare_regions: tuple[str, ...] = (),
 ) -> dict:
     """Estimate selected components from statically resolved local configuration."""
+    if resource_specs is not None and specs is None:
+        specs = {k: v.components for k, v in resource_specs.items()}
     if any(not isinstance(region, str) or not _REGION.fullmatch(region) for region in compare_regions):
         raise ValueError("Comparison regions must be valid AWS region codes.")
     if len(set(compare_regions)) != len(compare_regions):
@@ -305,8 +315,11 @@ def estimate_root_module(
                 except (ValueError, OfferCatalogError) as exc:
                     row["reason"] = f"Declarative component scenario unavailable: {exc}"
                 else:
+                    rspec = resource_specs.get(resource_type) if resource_specs else None
                     row["status"] = "manual-scenario"
                     row["monthly_usd"] = amount
+                    if rspec is not None:
+                        row["category"] = rspec.category
                     row["reason"] = (
                         "User-defined catalog component scenario; applicability, shared tiers, "
                         "component overlap, and other charges are not verified."
@@ -315,6 +328,19 @@ def estimate_root_module(
                     for note in notes:
                         if note not in warnings:
                             warnings.append(note)
+                    if rspec is not None and rspec.optimizations:
+                        recs = evaluate_optimizations(
+                            usage_catalog, resource_region, attributes, count, amount, rspec
+                        )
+                        if recs:
+                            row["recommendations"] = recs
+            elif zero_cost_categories is not None and zero_cost_categories.matches(resource_type):
+                row["status"] = "no-direct-charge"
+                row["monthly_usd"] = 0.0
+                row["category"] = "zero_cost"
+                row["reason"] = (
+                    "Zero-cost AWS configuration or identity resource; no direct metered charge."
+                )
             elif resource_type.startswith("aws_iam_") or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
                 if resource_type.startswith("aws_iam_"):
                     description = (

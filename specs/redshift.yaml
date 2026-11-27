@@ -1,0 +1,30 @@
+version: 1
+
+# Redshift specs — declarative catalog components for aws_redshift_cluster.
+#
+# Limitations:
+#   - On-Demand compute node hours only; managed storage, concurrency
+#     scaling, snapshots, data transfer, and serverless RPU charges are
+#     excluded.
+#   - `number_of_nodes` must be a literal positive integer; for
+#     multi-node clusters the leader node is free but each compute node
+#     is billed.  Quantity is per-node-hours, callers supply node count
+#     via the count= multiplier.
+#   - RA3 / serverless node types are not covered (different product
+#     families).
+#   - 730 hours/month assumed.
+
+resources:
+
+  aws_redshift_cluster:
+    components:
+      - name: compute_node_ondemand
+        service_code: AmazonRedshift
+        product_family: Compute Instance
+        filters:
+          instanceType: {attribute: node_type}
+          locationType:  AWS Region
+          operation:      RunComputeNode:0001
+        usage_type_suffix: NodeUsage
+        unit: Hrs
+        quantity: {fixed: 730}

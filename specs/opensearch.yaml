@@ -1,0 +1,31 @@
+version: 1
+
+# OpenSearch specs — declarative catalog components for aws_opensearch_domain.
+#
+# Limitations:
+#   - On-Demand data-node hours only; dedicated master, warm, and
+#     coordinator nodes, EBS storage, UltraWarm, and extended support are
+#     excluded.
+#   - `instance_type` and `instance_count` must appear as direct HCL
+#     attributes on the resource (not nested inside cluster_config) for the
+#     declarative engine to resolve them.  In standard Terraform sources they
+#     live inside a cluster_config { } block which the engine cannot traverse.
+#     Use the `static_cost.py` path (aws_opensearch_domain built-in) for
+#     nested cluster_config blocks, or flatten the values to top-level
+#     variables in a custom module before pointing --specs-dir at it.
+#   - 730 hours/month assumed.
+
+resources:
+
+  aws_opensearch_domain:
+    components:
+      - name: data_node_ondemand
+        service_code: AmazonES
+        product_family: Amazon OpenSearch Service Instance
+        filters:
+          instanceType: {attribute: instance_type}
+          locationType:  AWS Region
+          operation:      ESDomain
+        usage_type_suffix: InstanceUsage
+        unit: Hrs
+        quantity: {attribute: instance_count}

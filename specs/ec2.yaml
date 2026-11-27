@@ -1,0 +1,52 @@
+version: 1
+
+# EC2 instance specs — declarative catalog components for aws_instance resources.
+#
+# Limitations (documented in each component):
+#   - Linux On-Demand only; Windows, RHEL, SQL Server licensing not modelled.
+#   - Shared tenancy only; Dedicated Host/Instance not supported.
+#   - No EBS storage, data-transfer, Elastic IP, or monitoring charges.
+#   - 730 hours/month assumed (31-day equivalent).
+#
+# How it works:
+#   The `filters` block selects the exact AWS Price List product row.
+#   Attributes marked `{attribute: <hcl_attr>}` are resolved from the
+#   Terraform resource block at analysis time.
+#   `usage_type_suffix` is matched against the `usagetype` column in the
+#   SQLite shard with a trailing-substring check (see offer_catalog.py).
+
+resources:
+
+  aws_instance:
+    category: provisioned
+    components:
+      - name: compute_linux_ondemand
+        service_code: AmazonEC2
+        product_family: Compute Instance
+        filters:
+          instanceType:    {attribute: instance_type}
+          operatingSystem: Linux
+          tenancy:         Shared
+          capacitystatus:  Used
+          preInstalledSw:  NA
+          operation:       RunInstances
+        usage_type_suffix: BoxUsage
+        unit: Hrs
+        quantity: {fixed: 730}
+    optimizations:
+      - id: graviton_upgrade
+        when:
+          attribute: instance_type
+          prefix_in: ["m5.", "m6i.", "c5.", "c6i.", "r5.", "r6i.", "t3."]
+        mutate_prefix:
+          attribute: instance_type
+          map:
+            "m5.": "m6g."
+            "m6i.": "m6g."
+            "c5.": "c6g."
+            "c6i.": "c6g."
+            "r5.": "r6g."
+            "r6i.": "r6g."
+            "t3.": "t4g."
+        message: "Consider migrating x86 instance to AWS Graviton for better price/performance."
+        limitations: "On-Demand Linux compute comparison only; verify ARM64/Graviton OS and application compatibility."

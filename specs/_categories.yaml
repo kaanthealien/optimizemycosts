@@ -1,0 +1,21 @@
+version: 1
+
+# Category 3: Zero-cost / configuration-only AWS resource types.
+# These resources carry no direct AWS metered charge ($0.00) and are
+# classified without querying the SQLite price catalog.
+zero_cost_prefixes:
+  - aws_iam_
+  - aws_security_group
+  - aws_route
+  - aws_subnet
+  - aws_vpc
+  - aws_ssm_parameter
+  - aws_kms_alias
+  - aws_launch_template
+  - aws_autoscaling_group
+
+zero_cost_exact:
+  - aws_internet_gateway
+  - aws_key_pair
+  - aws_db_subnet_group
+  - aws_elasticache_subnet_group

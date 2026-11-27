@@ -1,0 +1,42 @@
+version: 1
+
+# ECS Fargate specs — declarative catalog components for aws_ecs_task_definition
+# resources. Use these together with the resource `count` = desired_count value
+# on the calling aws_ecs_service.
+#
+# Limitations:
+#   - vCPU and memory (GB-Hours) charges only; the 20 GB ephemeral storage
+#     default is free and not modelled here. Additional storage and
+#     data-transfer charges are excluded.
+#   - Only x86_64 (non-Graviton) tasks are covered here.
+#     For ARM64 (Graviton) tasks use `operatingSystemFamily: LINUX` and
+#     `processorType: ARM`, and use the AmazonECS ARM usage type suffixes.
+#   - 730 hours/month assumed (task running continuously for one month).
+#
+# Note: Fargate pricing uses flat catalog rows with well-known usage type
+# suffixes. The vCPU and memory quantities represent single-task values;
+# multiply via count= (desired_count) for multi-instance services.
+
+resources:
+
+  aws_ecs_task_definition:
+    components:
+      - name: vcpu
+        service_code: AmazonECS
+        product_family: Compute
+        filters:
+          cputype:         perCPU
+          operatingSystem: Linux
+        usage_type_suffix: Fargate-vCPU-Hours:perCPU
+        unit: vCPU-Hours
+        quantity: {fixed: 730}
+
+      - name: memory_gb
+        service_code: AmazonECS
+        product_family: Compute
+        filters:
+          cputype:         perGB
+          operatingSystem: Linux
+        usage_type_suffix: Fargate-GB-Hours:perGB
+        unit: GB-Hours
+        quantity: {fixed: 730}

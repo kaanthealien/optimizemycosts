@@ -1,0 +1,38 @@
+version: 1
+
+# EBS volume specs — declarative catalog components for aws_ebs_volume resources.
+#
+# Limitations:
+#   - Storage (GB-Mo) charge only; snapshots, Provisioned IOPS (io1/io2),
+#     Provisioned Throughput (gp3 above baseline), and Fast Snapshot Restore
+#     charges are excluded.
+#   - Supported volume types: gp2, gp3.
+#     io1/io2/sc1/st1 are intentionally excluded because IOPS and throughput
+#     provisioning charges dominate their cost and cannot be reliably estimated
+#     without additional attributes.
+#   - `size` must be a literal integer (GiB) in the Terraform source.
+#   - gp3 baseline (3000 IOPS / 125 MB/s) is included in storage price;
+#     any `iops` or `throughput` values above baseline are not modelled here.
+
+resources:
+
+  aws_ebs_volume:
+    category: provisioned
+    components:
+      - name: storage
+        service_code: AmazonEC2
+        product_family: Storage
+        filters:
+          volumeApiName: {attribute: type, default: gp2}
+        usage_type_suffix: EBS:VolumeUsage
+        unit: GB-Mo
+        quantity: {attribute: size}
+    optimizations:
+      - id: gp2_to_gp3
+        when:
+          attribute: type
+          equals: gp2
+        mutate:
+          type: gp3
+        message: "Upgrade gp2 EBS volume to gp3 for lower cost and 3,000 baseline IOPS."
+        limitations: "Storage-only comparison with gp3 baseline performance; verify IOPS and throughput requirements."
