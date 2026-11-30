@@ -1,6 +1,8 @@
 import json
+import shutil
 from decimal import Decimal
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -360,6 +362,91 @@ def test_terragrunt_units_resolve_local_sources_inherited_inputs_and_locals(tmp_
     assert all(row["region"] == "us-east-1" for row in rows.values())
 
 
+def test_terragrunt_multiple_shallow_includes_apply_order_and_child_overrides(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        variable "region" { type = string }
+        provider "aws" { region = var.region }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    (tmp_path / "first.hcl").write_text('inputs = { region = "us-west-2", instance_type = "t3.micro" }')
+    (tmp_path / "second.hcl").write_text('inputs = { region = "us-east-1", instance_type = "t3.small" }')
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    unit_file = unit / "terragrunt.hcl"
+    unit_file.write_text("""
+        include "first" { path = "../first.hcl" }
+        include "second" { path = "../second.hcl" }
+        terraform { source = "../module" }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert (row["region"], row["monthly_usd"]) == ("us-east-1", 146.0)
+    with unit_file.open("a") as stream:
+        stream.write('\ninputs = { instance_type = "t3.micro" }\n')
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert (row["region"], row["monthly_usd"]) == ("us-east-1", 73.0)
+    unit_file.write_text("""
+        include "first" { path = "../first.hcl" }
+        include "first" { path = "../second.hcl" }
+        terraform { source = "../module" }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None and "labels are ambiguous" in row["reason"]
+    unit_file.write_text("""
+        include "first" { path = "../first.hcl" }
+        include "second" { path = "../second.hcl" merge_strategy = "deep" }
+        terraform { source = "../module" }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None and "merge strategy" in row["reason"]
+
+
+def test_static_nat_prices_only_known_public_zonal_gateways(tmp_path):
+    class Pricing(FixturePricing):
+        def nat_gateway_hourly_quote(self, region):
+            return CatalogPrice(0.045, "USD", "Hrs", "2026-11-01", "NAT hourly", "nat-hourly")
+
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_nat_gateway" "zonal" {}
+        resource "aws_nat_gateway" "regional" { availability_mode = "regional" }
+        resource "aws_nat_gateway" "dynamic" { availability_mode = var.mode }
+        resource "aws_nat_gateway" "private" { connectivity_type = "private" }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, Pricing())["resources"]}
+    assert rows["aws_nat_gateway.zonal"]["monthly_usd"] == 32.85
+    for name in ("regional", "dynamic", "private"):
+        assert rows[f"aws_nat_gateway.{name}"]["monthly_usd"] is None
+
+
+def test_terragrunt_example_regression_and_generated_directories_are_skipped(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "terragrunt"
+    shutil.copytree(fixture, tmp_path / "example")
+    live = tmp_path / "example" / "live"
+    for dirname in (".terragrunt-cache", ".terraform", ".git"):
+        directory = live / dirname / "nested"
+        directory.mkdir(parents=True)
+        (directory / "terragrunt.hcl").write_text('terraform { source = "./missing" }')
+    result = estimate_root_module(live, FixturePricing())
+    rows = {row["address"]: row for row in result["resources"]}
+    assert len(rows) == 10
+    for unit, amount in (("dev", 73.0), ("stage", 146.0)):
+        worker = rows[f"{unit}::aws_instance.server"]
+        assert (worker["status"], worker["monthly_usd"], worker["region"], worker["region_source"]) == (
+            "partial", amount, "us-east-1", "provider"
+        )
+        network = rows[f"{unit}::aws_vpc.network"]
+        assert network["status"] == "no-direct-charge" and network["monthly_usd"] == 0
+        subnet = rows[f"{unit}::aws_subnet.dynamic"]
+        assert subnet["status"] == "unknown" and subnet["monthly_usd"] is None
+        assert "for_each" in subnet["reason"]
+        logs = rows[f"{unit}::aws_cloudwatch_log_group.logs"]
+        assert logs["status"] == "unknown" and "Usage quantities are unknown" in logs["reason"]
+        ecs = rows[f"{unit}::aws_ecs_service.app"]
+        assert ecs["status"] == "unknown" and "not supported" in ecs["reason"]
+
+
 def test_unresolved_module_input_and_remote_source_are_never_guessed(tmp_path):
     module = tmp_path / "module"
     module.mkdir()
@@ -375,6 +462,58 @@ def test_unresolved_module_input_and_remote_source_are_never_guessed(tmp_path):
     assert rows["module.local.aws_instance.worker"]["monthly_usd"] is None
     assert rows["module.remote"]["monthly_usd"] is None
     assert "source" in rows["module.remote"]["reason"].lower()
+
+
+def test_explicit_remote_source_map_is_offline_exact_and_never_resolves_versioned_registry_modules(
+    monkeypatch, tmp_path,
+):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text('resource "aws_instance" "worker" { instance_type = "t3.micro" }')
+    source = "git::https://example.invalid/repo.git//worker?ref=v1"
+    live = tmp_path / "live"
+    live.mkdir()
+    unit = live / "unit"
+    unit.mkdir()
+    (unit / "terragrunt.hcl").write_text(f'terraform {{ source = "{source}" }}')
+    mapping = tmp_path / "sources.json"
+    mapping.write_text(json.dumps({source: "./module"}))
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Mapped modules must not execute commands or access the network")
+
+    monkeypatch.setattr("subprocess.run", unexpected)
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected)
+    runner = CliRunner()
+    args = ["estimate", str(live), "--offline", "--json"]
+    missing = runner.invoke(app, args)
+    assert missing.exit_code == 0
+    assert json.loads(missing.stdout)["resources"][0]["monthly_usd"] is None
+    mapped = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
+    assert mapped.exit_code == 0, mapped.output
+    report = json.loads(mapped.stdout)
+    assert report["resources"][0]["address"] == "unit::aws_instance.worker"
+    assert report["resources"][0]["status"] == "partial"
+    assert any("revision are not verified" in warning for warning in report["warnings"])
+    (unit / "terragrunt.hcl").write_text(f'terraform {{ source = "{source.replace("v1", "v2")}" }}')
+    unmatched = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
+    assert json.loads(unmatched.stdout)["resources"][0]["monthly_usd"] is None
+
+    root = tmp_path / "terraform"
+    root.mkdir()
+    (root / "main.tf").write_text("""
+        module "plain" { source = "example.invalid/team/service" }
+        module "versioned" { source = "example.invalid/team/service" version = "1.0.0" }
+    """)
+    mapping.write_text(json.dumps({"example.invalid/team/service": "./module"}))
+    result = runner.invoke(app, ["estimate", str(root), "--offline", "--json",
+                                 "--module-source-map", str(mapping)])
+    rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
+    assert rows["module.plain.aws_instance.worker"]["status"] == "partial"
+    assert rows["module.versioned"]["monthly_usd"] is None
+    mapping.write_text('{"same":"./module","same":"./module"}')
+    invalid = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
+    assert invalid.exit_code == 2 and "Duplicate module source mapping" in invalid.output
 
 
 def test_terragrunt_static_estimate_cli_uses_no_subprocess_or_cloud(monkeypatch, tmp_path):

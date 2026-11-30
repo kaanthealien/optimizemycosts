@@ -163,19 +163,31 @@ altındaki yerel `terragrunt.hcl` unit'lerini araç cache'lerini atlayarak bulur
 Yerel `./` veya `../` kaynakları veya unit ve include içinde Terraform bloğu
 yoksa unit dizinindeki Terraform dosyaları; değişken varsayılanları ve girdileri, basit
 `var` ve `local` referansları, sabit modül `count` ve map `for_each` değerleri,
-provider alias'ları ve tek bir shallow Terragrunt parent include çözümlenir.
+provider alias'ları ve birden fazla shallow Terragrunt parent include sırasıyla
+çözümlenir; en son child girdileri uygulanır.
 Kaynaklardaki sabit map `for_each` de açılır. Kök otomatik `.tfvars` dosyaları
 okunur; ortam değişkenleri, ayrıca verilen değişken dosyaları, state ve workspace
 okunmaz, bu nedenle gerçek çalıştırmada varsayılanlar değişebilir. Hedef dosyası
-çakışmayan sınırlı sabit Terragrunt `generate` desteklenir. Uzak modüller,
-dinamik ifadeler, çoklu/deep include, extra arguments, Terraform JSON ve override
+çakışmayan sınırlı sabit Terragrunt `generate` desteklenir. Dinamik ifadeler,
+deep/no-merge include, birden fazla parent generate bloğunun birleştirilmesi, extra arguments, Terraform JSON ve override
 dosyaları, farklı kaynağa kopyalanan unit içi Terraform dosyaları, desteklenmeyen
 generate ve Terragrunt dependency çıktıları çözümlenmez;
 etkilenen sonuçlar bilinmeyen kalır. Kök Terraform ve alt Terragrunt yapılandırmaları
 birlikte bulunursa ayrı ayrı raporlanır.
 
+Uzak modüller ancak açıkça yerel bir dizine eşlenirse okunur:
+
+```json
+{"git::https://example.com/vpc.git//module?ref=v1": "./vendor/vpc"}
+```
+
+Bu JSON dosyasını `--module-source-map path/to/map.json` ile belirtin. Dizinler
+JSON dosyasına göredir; kaynak ve ref birebir eşleşmelidir. Uzak kod indirilmez
+ve çalıştırılmaz. Yerel kopyanın kimliği veya sürümü doğrulanmaz; sürüm belirtilen
+Terraform registry modülleri bilinmeyen kalır.
+
 Şimdilik sabit değerli kaynak ve adetler için EC2 Linux shared-tenancy On-Demand işlem,
-NAT Gateway, RDS instance, EBS depolama ve bölgesel ALB/NLB sabit ücret
+public zonal NAT Gateway, RDS instance, EBS depolama ve bölgesel ALB/NLB sabit ücret
 bileşenlerini fiyatlandırır. EKS standart destek cluster saati, cluster’ın
 gerçek destek durumunu belirlemeden senaryo olarak gösterilir.
 Redshift provisioned single-AZ işlem node saatleri de kısmi hesaplanır; node
@@ -513,7 +525,8 @@ kimlik bilgisi gerektirmez:
 | VPC, subnet, route, security group, internet gateway, ECS cluster, IAM ve seçili yardımcı kaynaklar | Kaynağın doğrudan ücreti yoktur; ilişkili servis ve kullanım maliyetleri ayrıdır |
 
 Bu tablo kısmi bir kapsam listesidir; tüm AWS kaynaklarının veya maliyet
-bileşenlerinin desteklendiği anlamına gelmez. Desteklenmeyen kaynaklar ayrıca
+bileşenlerinin desteklendiği anlamına gelmez. Hiçbiri kaynak yaşam döngüsü ve
+bağımsız fiyat kanıtıyla tamamen doğrulanmış olarak sunulmaz. Desteklenmeyen kaynaklar ayrıca
 bildirilir.
 
 `scan-plan` ECS tahmini için servisin görev tanımı ARN'sinin aynı planın
@@ -583,11 +596,18 @@ mevcut kullanım kurallarını önbellekteki bölgelerde denetlemek için:
 ```bash
 terraform providers schema -json > provider-schema.json
 uv run optimizemycosts catalog schema-candidates provider-schema.json
+uv run optimizemycosts catalog resource-coverage provider-schema.json --provider-version 6.73.0
 uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --all-regions
 uv run optimizemycosts catalog audit-models --all-resources --region eu-central-1
 ```
 
-İki `catalog` komutu çevrimdışıdır ve AWS indekslerinin önbellekte olmasını
+`resource-coverage` çevrimdışıdır ve AWS indeksi gerektirmez; sürüm kullanıcı
+tarafından girilir, şema JSON'undan çıkarılmaz veya doğrulanmaz. Şemadaki her
+AWS kaynağının statik ve plan desteğini ayrı gösterir; modelleri kısmi, yalnızca
+katalog modeli, bağımsız doğrulaması olmayan doğrudan ücretsiz sınıflandırma
+veya desteklenmeyen olarak etiketler. Şu anda hiçbir model tamamen doğrulanmış
+sayılmaz. Yerleşik spec'ler ayrıca isteğe bağlı veya devre dışı olarak gösterilir.
+`schema-candidates` ve `audit-models` çevrimdışıdır ve AWS indekslerinin önbellekte olmasını
 gerektirir; denetim ayrıca ilgili teklifleri de önbellekte arar. Sağlayıcı
 şemasını ayrıca üretmek için Terraform AWS sağlayıcısı kurulu olmalıdır; araç
 Terraform çalıştırmaz veya backend başlatmaz. Şemadaki adaylar isimden veya
@@ -599,6 +619,10 @@ veri veya katalog uyarısı varsa çıkış kodu sıfır değildir. Uyumluluk Te
 kullanımı, toplam maliyeti veya tavsiye doğruluğunu kanıtlamaz; kural üretmez
 ve onaylamaz. Eski önbellek ve eksik ürünler raporlanır; AWS'de hizmetin mevcut
 olup olmadığını tek başına kanıtlamaz.
+Yeni denetimlerde `reason_code`; usage type eşleşmemesi, ürün filtresi uyuşmazlığı,
+birden fazla ürün, geçersiz fiyat koşulu ve erişilemeyen kataloğu ayırır. Bunlar
+önbellekteki sorgunun sonucudur, kesin kök neden değildir; eski önbellek uyarıları
+ayrıca değerlendirilmelidir.
 
 Katalog ayrıca yenilendikten önceki ve sonraki denetimleri kaydedip çevrimdışı
 karşılaştırabilirsiniz:
@@ -615,6 +639,8 @@ filtrelerini, SKU, birim, geçerlilik tarihi ve fiyat kademelerini; eklenen,
 çıkarılan veya çözümlenemeyen sonuçları kontrol eder. Bunlarda değişiklik,
 çözümlenemeyen sonuç veya katalog uyarısı varsa inceleme ister ve sıfır olmayan
 kodla çıkar. Yalnızca katalog yayın tarihi değişiklikleri ayrıca raporlanır.
+İki snapshot da ürün kullanım türünü içeriyorsa bu türdeki değişiklikler de
+bildirilir.
 İki dosya da güncel denetim şemasını kullanmalıdır; eski raporları yeniden
 üretin. Parmak izi Terraform kontrollerini veya tavsiye mantığını kapsamaz,
 dosyalar imzalı değildir; temiz karşılaştırma maliyet veya tavsiye doğruluğunu
@@ -941,6 +967,10 @@ Katkılarınızı bekliyoruz. Pull request açmadan önce:
 AWS kimlik bilgisi veya ağ erişimi olmadan çalışır.
 [Katkı rehberi](./CONTRIBUTING.md), [roadmap](./ROADMAP.md) ve
 [katalog şeması](./CATALOG_SCHEMA.md) için ilgili belgelere bakın.
+
+Çevrimdışı statik taramayı `uv run python -m scripts.benchmark_terragrunt
+--units 500` ile ölçün. Benchmark geçici sentetik bir dizin oluşturur, süre ve
+kaynak sayısını bildirir; performans garantisi değildir.
 
 ## Proje durumu
 

@@ -392,7 +392,8 @@ def test_terragrunt_fixture_cli_uses_bundled_prices_without_network(monkeypatch)
     assert ec2 is not None and ebs is not None and nat is not None
     assert rows["module.ec2.aws_instance.this"]["optimized_monthly_cost"] == round(ec2.amount * 730, 2)
     assert rows["module.ec2.aws_instance.this.root_block_device[0]"]["optimized_monthly_cost"] == round(ebs.amount * 20, 2)
-    assert rows["module.vpc.aws_nat_gateway.this"]["optimized_monthly_cost"] == round(nat.amount * 730, 2)
+    # The fixture's provider leaves availability_mode unknown in the plan.
+    assert rows["module.vpc.aws_nat_gateway.this"]["optimized_monthly_cost"] is None
     assert rows["module.vpc.aws_cloudwatch_log_group.flow_logs"]["optimized_monthly_cost"] is None
 
 
@@ -717,6 +718,51 @@ def test_plan_pricing_reports_nat_gateway_fixed_component_only(tmp_path):
     assert finding.optimized_monthly_cost == 36.5
     assert "fixed hourly component only" in finding.description
     assert "data processing" in finding.assumptions[1]
+
+
+def test_nat_plan_does_not_price_regional_or_unknown_availability_as_one_zonal_gateway(tmp_path):
+    changes = [
+        _change("aws_nat_gateway", "aws_nat_gateway.zonal", ["create"], None,
+                {"connectivity_type": "public", "availability_mode": "zonal"}),
+        _change("aws_nat_gateway", "aws_nat_gateway.regional", ["create"], None,
+                {"connectivity_type": "public", "availability_mode": "regional"}),
+        _change("aws_nat_gateway", "aws_nat_gateway.unknown", ["create"], None,
+                {"connectivity_type": "public", "availability_mode": None}),
+        _change("aws_nat_gateway", "aws_nat_gateway.private", ["create"], None,
+                {"connectivity_type": "private", "availability_mode": "zonal"}),
+        _change("aws_nat_gateway", "aws_nat_gateway.replacement", ["delete", "create"],
+                {"connectivity_type": "public", "availability_mode": "zonal"},
+                {"connectivity_type": "public", "availability_mode": "regional"}),
+        _change("aws_nat_gateway", "aws_nat_gateway.removed", ["delete"],
+                {"connectivity_type": "public", "availability_mode": "zonal"}, None),
+        _change("aws_nat_gateway", "aws_nat_gateway.sensitive", ["create"], None,
+                {"connectivity_type": "public", "availability_mode": "zonal"}),
+    ]
+    changes[2]["change"]["after_unknown"] = {"availability_mode": True}
+    changes[-1]["change"]["after_sensitive"] = True
+    path = _write_plan(tmp_path, changes)
+    findings = TerraformPlanScanner().scan([path])
+
+    class Pricing:
+        region = "us-east-2"
+        pricing_checked_at = None
+
+        @staticmethod
+        def available():
+            return True
+
+        @staticmethod
+        def nat_gateway_hourly_quote(region):
+            return CatalogPrice(0.045, "USD", "Hrs", "2026-11-01", "NAT hourly", "nat-hourly")
+
+    enrich_findings(findings, Pricing())
+    rows = {finding.resource_name: finding for finding in findings if finding.category == Category.COST_CHANGE}
+    assert rows["aws_nat_gateway.zonal"].optimized_monthly_cost == 32.85
+    for name in ("regional", "unknown", "private", "sensitive"):
+        assert rows[f"aws_nat_gateway.{name}"].optimized_monthly_cost is None
+    assert rows["aws_nat_gateway.replacement"].current_monthly_cost == 32.85
+    assert rows["aws_nat_gateway.replacement"].optimized_monthly_cost is None
+    assert rows["aws_nat_gateway.removed"].current_monthly_cost == 32.85
 
 
 def test_plan_pricing_separates_inline_instance_ebs_cost_changes(tmp_path):

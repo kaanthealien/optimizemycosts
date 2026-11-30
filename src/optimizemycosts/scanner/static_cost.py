@@ -148,6 +148,7 @@ def estimate_root_module(
     resource_specs: dict[str, ResourceSpec] | None = None,
     zero_cost_categories: ZeroCostCategories | None = None,
     compare_regions: tuple[str, ...] = (),
+    source_map: dict[str, Path] | None = None,
 ) -> dict:
     """Estimate selected components from statically resolved local configuration."""
     if resource_specs is not None and specs is None:
@@ -156,7 +157,7 @@ def estimate_root_module(
         raise ValueError("Comparison regions must be valid AWS region codes.")
     if len(set(compare_regions)) != len(compare_regions):
         raise ValueError("Comparison regions must be unique.")
-    modules, resources, warnings = resolve_static_project(root, pricing.region)
+    modules, resources, warnings = resolve_static_project(root, pricing.region, source_map=source_map)
     used_usage: set[str] = set()
     seen_addresses: set[str] = set()
     documents = [
@@ -394,7 +395,10 @@ def estimate_root_module(
                     row["reason"] = "Instance type cannot be resolved to a literal."
             elif resource_type == "aws_nat_gateway":
                 price, quote, quantity = _monthly_plan_price(
-                    pricing, resource_type, {}, resource_region
+                    pricing, resource_type, {
+                        "connectivity_type": _scalar(attributes.get("connectivity_type", "public")),
+                        "availability_mode": _scalar(attributes.get("availability_mode", "zonal")),
+                    }, resource_region
                 )
                 if price is not None and quote is not None and quantity is not None:
                     row["status"] = "partial"
@@ -409,7 +413,7 @@ def estimate_root_module(
                         "quantity": quantity * count,
                     }
                 else:
-                    row["reason"] = "No matching NAT Gateway price is available."
+                    row["reason"] = "Public zonal NAT configuration and a matching price are required; regional and unknown modes are not modeled."
             elif resource_type == "aws_db_instance":
                 instance_class = _scalar(attributes.get("instance_class"))
                 engine = _scalar(attributes.get("engine"))

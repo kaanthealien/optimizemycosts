@@ -939,6 +939,27 @@ class TerraformPlanScanner:
                         after = dict(after)
                         after["public_ipv4_pool"] = "amazon"
 
+                if resource_type == "aws_nat_gateway":
+                    for side in ("before", "after"):
+                        values = before if side == "before" else after
+                        if values is None:
+                            continue
+                        safe_values = dict(values)
+                        for field in ("connectivity_type", "availability_mode"):
+                            if any(
+                                change_data.get(f"{side}_{mask}") is True
+                                or (
+                                    isinstance(change_data.get(f"{side}_{mask}"), dict)
+                                    and _ecs_has_unknown(change_data[f"{side}_{mask}"].get(field))
+                                )
+                                for mask in ("unknown", "sensitive")
+                            ):
+                                safe_values[field] = None
+                        if side == "before":
+                            before = safe_values
+                        else:
+                            after = safe_values
+
                 if after is not None:
                     for finding in self.terraform_scanner._scan_resource(
                         resource_type, address, after, plan_location
@@ -1380,7 +1401,11 @@ class TerraformPlanScanner:
             before_size = after_size = None
             before_iops = after_iops = None
             before_throughput = after_throughput = None
-            changed = before_exists != after_exists
+            changed = (
+                before_exists != after_exists
+                or before_values.get("availability_mode", "zonal") != after_values.get("availability_mode", "zonal")
+                or before_values.get("connectivity_type", "public") != after_values.get("connectivity_type", "public")
+            )
         elif resource_type == "aws_lb":
             before_type = before_values.get("load_balancer_type")
             after_type = after_values.get("load_balancer_type")
@@ -1655,7 +1680,11 @@ class TerraformPlanScanner:
                 else None
             ),
         }
-        if resource_type == "aws_redshift_cluster":
+        if resource_type == "aws_nat_gateway":
+            fields = {"connectivity_type": "public", "availability_mode": "zonal"}
+            meta["before_nat_values"] = {key: before_values.get(key, default) for key, default in fields.items()}
+            meta["after_nat_values"] = {key: after_values.get(key, default) for key, default in fields.items()}
+        elif resource_type == "aws_redshift_cluster":
             fields = ("node_type", "cluster_type", "number_of_nodes", "multi_az")
             meta["before_redshift_values"] = {key: before_values.get(key) for key in fields}
             meta["after_redshift_values"] = {key: after_values.get(key) for key in fields}

@@ -161,11 +161,13 @@ def _monthly_plan_price(
             return price, quote, size_gib
 
     if resource_type == "aws_nat_gateway":
+        if values.get("connectivity_type", "public") != "public" or values.get("availability_mode", "zonal") != "zonal":
+            return None, None, None
         quote_method = getattr(pricing, "nat_gateway_hourly_quote", None)
         if callable(quote_method):
             quote = quote_method(region)
             return (
-                round(quote.amount * 730, 2) if quote and quote.currency == "USD" else None,
+                round(quote.amount * 730, 2) if quote and quote.currency == "USD" and quote.unit == "Hrs" else None,
                 quote,
                 730,
             )
@@ -397,8 +399,8 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                         }
                     )
             elif f.resource_type == "aws_nat_gateway":
-                before_values = {} if before_exists else None
-                after_values = {} if after_exists else None
+                before_values = f.meta["before_nat_values"] if before_exists else None
+                after_values = f.meta["after_nat_values"] if after_exists else None
             elif f.resource_type == "aws_lb":
                 if before_values is not None:
                     before_values["load_balancer_type"] = f.meta.get("before_lb_type")

@@ -375,6 +375,26 @@ def test_guard_evaluation_does_not_guess_conditions_or_coerce_values():
             validate_resource_configuration(ebs, attrs)
 
 
+def test_nat_scenario_rejects_regional_and_masked_availability_without_catalog_query():
+    from optimizemycosts.scanner.declarative_plan import scenario_finding
+
+    class Catalog:
+        def prices(self, *args, **kwargs):
+            raise AssertionError("Unsupported configurations must not query a catalog.")
+
+    spec = load_resource_specs_dir(SPECS_DIR)["aws_nat_gateway"]
+    for data in (
+        {"before": None, "after": {"availability_mode": "regional"}},
+        {"before": None, "after": {}, "after_unknown": {"availability_mode": True}},
+        {"before": None, "after": {"availability_mode": "zonal"}, "after_sensitive": True},
+    ):
+        finding = scenario_finding(
+            Catalog(), spec.components, "aws_nat_gateway", "aws_nat_gateway.test",
+            ["create"], data, "plan.json", "us-east-2", spec,
+        )
+        assert finding.optimized_monthly_cost is None
+
+
 def test_resource_specs_categories_and_optimizations():
     resource_specs = load_resource_specs_dir(SPECS_DIR)
     assert resource_specs["aws_instance"].category == "provisioned"

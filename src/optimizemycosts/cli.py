@@ -55,6 +55,7 @@ from optimizemycosts.scanner import (
     TerraformScanner,
 )
 from optimizemycosts.scanner.static_cost import estimate_root_module
+from optimizemycosts.scanner.static_modules import load_module_source_map
 from optimizemycosts.pricing.declarative import (
     load_categories,
     load_resource_specs,
@@ -62,6 +63,7 @@ from optimizemycosts.pricing.declarative import (
 )
 from optimizemycosts.scanner.declarative_plan import scenario_finding
 from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
+from optimizemycosts.scanner.model_coverage import resource_model_coverage
 
 app = typer.Typer(
     name="optimizemycosts",
@@ -236,6 +238,24 @@ def catalog_schema_candidates(
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 
+@catalog_app.command("resource-coverage")
+def catalog_resource_coverage(
+    schema: Path = typer.Argument(..., help="Local Terraform providers schema -json output."),
+    provider_version: Optional[str] = typer.Option(
+        None, "--provider-version", help="AWS provider version recorded by the caller, if known.",
+    ),
+) -> None:
+    """Inventory AWS provider resources and current partial or unverified model support, offline."""
+    packaged_specs = Path(__file__).resolve().parent / "specs"
+    specs_dir = packaged_specs if packaged_specs.is_dir() else Path(__file__).resolve().parent.parent.parent / "specs"
+    try:
+        result = resource_model_coverage(schema, specs_dir, provider_version)
+    except (OfferCatalogError, ValueError) as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+
+
 @catalog_app.command("audit-models")
 def catalog_audit_models(
     resource: Optional[list[str]] = typer.Option(None, "--resource", help="Terraform resource type; repeatable."),
@@ -243,7 +263,7 @@ def catalog_audit_models(
     region: Optional[list[str]] = typer.Option(None, "--region", "-r", help="AWS location; repeatable."),
     all_regions: bool = typer.Option(False, "--all-regions", help="Select locations in each cached offer index."),
 ) -> None:
-    """Audit existing usage rules against cached AWS catalog data, without network access."""
+    """Check existing usage-rule catalog compatibility only; not resource-model validation."""
     if bool(resource) == all_resources or bool(region) == all_regions:
         typer.secho(
             "Select --resource or --all-resources, and --region or --all-regions.",
@@ -435,6 +455,9 @@ def estimate(
     compare_region: Optional[list[str]] = typer.Option(
         None, "--compare-region", help="Compare supported components in this region; repeatable."
     ),
+    module_source_map: Optional[Path] = typer.Option(
+        None, "--module-source-map", help="JSON mapping exact remote module sources to local directories."
+    ),
 ) -> None:
     """Estimate selected components from local Terraform or Terragrunt code."""
     if not path.is_dir():
@@ -485,6 +508,7 @@ def estimate(
             path, pricing, usage=usage, usage_catalog=usage_catalog,
             resource_specs=resource_specs, zero_cost_categories=zero_cost_categories,
             compare_regions=tuple(compare_region or ()),
+            source_map=load_module_source_map(module_source_map) if module_source_map is not None else None,
         )
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)

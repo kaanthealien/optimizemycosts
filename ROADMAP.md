@@ -24,6 +24,7 @@
 - Generic explicit product selectors and multi-service/location scenario batches ✅
 - Offline provider-schema candidate discovery and regional usage-rule catalog audit ✅
 - Offline audit snapshot comparison for price and catalog-filter drift ✅
+- Offline provider resource coverage report with separate static and plan statuses ✅
 - Validated rule authoring and promotion of new candidate models
 - Evidence-based recommendation rules and alternative-price compatibility validation
 - Validated automatic mappings for remaining AWS resource types and locations
@@ -37,6 +38,9 @@
 - Signed and checksummed public catalog releases
 - Catalog schema validation and compatibility checks
 - More real Terragrunt plan fixtures
+- Multiple shallow Terragrunt includes and explicit local remote-source mappings ✅
+- Deep/no-merge includes, dependency outputs and verified remote module provenance
+- Independent pricing and lifecycle evidence before any model is labeled fully verified
 - Plan-secret and secret-redaction tests
 - Static root-module literal provider and resource region resolution ✅
 - Local module provider aliases and a conservative Terragrunt static subset ✅

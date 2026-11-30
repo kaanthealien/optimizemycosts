@@ -202,6 +202,14 @@ def _usage_type_pattern(region: str, suffix: str) -> re.Pattern[str]:
     return re.compile(rf"(?:(?:[A-Z0-9]+|{re.escape(region)})-)?{re.escape(suffix)}")
 
 
+class CatalogProductNotFound(ValueError):
+    """No product matched the configured catalog filters."""
+
+
+class CatalogProductAmbiguous(ValueError):
+    """More than one product matched the configured catalog filters."""
+
+
 def _tiered_price(
     catalog: PriceCatalog, region: str, quantity: Decimal, *,
     service: str, product_family: str | None, attributes: dict[str, str],
@@ -213,8 +221,10 @@ def _tiered_price(
         usage_suffix=usage_suffix, limit=2,
     )
     products = result["products"]
+    if not products and result["next_offset"] is None:
+        raise CatalogProductNotFound(f"Expected exactly one {service} {usage_suffix} product for {region}.")
     if len(products) != 1 or result["next_offset"] is not None:
-        raise ValueError(f"Expected exactly one {service} {usage_suffix} product for {region}.")
+        raise CatalogProductAmbiguous(f"Expected exactly one {service} {usage_suffix} product for {region}.")
     entry = products[0]
     if (
         not isinstance(entry, dict) or not isinstance(entry.get("product"), dict)
@@ -249,6 +259,9 @@ def _tiered_price(
     total, unit, breakdown = _calculate_tiers(term, quantity, Decimal(0), units, service)
     return total, {
         "sku": product["sku"],
+        "product_family": product.get("productFamily"),
+        "matched_attributes": {"regionCode": region, **attributes},
+        "usage_type": usage_type,
         "unit": unit,
         "quantity": float(quantity),
         "effective_date": term["effectiveDate"],
