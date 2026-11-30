@@ -6,9 +6,8 @@ version: 1
 #   - Fixed hourly charge only (the "NAT Gateway Hours" dimension).
 #   - Data-processing charges (per-GB) are excluded because they depend on
 #     runtime traffic volumes which are unknown at plan time.
-#   - Only public NAT Gateways are priced; private NAT Gateways have a
-#     different (lower) hourly rate but share the same resource type —
-#     callers should check `connectivity_type` before applying this spec.
+#   - Only known public zonal NAT Gateways are priced. Regional gateways
+#     incur hourly charges per availability zone; private gateways are unmodeled.
 #   - 730 hours/month assumed.
 
 resources:
@@ -16,6 +15,7 @@ resources:
   aws_nat_gateway:
     guards:
       - {attribute: connectivity_type, allowed: [public], default: public}
+      - {attribute: availability_mode, allowed: [zonal], default: zonal}
     components:
       - name: hourly_charge
         service_code: AmazonEC2

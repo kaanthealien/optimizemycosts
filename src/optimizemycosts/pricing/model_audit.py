@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
-from optimizemycosts.pricing.usage import _tiered_price, usage_component_rules, usage_rule_resources
+from optimizemycosts.pricing.usage import (
+    CatalogProductAmbiguous, CatalogProductNotFound, _tiered_price, usage_component_rules, usage_rule_resources,
+)
 
 
 def audit_usage_models(
@@ -52,6 +54,10 @@ def audit_usage_models(
                     row: dict[str, Any] = {
                         "resource_type": resource, "usage_field": field,
                         "architecture": architecture, "offer_code": service, "region": region,
+                        "rule": {
+                            "product_family": family, "attributes": attributes,
+                            "usage_suffix": suffix, "units": units,
+                        },
                         "rule_fingerprint": hashlib.sha256(
                             json.dumps(rule_data, sort_keys=True, separators=(",", ":")).encode("utf-8")
                         ).hexdigest(),
@@ -66,12 +72,28 @@ def audit_usage_models(
                             attributes=attributes, usage_suffix=suffix, units=units,
                         )
                     except OfferCatalogError as exc:
-                        row.update(status="unavailable", reason=str(exc))
+                        row.update(status="unavailable", reason=str(exc), reason_code="catalog_unavailable")
+                    except CatalogProductNotFound as exc:
+                        try:
+                            candidates = catalog.prices(service, region, usage_suffix=suffix, limit=1)
+                        except OfferCatalogError as lookup_error:
+                            row.update(status="unavailable", reason=str(lookup_error), reason_code="catalog_unavailable")
+                        else:
+                            row.update(
+                                status="incompatible", reason=str(exc),
+                                reason_code="product_filters_no_match" if candidates["products"]
+                                else "usage_type_no_match",
+                            )
+                    except CatalogProductAmbiguous as exc:
+                        row.update(status="incompatible", reason=str(exc), reason_code="ambiguous_product")
                     except ValueError as exc:
-                        row.update(status="incompatible", reason=str(exc))
+                        row.update(status="incompatible", reason=str(exc), reason_code="invalid_product_or_terms")
                     else:
                         row.update(
                             status="compatible", sku=quote["sku"], unit=quote["unit"],
+                            product_family=quote["product_family"],
+                            matched_attributes=quote["matched_attributes"],
+                            usage_type=quote["usage_type"],
                             effective_date=quote["effective_date"],
                             catalog_publication_date=quote["catalog_publication_date"],
                             tiers=quote["tiers"],
@@ -213,6 +235,8 @@ def compare_audit_files(baseline: Path, current: Path) -> dict[str, Any]:
         fields = [name for name in ("status", "rule_fingerprint") if old[name] != new[name]]
         if old["status"] == new["status"] == "compatible":
             fields += [name for name in ("sku", "unit", "effective_date") if old[name] != new[name]]
+            if "usage_type" in old and "usage_type" in new and old["usage_type"] != new["usage_type"]:
+                fields.append("usage_type")
             if _audit_tiers(old["tiers"]) != _audit_tiers(new["tiers"]):
                 fields.append("price_tiers")
             if old["catalog_publication_date"] != new["catalog_publication_date"]:

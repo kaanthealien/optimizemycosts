@@ -31,6 +31,7 @@ RUN uv sync --frozen --no-install-project --no-dev
 
 # Install the project itself.
 COPY src/ ./src/
+COPY specs/ ./specs/
 COPY README.md LICENSE ./
 RUN uv sync --frozen --no-dev
 

@@ -161,18 +161,30 @@ local `terragrunt.hcl` units below `live`, skipping tool caches. It resolves
 local `./` or `../` sources, or Terraform files in the unit directory when no
 Terraform block exists in the unit or its include. It resolves variable defaults and inputs, simple `var` and
 `local` references, literal module counts and map `for_each` values, provider
-aliases, and one shallow Terragrunt parent include. Literal map `for_each`
+aliases, and multiple shallow Terragrunt parent includes, in order, followed by
+child input overrides. Literal map `for_each`
 resources are expanded too. Root automatic `.tfvars` files are read; environment
 variables, explicitly supplied variable files, state and workspaces are not, so
 defaults may be overridden in a real run. A limited literal Terragrunt
-`generate` block is supported when its target does not collide. Remote modules,
-dynamic expressions, multiple/deep includes, extra arguments, Terraform JSON and
+`generate` block is supported when its target does not collide. Dynamic expressions,
+deep/no-merge includes, merging multiple inherited generate blocks, extra arguments, Terraform JSON and
 override files, unit-local Terraform files copied over a different source, and
 unsupported generation are not evaluated; affected results remain unknown.
 Terragrunt dependency outputs are not resolved. Root Terraform
 and nested Terragrunt configurations, when both exist, are reported separately.
 
-It currently prices the EC2 Linux shared-tenancy On-Demand compute and NAT Gateway fixed-hour
+Remote modules remain unknown unless explicitly mapped to local directories:
+
+```json
+{"git::https://example.com/vpc.git//module?ref=v1": "./vendor/vpc"}
+```
+
+Save this JSON locally and pass `--module-source-map path/to/map.json`. Paths are
+relative to the JSON file; source strings must match exactly, including the ref.
+No remote code is fetched or executed. The mapping does **not** verify the local
+copy's identity or revision; versioned Terraform registry modules remain unknown.
+
+It currently prices the EC2 Linux shared-tenancy On-Demand compute and public zonal NAT Gateway fixed-hour
 components, plus RDS instance, EBS storage, and regional ALB/NLB fixed-hour
 components, for literal resources and counts. EKS standard-support cluster
 hours are shown as a scenario, not a determination of the cluster's current
@@ -516,7 +528,9 @@ AWS credentials:
 | VPC, subnet, route, security group, internet gateway, ECS cluster, IAM, and selected supporting resources | Direct resource charge is reported as none; related service and usage charges remain separate |
 
 This is a partial coverage list, not a claim that every AWS resource or cost
-dimension is supported. Unsupported resources are reported explicitly.
+dimension is supported. None is claimed fully validated against the complete
+resource lifecycle and independent pricing evidence. Unsupported resources are
+reported explicitly.
 
 For `scan-plan`, ECS estimates require the service's task-definition ARN to
 match exactly one task definition in the same plan's `resource_changes` and
@@ -584,11 +598,18 @@ schema and audit the existing usage rules across cached regions:
 ```bash
 terraform providers schema -json > provider-schema.json
 uv run optimizemycosts catalog schema-candidates provider-schema.json
+uv run optimizemycosts catalog resource-coverage provider-schema.json --provider-version 6.73.0
 uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --all-regions
 uv run optimizemycosts catalog audit-models --all-resources --region eu-central-1
 ```
 
-Both `catalog` commands are offline and require cached AWS indexes; the audit
+`resource-coverage` is offline and requires no AWS index; the version is supplied
+by the caller and is not inferred or verified from Terraform schema JSON. It
+lists every AWS resource in that schema, separately reports static and plan
+support, and labels models partial, catalog-only, declared no-direct-charge
+without independent verification, or unsupported. No model is currently marked
+fully verified. Built-in specs are separately marked opt-in or disabled.
+`schema-candidates` and `audit-models` are offline and require cached AWS indexes; the audit
 also requires the relevant cached offers. Generating the provider schema
 separately requires an installed Terraform AWS provider; the tool does not run
 Terraform or initialize a backend. Schema candidates are name-based or existing
@@ -600,6 +621,10 @@ the catalog has warnings.
 Compatibility is not proof of Terraform applicability, usage, complete cost,
 or recommendation correctness, and does not promote or create rules. Stale
 cached data and missing products are reported; they do not prove AWS availability.
+In new audit results, `reason_code` distinguishes absent usage-type matches,
+product-filter mismatches, ambiguous products, invalid terms and unavailable
+catalogs. These describe the cached snapshot and query, not root-cause proof;
+stale-cache warnings must be considered separately.
 
 Save audit snapshots before and after a separately refreshed catalog, then
 compare them offline:
@@ -615,6 +640,8 @@ Audit JSON is written even when the audit exits nonzero. Comparison detects
 changed catalog rule filters, SKUs, units, effective dates and exact price
 tiers, as well as added/removed or unresolved results. It requires review and
 exits nonzero for these changes, unresolved results or catalog warnings.
+When both snapshots contain product usage types, changes in those types are
+also reported.
 Publication-date-only updates are reported separately. Both snapshots must
 use the current audit schema; older reports must be regenerated. Fingerprints
 do not cover Terraform guards or recommendation logic, and snapshots are
@@ -939,6 +966,10 @@ The generated Terragrunt plan fixture is synthetic and its regression test runs
 without Terraform, AWS credentials, or network access. Read the
 [contribution guide](./CONTRIBUTING.md), [roadmap](./ROADMAP.md), and
 [catalog schema](./CATALOG_SCHEMA.md).
+
+Measure offline static scanning with `uv run python -m scripts.benchmark_terragrunt
+--units 500`. The benchmark creates a temporary synthetic tree and reports
+elapsed time and resource counts; it is not a performance guarantee.
 
 ## Project status
 

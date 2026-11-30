@@ -27,5 +27,36 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --extra dev --extra catalog-build
 
+      - name: Lint correctness
+        run: uvx --from ruff==0.14.13 ruff check --select E9,F63,F7,F82 src tests scripts
+
       - name: Run test suite
-        run: uv run pytest
+        run: uv run pytest --cov=optimizemycosts --cov-report=term
+
+      - name: Benchmark synthetic Terragrunt units
+        run: uv run python -m scripts.benchmark_terragrunt --units 100
+
+      - name: Build and smoke-test wheel
+        run: |
+          uv build --wheel --out-dir "$RUNNER_TEMP/omc-wheels"
+          cd "$RUNNER_TEMP"
+          uv run --python ${{ matrix.python-version }} --no-project --with "$RUNNER_TEMP"/omc-wheels/*.whl optimizemycosts --help
+          uv run --python ${{ matrix.python-version }} --no-project --with "$RUNNER_TEMP"/omc-wheels/*.whl python -c 'from pathlib import Path; import optimizemycosts; from optimizemycosts.pricing.declarative import load_resource_specs_dir; assert load_resource_specs_dir(Path(optimizemycosts.__file__).parent / "specs")'
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t optimizemycosts:ci-smoke .
+      - name: Verify non-root and read-only offline scan
+        run: |
+          test "$(docker run --rm --network none --read-only --entrypoint id optimizemycosts:ci-smoke -u)" != 0
+          docker run --rm --network none --read-only \
+            -v "$GITHUB_WORKSPACE/tests/fixtures/terraform:/workspace:ro" \
+            optimizemycosts:ci-smoke scan-plan /workspace/terragrunt-mock-plan.json --offline --json > "$RUNNER_TEMP/docker-scan.json"
+          python -c 'import json, os; p=os.path.join(os.environ["RUNNER_TEMP"], "docker-scan.json"); assert json.load(open(p))["findings"]'
+          docker run --rm --network none --read-only \
+            -v "$GITHUB_WORKSPACE/tests/fixtures/terraform:/workspace:ro" \
+            optimizemycosts:ci-smoke estimate /workspace --pricing-source aws-regional --offline --specs --json > "$RUNNER_TEMP/docker-estimate.json"
+          python -c 'import json, os; p=os.path.join(os.environ["RUNNER_TEMP"], "docker-estimate.json"); assert json.load(open(p))["resources"]'

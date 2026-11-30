@@ -72,10 +72,7 @@ def _resource_mapping(resource_type: str, offers: set[str], mappings: dict[str, 
     return ("name-candidate" if len(candidates) == 1 else "unresolved"), candidates
 
 
-def inventory_provider_schema(path: Path, catalog: OfferCatalog) -> dict[str, Any]:
-    if not catalog.offline:
-        raise OfferCatalogError("Provider schema discovery requires an offline catalog.")
-
+def provider_resource_types(path: Path) -> tuple[str, list[str]]:
     def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
         for key, value in pairs:
@@ -104,10 +101,17 @@ def inventory_provider_schema(path: Path, catalog: OfferCatalog) -> dict[str, An
         for name, entry in resource_types.items()
     ):
         raise OfferCatalogError("Provider schema contains missing or invalid AWS resource schemas.")
+    return version, sorted(resource_types)
+
+
+def inventory_provider_schema(path: Path, catalog: OfferCatalog) -> dict[str, Any]:
+    if not catalog.offline:
+        raise OfferCatalogError("Provider schema discovery requires an offline catalog.")
+    version, resource_types = provider_resource_types(path)
     offers = set(catalog.services()["offers"])
     counts = {"modeled": 0, "related": 0, "name-candidate": 0, "unresolved": 0}
     resources = []
-    for resource_type in sorted(resource_types):
+    for resource_type in resource_types:
         mapping, candidates = _resource_mapping(resource_type, offers, {})
         counts[mapping] += 1
         resources.append({"resource_type": resource_type, "mapping": mapping, "offer_candidates": candidates})

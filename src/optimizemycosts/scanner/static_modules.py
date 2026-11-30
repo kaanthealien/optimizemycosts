@@ -199,6 +199,36 @@ def _local_source(base: Path, source: Any) -> Path | None:
     return (base / source).resolve()
 
 
+def load_module_source_map(path: Path) -> dict[str, Path]:
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate module source mapping: {key}.")
+            result[key] = value
+        return result
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Could not read module source map: {exc}") from exc
+    if not isinstance(data, dict) or not data:
+        raise ValueError("Module source map must be a non-empty JSON object.")
+    mappings = {}
+    for source, target in data.items():
+        if (
+            not isinstance(source, str) or not source or source != source.strip()
+            or source.startswith(("./", "../")) or "${" in source
+            or not isinstance(target, str) or not target or target != target.strip()
+        ):
+            raise ValueError("Module source map requires literal remote source keys and local directory paths.")
+        directory = (path.parent / target).resolve()
+        if not directory.is_dir():
+            raise ValueError(f"Mapped module directory is not available: {target}.")
+        mappings[source] = directory
+    return mappings
+
+
 def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple[Path, dict]], bool]:
     path = path.resolve()
     if path in stack:
@@ -214,16 +244,17 @@ def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple
             raise ValueError(f"Terragrunt include cannot be resolved: {path}.")
     else:
         raise ValueError(f"Terragrunt include cannot be resolved: {path}.")
-    if len(includes) > 1:
-        raise ValueError(f"Multiple Terragrunt includes are not supported: {path}.")
+    labels = [name for name, _ in includes]
+    if len(set(labels)) != len(labels) or (len(labels) > 1 and "" in labels):
+        raise ValueError(f"Terragrunt include labels are ambiguous: {path}.")
     inherited: dict = {}
     generated: list[tuple[Path, dict]] = []
     inherited_terraform = False
-    if includes:
-        strategy = _scalar(includes[0][1].get("merge_strategy", "shallow"))
+    for _, include in includes:
+        strategy = _scalar(include.get("merge_strategy", "shallow"))
         if strategy != "shallow":
             raise ValueError(f"Terragrunt include merge strategy is not supported: {path}.")
-        include_path = _scalar(includes[0][1].get("path"))
+        include_path = _scalar(include.get("path"))
         match = re.fullmatch(r'\$\{find_in_parent_folders\((?:"([^"/]+)")?\)\}', include_path) if isinstance(include_path, str) else None
         if match:
             name = match.group(1) or "terragrunt.hcl"
@@ -232,7 +263,12 @@ def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple
             parent = _local_source(path.parent, include_path)
         if parent is None or not parent.is_file():
             raise ValueError(f"Terragrunt include cannot be resolved: {path}.")
-        inherited, generated, inherited_terraform = _terragrunt_document(parent, stack | {path})
+        parent_inputs, parent_generated, parent_terraform = _terragrunt_document(parent, stack | {path})
+        if generated and parent_generated:
+            raise ValueError(f"Terragrunt inherited generate block merging is not supported: {path}.")
+        inherited.update(parent_inputs)
+        generated.extend(parent_generated)
+        inherited_terraform = inherited_terraform or parent_terraform
     local_values = _locals([(path, document)], {})
     inputs = document.get("inputs", {})
     if not isinstance(inputs, dict):
@@ -252,7 +288,11 @@ def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple
         target = _scalar(block.get("path"))
         if_exists = _scalar(block.get("if_exists"))
         content = _unquote(block.get("contents"))
-        match = re.fullmatch(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*)\n\1", content, re.DOTALL) if isinstance(content, str) else None
+        match = re.fullmatch(
+            r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*?)\n[ \t]*\1\n?",
+            content,
+            re.DOTALL,
+        ) if isinstance(content, str) else None
         if (
             not isinstance(target, str) or Path(target).name != target or not target.endswith(".tf")
             or if_exists not in {"skip", "overwrite", "overwrite_terragrunt", "error"}
@@ -292,10 +332,29 @@ def _instances(block: dict) -> list[tuple[str, dict]] | None:
     return [("", {})]
 
 
-def resolve_static_project(root: Path, assumed_region: str) -> tuple[list[StaticModule], list[dict], list[str]]:
+def resolve_static_project(
+    root: Path, assumed_region: str, *, source_map: dict[str, Path] | None = None,
+) -> tuple[list[StaticModule], list[dict], list[str]]:
     modules: list[StaticModule] = []
     unresolved: list[dict] = []
     warnings: list[str] = []
+
+    def source_directory(base: Path, source: Any, *, versioned: bool = False) -> Path | None:
+        local = _local_source(base, source)
+        if local is not None:
+            return local
+        value = _scalar(source)
+        if versioned or not isinstance(value, str) or "${" in value or source_map is None:
+            return None
+        mapped = source_map.get(value)
+        if mapped is not None:
+            warning = (
+                "A remote module source was mapped to a local directory by the user; "
+                "source equivalence and revision are not verified."
+            )
+            if warning not in warnings:
+                warnings.append(warning)
+        return mapped
 
     def unknown(address: str, reason: str) -> None:
         unresolved.append({
@@ -340,7 +399,9 @@ def resolve_static_project(root: Path, assumed_region: str) -> tuple[list[Static
                 for suffix, context in instances:
                     instance_block = _resolve(block, {}, {}, context)
                     instance_address = address + suffix
-                    target = _local_source(directory, instance_block.get("source"))
+                    target = source_directory(
+                        directory, instance_block.get("source"), versioned="version" in instance_block,
+                    )
                     if target is None or not target.is_dir():
                         unknown(instance_address, "Module source is not an available local directory.")
                         continue
@@ -398,7 +459,7 @@ def resolve_static_project(root: Path, assumed_region: str) -> tuple[list[Static
                     if not isinstance(terraform, list) or len(terraform) != 1 or not isinstance(terraform[0], dict):
                         raise ValueError(f"Terragrunt terraform source is not resolved: {unit}.")
                     local_values = _locals([(unit, document)], {})
-                    target = _local_source(unit.parent, _resolve(terraform[0].get("source"), {}, local_values))
+                    target = source_directory(unit.parent, _resolve(terraform[0].get("source"), {}, local_values))
                     if target is None or not target.is_dir():
                         raise ValueError(f"Terragrunt source is not an available local directory: {unit}.")
                 if target != unit.parent.resolve() and any(

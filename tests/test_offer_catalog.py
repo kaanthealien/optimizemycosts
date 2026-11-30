@@ -484,6 +484,10 @@ def test_model_audit_reports_compatible_incompatible_and_unavailable_offline(mon
     assert data["counts"] == {"compatible": 1, "incompatible": 1, "unavailable": 1}
     rows = {row["region"]: row for row in data["results"]}
     assert rows[REGION]["sku"] == "SKU1"
+    assert rows[REGION]["product_family"] == "Storage"
+    assert rows[REGION]["matched_attributes"]["storageClass"] == "General Purpose"
+    assert rows[REGION]["usage_type"] == "EUC1-TimedStorage-ByteHrs"
+    assert rows[REGION]["rule"]["usage_suffix"] == "TimedStorage-ByteHrs"
     assert len(rows[REGION]["rule_fingerprint"]) == 64
     assert rows[REGION]["tiers"][1]["unit_price_usd"] == "0.0050000000"
     assert rows["us-east-1"]["status"] == "incompatible"
@@ -503,6 +507,26 @@ def test_model_audit_reports_compatible_incompatible_and_unavailable_offline(mon
     assert unknown.exit_code == 2 and "Unknown" in unknown.output
     with pytest.raises(ValueError, match="requires an offline catalog"):
         audit_usage_models(OfferCatalog(cache_dir=tmp_path), ["aws_s3_bucket"], [REGION])
+
+
+@pytest.mark.parametrize(("unfiltered_products", "reason_code"), [
+    ([], "usage_type_no_match"),
+    ([{"product": {"sku": "other"}}], "product_filters_no_match"),
+])
+def test_model_audit_distinguishes_absent_usage_type_from_filter_mismatch(
+    tmp_path, unfiltered_products, reason_code,
+):
+    class FixtureCatalog(OfferCatalog):
+        def prices(self, service, region, **kwargs):
+            products = [] if kwargs.get("attributes") else unfiltered_products
+            return {"products": products, "next_offset": None,
+                    "publication_date": "2026-01-02", "warnings": []}
+
+    report = audit_usage_models(
+        FixtureCatalog(cache_dir=tmp_path, offline=True), ["aws_s3_bucket"], [REGION]
+    )
+    assert report["counts"]["incompatible"] == 1
+    assert report["results"][0]["reason_code"] == reason_code
 
 
 def _audit_snapshot():
@@ -555,6 +579,19 @@ def test_compare_model_audits_ignores_decimal_format_but_reports_publication(tmp
     assert report["requires_review"] is False
     assert report["counts"]["unchanged"] == 1 and report["counts"]["metadata_updated"] == 1
     assert report["metadata_updates"][0]["after"] == "2026-01-03"
+
+
+def test_compare_model_audits_detects_usage_type_drift(tmp_path):
+    baseline = _audit_snapshot()
+    baseline["results"][0]["usage_type"] = "EUC1-TimedStorage-ByteHrs"
+    current = copy.deepcopy(baseline)
+    current["results"][0]["usage_type"] = "EUC1-NewStorageType"
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    before_path.write_text(json.dumps(baseline))
+    after_path.write_text(json.dumps(current))
+    report = compare_audit_files(before_path, after_path)
+    assert report["requires_review"]
+    assert report["changes"][0]["fields"] == ["usage_type"]
 
 
 def test_compare_model_audits_flags_unresolved_added_removed_and_stale(tmp_path):
@@ -648,6 +685,54 @@ def test_provider_schema_candidates_remain_unverified_and_offline(monkeypatch, t
     duplicate = CliRunner().invoke(app, ["catalog", "schema-candidates", str(schema)])
     assert duplicate.exit_code == 2
     assert "Duplicate schema key" in duplicate.output
+
+
+def test_resource_coverage_reports_each_schema_resource_without_claiming_validation(monkeypatch, tmp_path):
+    schema = tmp_path / "schema.json"
+    names = (
+        "aws_instance", "aws_eip", "aws_eks_cluster", "aws_s3_bucket",
+        "aws_cloudwatch_log_group", "aws_ecs_task_definition", "aws_iam_role",
+        "aws_elasticache_cluster", "aws_unknown_service",
+    )
+    schema.write_text(json.dumps({
+        "format_version": "1.0", "provider_schemas": {
+            "registry.terraform.io/hashicorp/aws": {
+                "resource_schemas": {name: {"block": {}} for name in names},
+            },
+        },
+    }))
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("resource coverage must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.httpx.stream", unexpected_network)
+    runner = CliRunner()
+    result = runner.invoke(app, ["catalog", "resource-coverage", str(schema), "--provider-version", "6.73.0"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["provider_version"] == "6.73.0"
+    assert data["counts"] == {
+        "verified": 0, "partial_model": 3, "catalog_model_unverified": 2,
+        "no_direct_charge_unverified": 2, "unsupported": 2,
+    }
+    rows = {row["resource_type"]: row for row in data["resources"]}
+    assert list(rows) == sorted(names)
+    assert rows["aws_instance"]["static_estimate"] == rows["aws_instance"]["plan_review"] == "partial"
+    assert rows["aws_eip"]["static_estimate"] == "unknown"
+    assert rows["aws_eip"]["plan_review"] == "partial"
+    assert rows["aws_eks_cluster"]["static_estimate"] == "scenario"
+    assert rows["aws_s3_bucket"]["static_estimate"] == "usage-scenario"
+    assert rows["aws_cloudwatch_log_group"]["plan_review"] == "usage-unknown"
+    assert rows["aws_ecs_task_definition"]["plan_review"] == "no-direct-charge"
+    assert rows["aws_ecs_task_definition"]["built_in_spec"] == "disabled"
+    assert rows["aws_elasticache_cluster"]["built_in_spec"] == "disabled"
+    assert rows["aws_unknown_service"]["status"] == "unsupported"
+    assert runner.invoke(app, ["catalog", "resource-coverage", str(schema), "--provider-version", "6.73.0"]).stdout == result.stdout
+
+    schema.write_text('{"format_version":"1.0","provider_schemas":{}}')
+    invalid = runner.invoke(app, ["catalog", "resource-coverage", str(schema)])
+    assert invalid.exit_code == 2
+    assert "resource_schemas" in invalid.output
 
 
 @pytest.mark.parametrize("mismatch", ["region", "family", "attribute"])

@@ -75,11 +75,23 @@ selects only locations listed by the chosen catalog.
 `catalog audit-models` checks the same usage-component filters and tier parser
 against cached offer/location data, entirely offline. Its compatibility results
 do not establish Terraform applicability, complete costs or recommendation
-correctness. `catalog schema-candidates` reads Terraform provider schema JSON
+correctness. `catalog resource-coverage` separately inventories every resource
+in a local provider schema and describes static and plan support without
+claiming full model validation or checking catalog data; its provider version
+is supplied by the caller. `catalog schema-candidates` reads Terraform provider schema JSON
 and the cached offer index to discover unverified offer candidates; it never
 promotes candidates to price models.
 Version 1 audit snapshots include exact price tiers, rule-filter fingerprints
-and catalog warnings. `catalog compare-model-audits` detects rule and price
+and catalog warnings. New snapshots also record rule filters and the matching
+product family, attributes and usage type for compatible products.
+Unsuccessful checks can include `reason_code`: `usage_type_no_match`,
+`product_filters_no_match`, `ambiguous_product`, `invalid_product_or_terms`, or
+`catalog_unavailable`. The first two distinguish whether the same suffix query
+found products without additional filters; neither proves service availability
+or the underlying cause. Warnings, including stale cache warnings, apply to the
+snapshot and must be considered when interpreting results.
+`catalog compare-model-audits` detects usage type drift when both snapshots
+include it, as well as rule and price
 drift, additions, removals and unresolved results; it does not authenticate
 snapshots or verify Terraform guards or recommendation logic.
 `catalog preload` refreshes public indexes and uses their validated
@@ -87,6 +99,19 @@ service/location versioned paths to reuse unchanged files or atomically replace
 changed ones. Interrupted and failed entries can be retried on a later run.
 This cache covers the regional offer files, not separate Savings Plans lists or
 account-specific pricing.
+
+## NAT Gateway evidence and limits
+
+The public zonal hourly component assumes 730 hours per month. AWS's
+[VPC pricing page](https://aws.amazon.com/vpc/pricing/) describes regional NAT
+Gateway hourly charges per availability zone; the
+[AWS provider 6.73.0 resource documentation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/website/docs/r/nat_gateway.html.markdown)
+documents the zonal and public defaults. The provider's
+[implementation](https://github.com/hashicorp/terraform-provider-aws/blob/v6.73.0/internal/service/ec2/vpc_nat_gateway.go)
+marks availability mode as replacement-triggering. Sources checked 2026-11-30.
+Regional AZ counts and private gateways are not modeled; unknown or sensitive
+plan values must not be replaced by defaults. Processing, transfer and public IP
+charges are excluded. This evidence does not make the complete model verified.
 
 ## Distributed SQLite prototype
 

@@ -27,4 +27,14 @@
 
 ## Unreleased
 
-(Empty)
+### Added
+- Offline provider-schema resource coverage report with separate static and plan support and conservative validation labels.
+- Usage-rule audits expose matching product dimensions and detect usage-type drift between new snapshots.
+- Synthetic multi-unit Terragrunt regression covering unknown usage and generated-directory exclusion.
+- CI wheel, coverage, lint and rootless read-only Docker smoke checks.
+- Multiple shallow Terragrunt includes and explicit exact remote-source to local-directory mappings.
+- Catalog audit failure reason codes distinguish usage-type and product-filter misses.
+
+### Fixed
+- Include bundled declarative specs when building the Docker image.
+- Do not apply a single zonal NAT Gateway hourly price to regional, private or unknown configurations.
