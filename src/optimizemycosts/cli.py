@@ -59,8 +59,6 @@ from optimizemycosts.pricing.declarative import (
     load_categories,
     load_resource_specs,
     load_resource_specs_dir,
-    load_specs,
-    load_specs_dir,
 )
 from optimizemycosts.scanner.declarative_plan import scenario_finding
 from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
@@ -454,7 +452,11 @@ def estimate(
         zero_cost_categories = None
         effective_specs_dir = specs_dir
         if effective_specs_dir is None and use_builtin_specs:
-            effective_specs_dir = Path(__file__).resolve().parent.parent.parent / "specs"
+            packaged_specs = Path(__file__).resolve().parent / "specs"
+            effective_specs_dir = (
+                packaged_specs if packaged_specs.is_dir()
+                else Path(__file__).resolve().parent.parent.parent / "specs"
+            )
         if specs_file is not None or effective_specs_dir is not None:
             resource_specs = {}
             if effective_specs_dir is not None:
@@ -505,7 +507,7 @@ def estimate(
             reason.append(
                 f"\nAlternative {recommendation['alternative']}: "
                 f"${recommendation['alternative_monthly_usd']:.2f}/month. "
-                f"{recommendation['limitations']}"
+                f"{recommendation.get('limitations', '')}"
             )
         for comparison in resource.get("region_comparisons", []):
             region_amount = comparison["monthly_usd"]
@@ -837,9 +839,9 @@ def scan_plan(
         if specs_file is not None or specs_dir is not None:
             specs = {}
             if specs_dir is not None:
-                specs.update(load_specs_dir(specs_dir))
+                specs.update(load_resource_specs_dir(specs_dir))
             if specs_file is not None:
-                file_specs = load_specs(specs_file)
+                file_specs = load_resource_specs(specs_file)
                 duplicate = set(specs) & set(file_specs)
                 if duplicate:
                     raise ValueError(
@@ -860,8 +862,8 @@ def scan_plan(
                 if resource_type not in specs:
                     return None
                 return scenario_finding(
-                    scenario_catalog, specs[resource_type], resource_type, address,
-                    actions, data, file, resource_region,
+                    scenario_catalog, specs[resource_type].components, resource_type, address,
+                    actions, data, file, resource_region, resource_spec=specs[resource_type],
                 )
 
         findings = scanner.scan(plan_files, scenario_handler=scenario_handler)

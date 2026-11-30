@@ -17,6 +17,7 @@ version: 1
 resources:
 
   aws_redshift_cluster:
+    disabled_reason: "The rule does not resolve the number of compute nodes."
     components:
       - name: compute_node_ondemand
         service_code: AmazonRedshift

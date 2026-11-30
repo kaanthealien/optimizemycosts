@@ -1,10 +1,9 @@
 version: 1
 
-# S3 bucket spec — usage-based baseline component for aws_s3_bucket resources.
+# S3 bucket spec — usage-based component for aws_s3_bucket resources.
 #
 # Limitations:
-#   - Uses a baseline of 100 GB-Mo S3 Standard storage when no explicit
-#     usage_file is supplied.
+#   - Usage remains unknown without explicit values in a usage file.
 #   - PUT/GET requests, data transfer, lifecycle transitions, and replication
 #     are excluded.
 

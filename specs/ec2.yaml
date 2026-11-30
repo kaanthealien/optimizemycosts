@@ -19,6 +19,9 @@ resources:
 
   aws_instance:
     category: provisioned
+    guards:
+      - {attribute: tenancy, allowed: [default], default: default}
+      - {attribute: instance_market_options, absent: true}
     components:
       - name: compute_linux_ondemand
         service_code: AmazonEC2
@@ -30,7 +33,7 @@ resources:
           capacitystatus:  Used
           preInstalledSw:  NA
           operation:       RunInstances
-        usage_type_suffix: BoxUsage
+        usage_type_suffix: {attribute: instance_type, prefix: "BoxUsage:"}
         unit: Hrs
         quantity: {fixed: 730}
     optimizations:

@@ -130,6 +130,62 @@ resources:
         assert "unknown or sensitive" in row["meta"]["scenario_pricing"]["after"]["reason"]
 
 
+def test_declarative_plan_masks_mapped_product_family_and_usage_type(tmp_path):
+    from optimizemycosts.pricing.declarative import ComponentSpec
+    from optimizemycosts.scanner.declarative_plan import scenario_finding
+
+    class Catalog:
+        def prices(self, *args, **kwargs):
+            raise AssertionError("Sensitive or unknown pricing fields must not be queried.")
+
+    spec = ComponentSpec(
+        name="hour", service_code="Example", product_family={"attribute": "family", "map": {"a": "A"}},
+        filters={"group": "test"}, usage_type_suffix={"attribute": "usage", "map": {"b": "B"}},
+        unit="Hrs", quantity={"fixed": 730},
+    )
+    for mask, field in (("after_sensitive", "family"), ("after_unknown", "usage")):
+        finding = scenario_finding(
+            Catalog(), (spec,), "aws_example", "aws_example.x", ["create"],
+            {"before": None, "after": {"family": "a", "usage": "b"}, mask: {field: True}},
+            "plan.json", "eu-central-1",
+        )
+        assert finding.optimized_monthly_cost is None
+        assert "unknown or sensitive" in finding.meta["scenario_pricing"]["after"]["reason"]
+
+
+def test_builtin_plan_guards_prevent_unresolved_or_unsupported_pricing(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Unsupported configurations must not query the catalog.")
+
+    monkeypatch.setattr("optimizemycosts.pricing.offer_catalog.OfferCatalog.prices", unexpected)
+    unknown = _change("aws_instance", "aws_instance.unknown", ["create"], None, {
+        "instance_type": "m5.large", "tenancy": "default",
+    })
+    unknown["change"]["after_unknown"] = {"tenancy": True}
+    plan = _write_plan(tmp_path, [
+        _change("aws_instance", "aws_instance.dedicated", ["create"], None,
+                {"instance_type": "m5.large", "tenancy": "dedicated"}),
+        _change("aws_eks_cluster", "aws_eks_cluster.outpost", ["create"], None,
+                {"outpost_config": [{"outpost_arns": ["sensitive"]}]}),
+        _change("aws_redshift_cluster", "aws_redshift_cluster.multi", ["create"], None,
+                {"node_type": "ra3.xlplus", "number_of_nodes": 4}),
+        unknown,
+    ])
+    specs_dir = Path(__file__).resolve().parent.parent / "specs"
+    result = CliRunner().invoke(app, [
+        "scan-plan", str(plan), "--pricing-source", "aws-regional", "--offline",
+        "--specs-dir", str(specs_dir), "--json",
+    ])
+    assert result.exit_code == 0, result.output
+    assert "sensitive" not in result.output.replace("unknown or sensitive", "")
+    rows = {r["resource_name"]: r for r in json.loads(result.output)["findings"]}
+    assert all(row["optimized_monthly_cost"] is None for row in rows.values())
+    assert "tenancy" in rows["aws_instance.dedicated"]["meta"]["scenario_pricing"]["after"]["reason"]
+    assert "unknown or sensitive" in rows["aws_instance.unknown"]["meta"]["scenario_pricing"]["after"]["reason"]
+    assert "outpost_config" in rows["aws_eks_cluster.outpost"]["meta"]["scenario_pricing"]["after"]["reason"]
+    assert "node" in rows["aws_redshift_cluster.multi"]["meta"]["scenario_pricing"]["after"]["reason"]
+
+
 def test_static_and_terraform_plan_agree_on_fixed_components(tmp_path):
     (tmp_path / "main.tf").write_text("""
         resource "aws_db_instance" "database" {

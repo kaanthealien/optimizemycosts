@@ -199,7 +199,7 @@ def _local_source(base: Path, source: Any) -> Path | None:
     return (base / source).resolve()
 
 
-def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple[Path, dict]]]:
+def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple[Path, dict]], bool]:
     path = path.resolve()
     if path in stack:
         raise ValueError(f"Terragrunt include cycle at {path}.")
@@ -218,6 +218,7 @@ def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple
         raise ValueError(f"Multiple Terragrunt includes are not supported: {path}.")
     inherited: dict = {}
     generated: list[tuple[Path, dict]] = []
+    inherited_terraform = False
     if includes:
         strategy = _scalar(includes[0][1].get("merge_strategy", "shallow"))
         if strategy != "shallow":
@@ -231,7 +232,7 @@ def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple
             parent = _local_source(path.parent, include_path)
         if parent is None or not parent.is_file():
             raise ValueError(f"Terragrunt include cannot be resolved: {path}.")
-        inherited, generated = _terragrunt_document(parent, stack | {path})
+        inherited, generated, inherited_terraform = _terragrunt_document(parent, stack | {path})
     local_values = _locals([(path, document)], {})
     inputs = document.get("inputs", {})
     if not isinstance(inputs, dict):
@@ -268,7 +269,7 @@ def _terragrunt_document(path: Path, stack: set[Path]) -> tuple[dict, list[tuple
         isinstance(block, dict) and block.get("extra_arguments") for block in terraform
     ):
         raise ValueError(f"Terragrunt extra_arguments are not statically resolved: {path}.")
-    return inherited, generated
+    return inherited, generated, inherited_terraform or bool(terraform)
 
 
 def _instances(block: dict) -> list[tuple[str, dict]] | None:
@@ -388,22 +389,25 @@ def resolve_static_project(root: Path, assumed_region: str) -> tuple[list[Static
         for unit in units:
             prefix = "" if unit.parent == root else f"{unit.parent.relative_to(root)}::"
             try:
-                inputs, generated = _terragrunt_document(unit, set())
+                inputs, generated, has_terraform = _terragrunt_document(unit, set())
                 document = _read_hcl(unit)
                 terraform = document.get("terraform")
-                if not isinstance(terraform, list) or len(terraform) != 1 or not isinstance(terraform[0], dict):
-                    raise ValueError(f"Terragrunt terraform source is not resolved: {unit}.")
-                local_values = _locals([(unit, document)], {})
-                target = _local_source(unit.parent, _resolve(terraform[0].get("source"), {}, local_values))
-                if target is None or not target.is_dir():
-                    raise ValueError(f"Terragrunt source is not an available local directory: {unit}.")
+                if terraform is None and not has_terraform:
+                    target = unit.parent.resolve()
+                else:
+                    if not isinstance(terraform, list) or len(terraform) != 1 or not isinstance(terraform[0], dict):
+                        raise ValueError(f"Terragrunt terraform source is not resolved: {unit}.")
+                    local_values = _locals([(unit, document)], {})
+                    target = _local_source(unit.parent, _resolve(terraform[0].get("source"), {}, local_values))
+                    if target is None or not target.is_dir():
+                        raise ValueError(f"Terragrunt source is not an available local directory: {unit}.")
                 if target != unit.parent.resolve() and any(
                     list(unit.parent.glob(pattern))
                     for pattern in ("*.tf", "*.tf.json", "terraform.tfvars", "terraform.tfvars.json",
                                     "*.auto.tfvars", "*.auto.tfvars.json")
                 ):
                     raise ValueError(f"Terragrunt unit-local Terraform files are not statically merged: {unit}.")
-                if any(key in terraform[0] for key in ("include_in_copy", "exclude_from_copy")):
+                if terraform is not None and any(key in terraform[0] for key in ("include_in_copy", "exclude_from_copy")):
                     raise ValueError(f"Terragrunt source copy options are not statically resolved: {unit}.")
             except ValueError as exc:
                 unknown(prefix or ".", str(exc))

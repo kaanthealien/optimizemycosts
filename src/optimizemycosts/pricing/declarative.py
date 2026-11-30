@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from optimizemycosts.pricing.usage import PriceCatalog, _rounded, _tiered_price
+from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.scanner.terraform import _scalar
 
 
@@ -66,6 +67,8 @@ class ResourceSpec:
     components: tuple[ComponentSpec, ...]
     category: str = "provisioned"
     optimizations: tuple[OptimizationSpec, ...] = ()
+    guards: tuple[dict[str, Any], ...] = ()
+    disabled_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,17 @@ def _resolve_mapped(attributes: dict, value: str | dict) -> str:
     resolved = _scalar(attributes.get(value["attribute"]))
     if resolved is None and "default" in value:
         resolved = value["default"]
+    if "prefix" in value or "prefix_attribute" in value:
+        if not isinstance(resolved, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", resolved):
+            raise ValueError(f"Attribute {value['attribute']} is not a resolved catalog identifier.")
+        if "prefix_attribute" in value:
+            prefix_value = _scalar(attributes.get(value["prefix_attribute"]))
+            prefix = value["prefix_map"].get(str(prefix_value))
+            if prefix is None:
+                raise ValueError(f"Attribute {value['prefix_attribute']} has no catalog mapping.")
+        else:
+            prefix = value["prefix"]
+        return prefix + resolved
     mapping = value.get("map")
     if mapping is None:
         if not isinstance(resolved, str) or "${" in resolved:
@@ -107,12 +121,35 @@ def _validate_mappable(component: dict, resource: str, field: str) -> str | dict
         if not value.strip() or len(value) > 512:
             raise ValueError(f"{resource}: invalid {field}.")
         return value
+    if isinstance(value, dict) and set(value) == {"attribute", "prefix"}:
+        if (
+            field != "usage_type_suffix"
+            or not isinstance(value["attribute"], str)
+            or not _NAME.fullmatch(value["attribute"])
+            or not isinstance(value["prefix"], str)
+            or not value["prefix"]
+            or len(value["prefix"]) > 256
+        ):
+            raise ValueError(f"{resource}: invalid {field} attribute prefix.")
+        return value
+    if isinstance(value, dict) and set(value) == {"attribute", "prefix_attribute", "prefix_map"}:
+        if (
+            field != "usage_type_suffix"
+            or any(not isinstance(value[k], str) or not _NAME.fullmatch(value[k])
+                   for k in ("attribute", "prefix_attribute"))
+            or not isinstance(value["prefix_map"], dict) or not value["prefix_map"]
+            or any(not isinstance(k, str) or not isinstance(v, str) or not v or len(v) > 256
+                   for k, v in value["prefix_map"].items())
+        ):
+            raise ValueError(f"{resource}: invalid {field} mapped prefix.")
+        return value
     allowed_keys = {"attribute", "map", "default"}
     if (
         not isinstance(value, dict)
         or "attribute" not in value
         or "map" not in value
         or (set(value) - allowed_keys)
+        or not isinstance(value["attribute"], str)
         or not _NAME.fullmatch(value["attribute"])
         or not isinstance(value["map"], dict) or not value["map"]
     ):
@@ -142,7 +179,10 @@ def _parse_optimization(opt: dict, resource: str) -> OptimizationSpec:
     if not isinstance(opt_id, str) or not _NAME.fullmatch(opt_id):
         raise ValueError(f"{resource}: invalid optimization id {opt_id!r}.")
     when = opt["when"]
-    if not isinstance(when, dict) or "attribute" not in when or not _NAME.fullmatch(when["attribute"]):
+    if (
+        not isinstance(when, dict) or "attribute" not in when
+        or not isinstance(when["attribute"], str) or not _NAME.fullmatch(when["attribute"])
+    ):
         raise ValueError(f"{resource}: optimization {opt_id} requires when.attribute.")
     when_equals = when.get("equals")
     when_prefix_in = when.get("prefix_in", ())
@@ -160,7 +200,8 @@ def _parse_optimization(opt: dict, resource: str) -> OptimizationSpec:
     if "mutate" in opt:
         raw_mutate = opt["mutate"]
         if not isinstance(raw_mutate, dict) or not raw_mutate or any(
-            not _NAME.fullmatch(k) or not isinstance(v, str) or not v for k, v in raw_mutate.items()
+            not isinstance(k, str) or not _NAME.fullmatch(k) or not isinstance(v, str) or not v
+            for k, v in raw_mutate.items()
         ):
             raise ValueError(f"{resource}: optimization {opt_id} mutate must map attribute names to non-empty strings.")
         mutate = dict(raw_mutate)
@@ -169,6 +210,7 @@ def _parse_optimization(opt: dict, resource: str) -> OptimizationSpec:
         if (
             not isinstance(raw_mp, dict)
             or set(raw_mp) != {"attribute", "map"}
+            or not isinstance(raw_mp["attribute"], str)
             or not _NAME.fullmatch(raw_mp["attribute"])
             or not isinstance(raw_mp["map"], dict)
             or not raw_mp["map"]
@@ -232,12 +274,48 @@ def load_resource_specs(path: Path) -> dict[str, ResourceSpec]:
             not _RESOURCE.fullmatch(resource)
             or not isinstance(definition, dict)
             or "components" not in definition
-            or (set(definition) - {"components", "category", "optimizations"})
+            or (set(definition) - {"components", "category", "optimizations", "guards", "disabled_reason"})
         ):
             raise ValueError(f"Invalid resource spec: {resource!r}.")
         category = definition.get("category", "provisioned")
         if category not in _CATEGORIES:
             raise ValueError(f"{resource}: category must be one of {sorted(_CATEGORIES)}.")
+        disabled_reason = definition.get("disabled_reason")
+        if disabled_reason is not None and (not isinstance(disabled_reason, str) or not disabled_reason.strip()):
+            raise ValueError(f"{resource}: disabled_reason must be a non-empty string.")
+        guards = definition.get("guards", [])
+        if not isinstance(guards, list):
+            raise ValueError(f"{resource}: guards must be a list.")
+        for guard in guards:
+            if (
+                not isinstance(guard, dict) or set(guard) - {"attribute", "allowed", "default", "absent", "when"}
+                or not isinstance(guard.get("attribute"), str) or not _NAME.fullmatch(guard["attribute"])
+                or ("allowed" in guard) == ("absent" in guard)
+            ):
+                raise ValueError(f"{resource}: invalid configuration guard.")
+            if "absent" in guard:
+                if guard["absent"] is not True or "default" in guard:
+                    raise ValueError(f"{resource}: absent guard cannot have a default.")
+            else:
+                allowed = guard["allowed"]
+                if not isinstance(allowed, list) or not allowed or any(
+                    type(value) not in (str, int, bool) for value in allowed
+                ):
+                    raise ValueError(f"{resource}: guard allowed values must be non-empty scalar values.")
+                if "default" in guard and not any(
+                    type(guard["default"]) is type(value) and guard["default"] == value for value in allowed
+                ):
+                    raise ValueError(f"{resource}: guard default must be an allowed value.")
+            if "when" in guard:
+                when = guard["when"]
+                if (
+                    not isinstance(when, dict) or set(when) - {"attribute", "equals", "default"}
+                    or not {"attribute", "equals"} <= set(when)
+                    or not isinstance(when["attribute"], str) or not _NAME.fullmatch(when["attribute"])
+                    or type(when["equals"]) not in (str, int, bool)
+                    or ("default" in when and type(when["default"]) not in (str, int, bool))
+                ):
+                    raise ValueError(f"{resource}: invalid guard condition.")
         raw_opts = definition.get("optimizations", [])
         if not isinstance(raw_opts, list):
             raise ValueError(f"{resource}: optimizations must be a list.")
@@ -300,8 +378,30 @@ def load_resource_specs(path: Path) -> dict[str, ResourceSpec]:
                 name, service, product_family, filters,
                 usage_type_suffix, component["unit"], quantity,
             ))
-        result[resource] = ResourceSpec(components=tuple(parsed), category=category, optimizations=optimizations)
+        result[resource] = ResourceSpec(
+            components=tuple(parsed), category=category, optimizations=optimizations,
+            guards=tuple(guards), disabled_reason=disabled_reason,
+        )
     return result
+
+
+def validate_resource_configuration(spec: ResourceSpec, attributes: dict) -> None:
+    if spec.disabled_reason:
+        raise ValueError(spec.disabled_reason)
+    for guard in spec.guards:
+        condition = guard.get("when")
+        if condition:
+            value = _scalar(attributes.get(condition["attribute"], condition.get("default")))
+            if isinstance(value, str) and "${" in value or value is None:
+                raise ValueError(f"Guard condition {condition['attribute']} is unresolved.")
+            if type(value) is not type(condition["equals"]) or value != condition["equals"]:
+                continue
+        value = _scalar(attributes.get(guard["attribute"], guard.get("default")))
+        if guard.get("absent"):
+            if value not in (None, [], {}):
+                raise ValueError(f"Unsupported configuration: {guard['attribute']} must be absent.")
+        elif not any(type(value) is type(allowed) and value == allowed for allowed in guard["allowed"]):
+            raise ValueError(f"Unsupported or unresolved configuration: {guard['attribute']}.")
 
 
 def load_specs(path: Path) -> dict[str, tuple[ComponentSpec, ...]]:
@@ -343,6 +443,8 @@ def estimate_components(
     catalog: PriceCatalog, region: str, attributes: dict, count: int,
     specs: tuple[ComponentSpec, ...],
 ) -> tuple[float, dict[str, Any], list[str]]:
+    if any("baseline" in spec.quantity for spec in specs):
+        raise ValueError("Usage is unknown; supply explicit quantities through --usage-file.")
     total = Decimal(0)
     components = {}
     warnings: list[str] = []
@@ -412,6 +514,7 @@ def evaluate_optimizations(
     count: int,
     base_amount: float,
     resource_spec: ResourceSpec,
+    warnings: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate declarative optimization rules against the catalog and return cheaper alternatives."""
     recommendations: list[dict[str, Any]] = []
@@ -447,7 +550,10 @@ def evaluate_optimizations(
             alt_amount, alt_quote, _ = estimate_components(
                 catalog, region, mutated, count, resource_spec.components
             )
-        except Exception:
+        except (ValueError, OfferCatalogError) as exc:
+            if warnings is None:
+                raise
+            warnings.append(f"Optimization {opt.id} unavailable: {exc}")
             continue
 
         if alt_amount < base_amount:

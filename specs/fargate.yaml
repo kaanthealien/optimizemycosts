@@ -20,6 +20,7 @@ version: 1
 resources:
 
   aws_ecs_task_definition:
+    disabled_reason: "Task definitions do not establish running task count or per-task vCPU and memory hours."
     components:
       - name: vcpu
         service_code: AmazonECS

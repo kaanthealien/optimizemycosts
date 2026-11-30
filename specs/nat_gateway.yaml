@@ -14,6 +14,8 @@ version: 1
 resources:
 
   aws_nat_gateway:
+    guards:
+      - {attribute: connectivity_type, allowed: [public], default: public}
     components:
       - name: hourly_charge
         service_code: AmazonEC2

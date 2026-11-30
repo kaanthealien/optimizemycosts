@@ -18,13 +18,28 @@ resources:
 
   aws_ebs_volume:
     category: provisioned
+    guards:
+      - attribute: iops
+        allowed: [3000]
+        when: {attribute: type, equals: gp3, default: gp2}
+      - attribute: throughput
+        allowed: [125]
+        when: {attribute: type, equals: gp3, default: gp2}
     components:
       - name: storage
         service_code: AmazonEC2
         product_family: Storage
         filters:
-          volumeApiName: {attribute: type, default: gp2}
-        usage_type_suffix: EBS:VolumeUsage
+          volumeApiName:
+            attribute: type
+            default: gp2
+            map: {gp2: gp2, gp3: gp3}
+        usage_type_suffix:
+          attribute: type
+          default: gp2
+          map:
+            gp2: "EBS:VolumeUsage.gp2"
+            gp3: "EBS:VolumeUsage.gp3"
         unit: GB-Mo
         quantity: {attribute: size}
     optimizations:

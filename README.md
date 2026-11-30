@@ -158,7 +158,8 @@ uv run optimizemycosts estimate examples/ --offline --json
 `estimate` reads local Terraform modules and Terragrunt units without executing
 Terraform or Terragrunt. For example, `estimate ./live --offline` discovers
 local `terragrunt.hcl` units below `live`, skipping tool caches. It resolves
-local `./` or `../` sources, variable defaults and inputs, simple `var` and
+local `./` or `../` sources, or Terraform files in the unit directory when no
+Terraform block exists in the unit or its include. It resolves variable defaults and inputs, simple `var` and
 `local` references, literal module counts and map `for_each` values, provider
 aliases, and one shallow Terragrunt parent include. Literal map `for_each`
 resources are expanded too. Root automatic `.tfvars` files are read; environment
@@ -245,6 +246,20 @@ the before/after components. Required unknown or sensitive values and
 unresolved provider regions remain unknown. User-defined scenarios do not
 contribute to `--fail-on-cost-increase`.
 
+The bundled experimental rules are available with `estimate --specs
+--pricing-source aws-regional` (or `distributed`). They are packaged with the
+wheel and remain explicit partial scenarios, not comprehensive service models.
+Usage-based components with a baseline do not assume consumption: supply
+explicit resource quantities through `--usage-file`. Built-in rules can fail
+to match a catalog product and do not verify all resource configuration.
+Use the existing built-in estimators without `--specs` for their documented
+guards.
+The experimental EC2, EBS, EKS, NAT and RDS rules reject unsupported or
+unresolved configuration before querying. The experimental ECS task
+definition, ElastiCache, Redshift and OpenSearch rules are disabled until
+their node/task quantities can be calculated correctly. Existing estimators
+remain available without `--specs`.
+
 For static estimates, repeat `--compare-region us-west-2` to compare supported
 priced components or explicit usage scenarios in additional regions. Each
 comparison preserves the same quantities and reports missing or ambiguous
@@ -269,7 +284,9 @@ Terragrunt unit prefixes where present:
   "aws_sns_topic.standard": {"monthly_standard_request_units": 1000000},
   "aws_athena_workgroup.sql": {"monthly_on_demand_sql_billable_tb": 1.5},
   "aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 100},
-  "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000}
+  "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000},
+  "aws_secretsmanager_secret.example": {"secret_months": 1.5, "monthly_api_calls": 10000},
+  "aws_kms_key.example": {"key_version_months": 1.5, "monthly_billable_standard_requests": 10000}
 }
 ```
 
@@ -324,6 +341,15 @@ unknown, not zero:
   Enter actual monthly shard-hours and payload units, including AWS rounding;
   retention, enhanced fan-out, metrics, and other charges are excluded.
   On-demand modes are not modeled.
+- Secrets Manager: `secret_months` is prorated secret storage in months;
+  `monthly_api_calls` is an integer count. Supply replica usage separately;
+  rotation Lambda, KMS and other charges are excluded.
+- KMS: `key_version_months` is the billable key and rotation-version months,
+  including applicable prorating; `monthly_billable_standard_requests` is an
+  integer **after** allocating the 20,000 eligible free requests shared across
+  regions. The engine does not allocate that allowance or infer chargeable key
+  versions. Asymmetric and other separately priced requests, custom key stores,
+  multi-region replicas and other charges are excluded.
 
 Each resource starts independently at the first tier. Catalog tiers may
 include free allowances, but shared account usage and other free allowances,

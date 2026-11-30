@@ -13,6 +13,7 @@ from optimizemycosts.pricing.declarative import (
     ZeroCostCategories,
     estimate_components,
     evaluate_optimizations,
+    validate_resource_configuration,
 )
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import (
@@ -309,13 +310,15 @@ def estimate_root_module(
                 if usage_catalog is None:
                     raise ValueError("Pricing specs require a regional or distributed catalog.")
                 try:
+                    rspec = resource_specs.get(resource_type) if resource_specs else None
+                    if rspec is not None:
+                        validate_resource_configuration(rspec, attributes)
                     amount, quote, notes = estimate_components(
                         usage_catalog, resource_region, attributes, count, specs[resource_type]
                     )
                 except (ValueError, OfferCatalogError) as exc:
                     row["reason"] = f"Declarative component scenario unavailable: {exc}"
                 else:
-                    rspec = resource_specs.get(resource_type) if resource_specs else None
                     row["status"] = "manual-scenario"
                     row["monthly_usd"] = amount
                     if rspec is not None:
@@ -330,7 +333,7 @@ def estimate_root_module(
                             warnings.append(note)
                     if rspec is not None and rspec.optimizations:
                         recs = evaluate_optimizations(
-                            usage_catalog, resource_region, attributes, count, amount, rspec
+                            usage_catalog, resource_region, attributes, count, amount, rspec, warnings
                         )
                         if recs:
                             row["recommendations"] = recs
@@ -339,7 +342,7 @@ def estimate_root_module(
                 row["monthly_usd"] = 0.0
                 row["category"] = "zero_cost"
                 row["reason"] = (
-                    "Zero-cost AWS configuration or identity resource; no direct metered charge."
+                    "No direct metered charge for this resource. Related services and usage may incur charges."
                 )
             elif resource_type.startswith("aws_iam_") or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
                 if resource_type.startswith("aws_iam_"):
