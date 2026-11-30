@@ -475,6 +475,36 @@ def test_legacy_terragrunt_include_and_unresolved_provider(tmp_path):
     assert "include" in row["reason"].lower()
 
 
+def test_terragrunt_unit_without_source_uses_its_local_terraform(tmp_path):
+    (tmp_path / "root.hcl").write_text('inputs = { region = "us-west-2" }')
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    (unit / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        variable "region" { type = string }
+        variable "subnet_id" { type = string }
+        provider "aws" { region = var.region }
+        resource "aws_instance" "worker" {
+          instance_type = var.instance_type
+          subnet_id = var.subnet_id
+        }
+    """)
+    (unit / "terragrunt.hcl").write_text("""
+        include "root" { path = find_in_parent_folders("root.hcl") }
+        inputs = { instance_type = "t3.micro", subnet_id = dependency.vpc.outputs.subnet_id }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["address"] == "aws_instance.worker"
+    assert row["region"] == "us-west-2"
+    assert row["status"] == "partial"
+    assert row["monthly_usd"] == 73.0
+
+    (tmp_path / "root.hcl").write_text('terraform { source = "../other" }')
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None
+    assert "source is not resolved" in row["reason"]
+
+
 def test_generated_file_collision_and_override_are_not_priced(tmp_path):
     module = tmp_path / "module"
     module.mkdir()

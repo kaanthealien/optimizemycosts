@@ -21,7 +21,7 @@ from optimizemycosts.pricing.model_audit import audit_usage_models
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
-from optimizemycosts.pricing.usage import estimate_usage, s3_standard_storage
+from optimizemycosts.pricing.usage import estimate_usage, load_usage, s3_standard_storage
 from optimizemycosts.scanner.static_cost import estimate_root_module
 
 
@@ -643,6 +643,18 @@ def _create_usage_fixtures(tmp_path):
             ("kinesis-put", "Kinesis Streams", {"group": "Payload Units", "operation": "PutRequest"},
              "PutRequestPayloadUnits", "PutRequest", [("0", "Inf", "0.000000014")]),
         ],
+        "AWSSecretsManager": [
+            ("secret", "Secret", {"group": "AWSSecretsManager-Secret"},
+             "AWSSecretsManager-Secrets", "Secrets", [("0", "Inf", "0.4")]),
+            ("secret-api", "API Request", {"group": "AWSSecretsManager-APIRequest"},
+             "AWSSecretsManagerAPIRequest", "API Requests", [("0", "Inf", "0.000005")]),
+        ],
+        "awskms": [
+            ("kms-key", "Encryption Key", {},
+             "KMS-Keys", "Keys", [("0", "Inf", "1")]),
+            ("kms-api", "API Request", {"group": "awskms-APIRequest-All"},
+             "KMS-Requests", "Requests", [("0", "Inf", "0.000003")]),
+        ],
     }
     catalog = OfferCatalog(cache_dir=tmp_path / "producer")
     for service, products in services.items():
@@ -650,7 +662,8 @@ def _create_usage_fixtures(tmp_path):
                    "publicationDate": "2026-01-02T00:00:00Z", "products": {}, "terms": {"OnDemand": {}}}
         for sku, family, attributes, suffix, unit, tiers in products:
             payload["products"][sku] = {"sku": sku, "productFamily": family, "attributes": {
-                "regionCode": "eu-central-1", "operation": "", "usagetype": f"EUC1-{suffix}", **attributes,
+                "regionCode": "eu-central-1", "operation": "",
+                "usagetype": f'{"eu-central-1" if service == "awskms" else "EUC1"}-{suffix}', **attributes,
             }}
             payload["terms"]["OnDemand"][sku] = {"term": {
                 "effectiveDate": "2026-01-01T00:00:00Z", "termAttributes": {},
@@ -724,6 +737,10 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
           shard_count = 2
           stream_mode_details { stream_mode = "PROVISIONED" }
         }
+        resource "aws_secretsmanager_secret" "secret" {}
+        resource "aws_secretsmanager_secret" "unknown" {}
+        resource "aws_kms_key" "key" {}
+        resource "aws_kms_key" "unknown" {}
         resource "aws_other_resource" "manual" {}
         resource "aws_other_resource" "multiple" {}
     """)
@@ -745,6 +762,8 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
         "aws_athena_workgroup.sql": {"monthly_on_demand_sql_billable_tb": 1.5},
         "aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 10},
         "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000},
+        "aws_secretsmanager_secret.secret": {"secret_months": 1.5, "monthly_api_calls": 10000},
+        "aws_kms_key.key": {"key_version_months": 1.5, "monthly_billable_standard_requests": 10000},
         "aws_other_resource.manual": {"catalog_scenario": {
             "offer_code": "AmazonS3", "sku": "S3SKU", "unit": "GB-Mo",
             "quantity": 150, "tier_start": 90, "period": "month",
@@ -774,11 +793,15 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
             "aws_sns_topic.standard": 1.0, "aws_athena_workgroup.sql": 7.5,
             "aws_athena_workgroup.spark": 3.5,
             "aws_kinesis_stream.provisioned": 21.91,
+            "aws_secretsmanager_secret.secret": 0.65, "aws_kms_key.key": 1.53,
         }.items():
             assert rows[address]["status"] == "scenario"
             assert rows[address]["monthly_usd"] == expected
         assert rows["aws_lambda_function.unknown"]["monthly_usd"] is None
         assert "Usage quantities are unknown" in rows["aws_lambda_function.unknown"]["reason"]
+        for address in ("aws_secretsmanager_secret.unknown", "aws_kms_key.unknown"):
+            assert rows[address]["monthly_usd"] is None
+            assert "Usage quantities are unknown" in rows[address]["reason"]
         manual = rows["aws_other_resource.manual"]
         assert manual["status"] == "manual-scenario" and manual["monthly_usd"] == 1.6
         assert "applicability" in manual["reason"]
@@ -792,7 +815,7 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
         assert arm["monthly_duration_gb_seconds"]["sku"] == "lambda-duration-arm"
         assert rows["aws_apigatewayv2_api.api"]["catalog_pricing"]["components"]["monthly_http_request_units"]["tiers"][1]["quantity"] == "50"
         assert rows["aws_dynamodb_table.db"]["catalog_pricing"]["components"]["stored_gb_month"]["tiers"][0]["unit_price_usd"] == "0"
-        assert len(requests) == 11
+        assert len(requests) == 13
         before = list(requests)
         offline = runner.invoke(app, [*args, "--offline"])
         assert offline.exit_code == 0, offline.output
@@ -805,6 +828,58 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
         assert generic.exit_code == 0, generic.output
         assert json.loads(generic.stdout)["component_usd_rounded"] == 0.3
         assert requests == before
+
+
+@pytest.mark.parametrize(("resource", "field", "value"), [
+    ("aws_kms_key", "monthly_billable_standard_requests", 1.5),
+    ("aws_kms_key", "monthly_billable_standard_requests", -1),
+    ("aws_secretsmanager_secret", "monthly_api_calls", 1.5),
+    ("aws_secretsmanager_secret", "monthly_api_calls", -1),
+])
+def test_secret_and_kms_usage_reject_invalid_request_counts(tmp_path, resource, field, value):
+    path = tmp_path / "usage.json"
+    path.write_text(json.dumps({f"{resource}.example": {field: value}}))
+    with pytest.raises(ValueError):
+        load_usage(path)
+
+
+def test_kms_usage_rejects_mismatched_region_prefix(tmp_path):
+    _create_usage_fixtures(tmp_path)
+    offer = json.loads((tmp_path / "awskms-usage.json").read_text())
+
+    class WrongRegionCatalog:
+        def prices(self, service, region, **kwargs):
+            product = offer["products"]["kms-key"]
+            product["attributes"]["usagetype"] = "us-east-1-KMS-Keys"
+            return {"products": [{"product": product, "terms": {
+                "OnDemand": offer["terms"]["OnDemand"]["kms-key"],
+            }}], "next_offset": None, "publication_date": offer["publicationDate"], "warnings": []}
+
+    with pytest.raises(ValueError, match="Unexpected.*usage type"):
+        estimate_usage(WrongRegionCatalog(), "eu-central-1", "aws_kms_key",
+                       {"key_version_months": Decimal("1.5")})
+
+
+@pytest.mark.parametrize(("field", "sku", "region", "usage_type"), [
+    ("secret_months", "secret", "ap-southeast-1", "APS1-AWSSecretsManager-Secret"),
+    ("monthly_api_calls", "secret-api", "eu-west-1", "EU-AWSSecretsManager-APIRequests"),
+])
+def test_secret_manager_regional_usage_type_variants(tmp_path, field, sku, region, usage_type):
+    _create_usage_fixtures(tmp_path)
+    offer = json.loads((tmp_path / "AWSSecretsManager-usage.json").read_text())
+
+    class FixtureCatalog:
+        def prices(self, service, region, **kwargs):
+            product = offer["products"][sku]
+            product["attributes"]["usagetype"] = usage_type
+            product["attributes"]["regionCode"] = region
+            return {"products": [{"product": product, "terms": {
+                "OnDemand": offer["terms"]["OnDemand"][sku],
+            }}], "next_offset": None, "publication_date": offer["publicationDate"], "warnings": []}
+
+    amount, _, _ = estimate_usage(FixtureCatalog(), region, "aws_secretsmanager_secret",
+                                   {field: Decimal(10000)})
+    assert amount == (4000 if field == "secret_months" else 0.05)
 
 
 @pytest.mark.parametrize(("field", "sku", "usage_type", "expected"), [

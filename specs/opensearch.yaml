@@ -18,6 +18,7 @@ version: 1
 resources:
 
   aws_opensearch_domain:
+    disabled_reason: "The rule does not resolve nested cluster configuration and node-hours."
     components:
       - name: data_node_ondemand
         service_code: AmazonES

@@ -50,6 +50,9 @@ include = [
     "src/optimizemycosts/data/aws-price-catalog.json.gz.sha256",
 ]
 
+[tool.hatch.build.targets.wheel.force-include]
+"specs" = "optimizemycosts/specs"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]

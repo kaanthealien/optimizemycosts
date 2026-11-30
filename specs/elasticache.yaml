@@ -17,6 +17,7 @@ version: 1
 resources:
 
   aws_elasticache_cluster:
+    disabled_reason: "The rule does not calculate monthly node-hours from the configured node count."
     components:
       - name: node_ondemand
         service_code: AmazonElastiCache
@@ -33,6 +34,7 @@ resources:
   # The declarative engine cannot compute arithmetic; callers must set count
   # to cover the total node count, so quantity stays at 730 per node.
   aws_elasticache_replication_group:
+    disabled_reason: "The rule does not resolve the number of cache nodes."
     components:
       - name: node_ondemand
         service_code: AmazonElastiCache

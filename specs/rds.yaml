@@ -17,24 +17,29 @@ resources:
 
   aws_db_instance:
     category: provisioned
+    guards:
+      - {attribute: multi_az, allowed: [true, false]}
     components:
       - name: instance_ondemand
         service_code: AmazonRDS
         product_family: Database Instance
         filters:
           instanceType:     {attribute: instance_class}
-          databaseEngine:   {attribute: engine}
+          databaseEngine:
+            attribute: engine
+            map: {mysql: MySQL, postgres: PostgreSQL, mariadb: MariaDB}
           deploymentOption:
             attribute: multi_az
             map:
               "False": Single-AZ
               "True":  Multi-AZ
-          licenseModel: General public license
+          licenseModel: No license required
         usage_type_suffix:
-          attribute: multi_az
-          map:
-            "False": InstanceUsage
-            "True":  Multi-AZUsage
+          attribute: instance_class
+          prefix_attribute: multi_az
+          prefix_map:
+            "False": "InstanceUsage:"
+            "True": "Multi-AZUsage:"
         unit: Hrs
         quantity: {fixed: 730}
     optimizations:

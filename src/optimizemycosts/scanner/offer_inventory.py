@@ -39,6 +39,8 @@ _RELATED_OFFERS = {
     "aws_dynamodb_table": "AmazonDynamoDB",
     "aws_athena_workgroup": "AmazonAthena",
     "aws_kinesis_stream": "AmazonKinesis",
+    "aws_secretsmanager_secret": "AWSSecretsManager",
+    "aws_kms_key": "awskms",
 }
 
 

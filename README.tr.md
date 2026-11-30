@@ -160,7 +160,8 @@ uv run optimizemycosts estimate examples/ --offline --json
 `estimate`, Terraform veya Terragrunt çalıştırmadan yerel Terraform modüllerini
 ve Terragrunt unit'lerini okur. Örneğin `estimate ./live --offline`, `live`
 altındaki yerel `terragrunt.hcl` unit'lerini araç cache'lerini atlayarak bulur.
-Yerel `./` veya `../` kaynakları, değişken varsayılanları ve girdileri, basit
+Yerel `./` veya `../` kaynakları veya unit ve include içinde Terraform bloğu
+yoksa unit dizinindeki Terraform dosyaları; değişken varsayılanları ve girdileri, basit
 `var` ve `local` referansları, sabit modül `count` ve map `for_each` değerleri,
 provider alias'ları ve tek bir shallow Terragrunt parent include çözümlenir.
 Kaynaklardaki sabit map `for_each` de açılır. Kök otomatik `.tfvars` dosyaları
@@ -246,6 +247,18 @@ bileşenleri karşılaştırır. Gerekli bilinmeyen veya hassas değerler ve
 çözümlenemeyen provider bölgeleri bilinmeyen kalır. Kullanıcı senaryoları
 `--fail-on-cost-increase` hesabına katılmaz.
 
+Deneysel yerleşik kurallar `estimate --specs --pricing-source aws-regional`
+(veya `distributed`) ile açılır. Wheel paketine dahildir; kapsamlı servis
+modeli değil, açıkça kısmi senaryolardır. Kullanım bazlı bileşenlerdeki
+baseline otomatik uygulanmaz: miktarları `--usage-file` ile belirtin. Kurallar
+katalog ürünüyle eşleşmeyebilir ve kaynağın tüm yapılandırmasını doğrulamaz.
+Belgelenmiş korumaları olan mevcut tahminler için `--specs` kullanmayın.
+Deneysel EC2, EBS, EKS, NAT ve RDS kuralları desteklenmeyen veya
+çözümlenemeyen yapılandırmayı katalog sorgusundan önce reddeder. Deneysel ECS
+task definition, ElastiCache, Redshift ve OpenSearch kuralları node/task
+miktarları doğru hesaplanana kadar devre dışıdır. Mevcut tahminler `--specs`
+olmadan kullanılabilir.
+
 Statik tahminlerde `--compare-region us-west-2` seçeneğini tekrarlayarak
 desteklenen fiyat bileşenlerini veya açık kullanım senaryolarını başka
 bölgelerle karşılaştırabilirsiniz. Her karşılaştırma aynı miktarları kullanır;
@@ -269,7 +282,9 @@ ve Terragrunt unit öneklerini de içeren adreslerle `usage.json` oluşturun:
   "aws_sns_topic.standard": {"monthly_standard_request_units": 1000000},
   "aws_athena_workgroup.sql": {"monthly_on_demand_sql_billable_tb": 1.5},
   "aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 100},
-  "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000}
+  "aws_kinesis_stream.provisioned": {"monthly_standard_shard_hours": 1460, "monthly_put_payload_units": 1000000},
+  "aws_secretsmanager_secret.example": {"secret_months": 1.5, "monthly_api_calls": 10000},
+  "aws_kms_key.example": {"key_version_months": 1.5, "monthly_billable_standard_requests": 10000}
 }
 ```
 
@@ -324,6 +339,15 @@ bilinmeyendir:
   birimleri. Gerçek aylık miktarları AWS yuvarlamalarıyla girin; retention,
   enhanced fan-out, metrikler ve diğer ücretler hariçtir. On-demand modları
   modellenmez.
+- Secrets Manager: `secret_months` süreye göre oranlanmış secret-ay,
+  `monthly_api_calls` tam sayı istek miktarıdır. Replica kullanımını ayrı girin;
+  rotation Lambda, KMS ve diğer ücretler hariçtir.
+- KMS: `key_version_months` süreye göre oranlanmış, ücretlendirilen anahtar ve
+  rotation sürümü-ay miktarıdır. `monthly_billable_standard_requests`, bölgeler
+  arasında paylaşılan 20.000 uygun ücretsiz isteğin dağıtılmasından **sonraki**
+  tam sayı miktardır. Motor bu hakkı dağıtmaz veya ücretli anahtar sürümlerini
+  çıkarmaz. Asimetrik ve farklı fiyatlı diğer istekler, custom key store,
+  multi-region replica ve diğer ücretler hariçtir.
 
 Her kaynak ilk kademeden bağımsız fiyatlandırılır. Katalog kademeleri ücretsiz
 kullanım içerebilir; hesaptaki diğer kullanımların ortak kademelere etkisi,

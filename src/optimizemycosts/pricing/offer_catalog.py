@@ -19,6 +19,7 @@ import ijson
 from ijson.common import ObjectBuilder
 
 from optimizemycosts.pricing.catalog_builder import _normalize_region
+from optimizemycosts.pricing.usage import _usage_type_pattern
 
 _BASE = "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws"
 _CODE = re.compile(r"[A-Za-z0-9]{1,128}")
@@ -376,7 +377,7 @@ class OfferCatalog:
                 not isinstance(suffix, str) or not suffix or len(suffix) > 512 for suffix in suffixes
             ):
                 raise OfferCatalogError("Invalid usage type suffix.")
-            patterns = tuple(re.compile(rf"(?:[A-Z0-9]+-)?{re.escape(suffix)}") for suffix in suffixes)
+            patterns = tuple(_usage_type_pattern(region, suffix) for suffix in suffixes)
             conditions.append("usage_type_match(json_extract(payload_json(payload), '$.attributes.usagetype')) = 1")
         path, metadata = self.fetch(service, region)
         where = " WHERE " + " AND ".join(conditions) if conditions else ""

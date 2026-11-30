@@ -17,8 +17,8 @@ from optimizemycosts.pricing.catalog_batch import estimate_catalog_batch
 from optimizemycosts.pricing.model_audit import audit_usage_models, compare_audit_files
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.usage import (
-    ManualCatalogScenario, ManualCatalogScenarios, estimate_catalog_scenario, estimate_catalog_scenarios,
-    estimate_usage, load_usage,
+    ManualCatalogScenario, ManualCatalogScenarios, ManualCatalogSelector, estimate_catalog_scenario,
+    estimate_catalog_scenarios, estimate_catalog_selector, estimate_usage, load_usage,
 )
 from optimizemycosts.pricing.aws import PublicCatalogPricing
 from optimizemycosts.scanner.static_cost import estimate_root_module
@@ -331,6 +331,43 @@ def test_batch_scenario_rechecks_selected_product_after_catalog_change():
     result = estimate_catalog_batch(Catalog(), {"schema_version": 1, "scenarios": [scenario]})
     assert result["counts"]["unresolved"] == 1
     assert "does not match" in result["results"][0]["reason"]
+
+
+def test_full_region_usage_type_filter_and_revalidation(tmp_path):
+    catalog = OfferCatalog(cache_dir=tmp_path, offline=True)
+    catalog.root.mkdir(parents=True)
+    (catalog.root / "services.json").write_text(json.dumps({
+        "offers": {"AmazonQuickSight": {"offerCode": "AmazonQuickSight"}},
+    }))
+    (catalog.root / "regions").mkdir()
+    (catalog.root / "regions" / "AmazonQuickSight.json").write_text(json.dumps(_indexes("AmazonQuickSight")))
+    offer = _offer("AmazonQuickSight")
+    offer["products"]["SKU1"]["attributes"]["usagetype"] = f"{REGION}-Request"
+    offer["products"]["SKU2"]["attributes"].update({
+        "group": "Reader", "usagetype": "us-east-1-Request",
+    })
+    raw = tmp_path / "offer.json"
+    raw.write_text(json.dumps(offer))
+    database = catalog.root / "offers" / "AmazonQuickSight" / f"{REGION}.sqlite3"
+    database.parent.mkdir(parents=True)
+    OfferCatalog._build_database(raw, database, "AmazonQuickSight", REGION)
+    products = catalog.prices("AmazonQuickSight", REGION, usage_suffix="Request")["products"]
+    assert [entry["product"]["sku"] for entry in products] == ["SKU1"]
+
+    selector = ManualCatalogSelector("AmazonQuickSight", "Business Analytics", {"group": "Reader"},
+                                     "Request", "Requests", Decimal(40), Decimal(90))
+    assert estimate_catalog_selector(catalog, REGION, selector)["component_usd_rounded"] == 0.25
+
+    class ChangedCatalog:
+        def prices(self, service, region, *, sku=None, **kwargs):
+            entry = copy.deepcopy(products[0])
+            if sku is not None:
+                entry["product"]["attributes"]["usagetype"] = "us-east-1-Request"
+            return {"products": [entry], "next_offset": None,
+                    "publication_date": offer["publicationDate"], "warnings": []}
+
+    with pytest.raises(ValueError, match="does not match"):
+        estimate_catalog_selector(ChangedCatalog(), REGION, selector)
 
 
 @pytest.mark.parametrize("multiple", [False, True])

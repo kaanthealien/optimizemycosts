@@ -1,6 +1,7 @@
 """Validation of the shipped declarative spec files."""
 
 from pathlib import Path
+import json
 
 import pytest
 
@@ -118,7 +119,7 @@ def test_ec2_spec_resolves_instance_type_attribute():
 def test_ebs_spec_resolves_size_attribute():
     merged = load_specs_dir(SPECS_DIR)
     storage = merged["aws_ebs_volume"][0]
-    assert storage.filters["volumeApiName"] == {"attribute": "type", "default": "gp2"}
+    assert storage.filters["volumeApiName"]["map"] == {"gp2": "gp2", "gp3": "gp3"}
     assert storage.quantity == {"attribute": "size"}
     assert storage.unit == "GB-Mo"
 
@@ -133,10 +134,9 @@ def test_rds_spec_uses_attribute_map_for_deployment_option():
     assert "True" in component.filters["deploymentOption"]["map"]
     assert component.filters["deploymentOption"]["map"]["False"] == "Single-AZ"
     assert component.filters["deploymentOption"]["map"]["True"] == "Multi-AZ"
-    # usage_type_suffix is also mapped
-    assert isinstance(component.usage_type_suffix, dict)
-    assert component.usage_type_suffix["map"]["False"] == "InstanceUsage"
-    assert component.usage_type_suffix["map"]["True"] == "Multi-AZUsage"
+    assert component.usage_type_suffix["prefix_map"] == {
+        "False": "InstanceUsage:", "True": "Multi-AZUsage:",
+    }
 
 
 def test_lb_spec_uses_attribute_map_for_product_family():
@@ -210,6 +210,169 @@ def test_categories_yaml_matches_zero_cost_resources():
     assert categories.matches("aws_internet_gateway")
     assert not categories.matches("aws_instance")
     assert not categories.matches("aws_s3_bucket")
+    assert not categories.matches("aws_vpc_endpoint")
+    assert not categories.matches("aws_route53_zone")
+    assert not categories.matches("aws_ssm_parameter")
+
+
+def test_shipped_ec2_and_ebs_specs_match_actual_usage_type_shapes(tmp_path, monkeypatch):
+    from optimizemycosts.pricing.declarative import estimate_components
+    from optimizemycosts.pricing.offer_catalog import OfferCatalog
+
+    products = {
+        "ec2": {
+            "sku": "ec2", "productFamily": "Compute Instance",
+            "attributes": {
+                "regionCode": "eu-central-1", "instanceType": "m5.large",
+                "operatingSystem": "Linux", "tenancy": "Shared", "capacitystatus": "Used",
+                "preInstalledSw": "NA", "operation": "RunInstances",
+                "usagetype": "EUC1-BoxUsage:m5.large",
+            },
+        },
+        "ebs": {
+            "sku": "ebs", "productFamily": "Storage",
+            "attributes": {
+                "regionCode": "eu-central-1", "volumeApiName": "gp3",
+                "usagetype": "EUC1-EBS:VolumeUsage.gp3",
+            },
+        },
+    }
+    terms = {
+        sku: {"term": {
+            "effectiveDate": "2026-01-01",
+            "priceDimensions": {"price": {
+                "unit": unit, "beginRange": "0", "endRange": "Inf",
+                "pricePerUnit": {"USD": price},
+            }},
+        }} for sku, unit, price in (("ec2", "Hrs", "0.1"), ("ebs", "GB-Mo", "0.08"))
+    }
+    raw, database = tmp_path / "offer.json", tmp_path / "offer.sqlite3"
+    raw.write_text(json.dumps({
+        "offerCode": "AmazonEC2", "publicationDate": "2026-01-01",
+        "products": products, "terms": {"OnDemand": terms},
+    }))
+    OfferCatalog._build_database(raw, database, "AmazonEC2", "eu-central-1")
+    catalog = OfferCatalog(cache_dir=tmp_path, offline=True)
+    monkeypatch.setattr(catalog, "fetch", lambda service, region: (
+        database, {"publicationDate": "2026-01-01"},
+    ))
+    specs = load_specs_dir(SPECS_DIR)
+    assert estimate_components(catalog, "eu-central-1", {"instance_type": "m5.large"}, 1, specs["aws_instance"])[0] == 73
+    assert estimate_components(catalog, "eu-central-1", {"type": "gp3", "size": 100}, 1, specs["aws_ebs_volume"])[0] == 8
+    with pytest.raises(ValueError, match="no catalog mapping"):
+        estimate_components(catalog, "eu-central-1", {"type": "io1", "size": 100}, 1, specs["aws_ebs_volume"])
+
+
+def test_shipped_rds_rule_matches_actual_single_and_multi_az_catalog_shapes(tmp_path, monkeypatch):
+    from optimizemycosts.pricing.declarative import estimate_components, validate_resource_configuration
+    from optimizemycosts.pricing.offer_catalog import OfferCatalog
+
+    products = {}
+    terms = {}
+    for sku, deployment, usage in (
+        ("single", "Single-AZ", "EUC1-InstanceUsage:db.t3.medium"),
+        ("multi", "Multi-AZ", "EUC1-Multi-AZUsage:db.t3.medium"),
+    ):
+        products[sku] = {
+            "sku": sku, "productFamily": "Database Instance",
+            "attributes": {
+                "regionCode": "eu-central-1", "instanceType": "db.t3.medium",
+                "databaseEngine": "MySQL", "deploymentOption": deployment,
+                "licenseModel": "No license required", "usagetype": usage,
+            },
+        }
+        terms[sku] = {"term": {
+            "effectiveDate": "2026-01-01",
+            "priceDimensions": {"price": {
+                "unit": "Hrs", "beginRange": "0", "endRange": "Inf",
+                "pricePerUnit": {"USD": "0.1" if sku == "single" else "0.2"},
+            }},
+        }}
+    raw, database = tmp_path / "rds.json", tmp_path / "rds.sqlite3"
+    raw.write_text(json.dumps({
+        "offerCode": "AmazonRDS", "publicationDate": "2026-01-01",
+        "products": products, "terms": {"OnDemand": terms},
+    }))
+    OfferCatalog._build_database(raw, database, "AmazonRDS", "eu-central-1")
+    catalog = OfferCatalog(cache_dir=tmp_path, offline=True)
+    monkeypatch.setattr(catalog, "fetch", lambda service, region: (
+        database, {"publicationDate": "2026-01-01"},
+    ))
+    spec = load_resource_specs_dir(SPECS_DIR)["aws_db_instance"]
+    for multi_az, expected in ((False, 73), (True, 146)):
+        values = {"engine": "mysql", "instance_class": "db.t3.medium", "multi_az": multi_az}
+        validate_resource_configuration(spec, values)
+        assert estimate_components(catalog, "eu-central-1", values, 1, spec.components)[0] == expected
+    with pytest.raises(ValueError, match="multi_az"):
+        validate_resource_configuration(spec, {"multi_az": "False"})
+
+
+def test_optimization_catalog_failure_is_reported():
+    from optimizemycosts.pricing.offer_catalog import OfferCatalogError
+
+    class Catalog:
+        def prices(self, *args, **kwargs):
+            raise OfferCatalogError("Alternative shard unavailable.")
+
+    warnings = []
+    spec = load_resource_specs_dir(SPECS_DIR)["aws_instance"]
+    recommendations = evaluate_optimizations(
+        Catalog(), "eu-central-1", {"instance_type": "m5.large"}, 1, 73, spec, warnings,
+    )
+    assert recommendations == []
+    assert warnings == ["Optimization graviton_upgrade unavailable: Alternative shard unavailable."]
+
+
+def test_builtin_guards_reject_unsupported_configuration_before_querying(tmp_path):
+    from optimizemycosts.pricing.aws import PublicCatalogPricing
+    from optimizemycosts.scanner.static_cost import estimate_root_module
+
+    class Catalog:
+        def prices(self, *args, **kwargs):
+            raise AssertionError("Unsupported configurations must not query a catalog.")
+
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_instance" "dedicated" { instance_type = "m5.large" tenancy = "dedicated" }
+        resource "aws_instance" "spot" { instance_type = "m5.large" instance_market_options {} }
+        resource "aws_instance" "unknown" { instance_type = "m5.large" tenancy = var.tenancy }
+        resource "aws_nat_gateway" "private" { connectivity_type = "private" }
+        resource "aws_eks_cluster" "outpost" { outpost_config {} }
+        resource "aws_ebs_volume" "extra" { type = "gp3" size = 100 iops = 6000 throughput = 125 }
+        resource "aws_ebs_volume" "unknown" { type = "gp3" size = 100 iops = var.iops throughput = 125 }
+        resource "aws_redshift_cluster" "warehouse" { node_type = "ra3.xlplus" }
+        resource "aws_ecs_task_definition" "task" { cpu = "1024" memory = "2048" }
+        resource "aws_elasticache_replication_group" "cache" { node_type = "cache.t3.micro" }
+    """)
+    report = estimate_root_module(
+        tmp_path, PublicCatalogPricing(offline=True), usage_catalog=Catalog(),
+        resource_specs=load_resource_specs_dir(SPECS_DIR),
+    )
+    rows = {row["address"]: row for row in report["resources"]}
+    assert len(rows) == 10
+    for row in rows.values():
+        assert row["monthly_usd"] is None
+        assert row["status"] == "unknown"
+    assert "tenancy" in rows["aws_instance.dedicated"]["reason"]
+    assert "instance_market_options" in rows["aws_instance.spot"]["reason"]
+    assert "outpost_config" in rows["aws_eks_cluster.outpost"]["reason"]
+    assert "iops" in rows["aws_ebs_volume.extra"]["reason"]
+    assert "node" in rows["aws_redshift_cluster.warehouse"]["reason"]
+
+
+def test_guard_evaluation_does_not_guess_conditions_or_coerce_values():
+    from optimizemycosts.pricing.declarative import validate_resource_configuration
+
+    specs = load_resource_specs_dir(SPECS_DIR)
+    ebs = specs["aws_ebs_volume"]
+    validate_resource_configuration(ebs, {"type": "gp2", "size": 20})
+    validate_resource_configuration(ebs, {"type": "gp3", "size": 20, "iops": 3000, "throughput": 125})
+    for attrs in (
+        {"type": "${var.type}", "iops": 3000, "throughput": 125},
+        {"type": "gp3", "iops": "3000", "throughput": 125},
+        {"type": "gp3", "iops": 3000},
+    ):
+        with pytest.raises(ValueError):
+            validate_resource_configuration(ebs, attrs)
 
 
 def test_resource_specs_categories_and_optimizations():
@@ -308,10 +471,10 @@ def test_evaluate_optimizations_and_three_tier_static_estimate(tmp_path):
     assert vol["recommendations"][0]["alternative_monthly_usd"] == 8.0
     assert vol["recommendations"][0]["monthly_savings_usd"] == 2.0
 
-    # 3. Usage-based baseline (S3 100 GB-Mo)
+    # 3. Usage cannot be inferred from configuration.
     s3 = rows["aws_s3_bucket.assets"]
-    assert s3["category"] == "usage_based"
-    assert s3["monthly_usd"] == 2.3
+    assert s3["monthly_usd"] is None
+    assert "explicit quantities" in s3["reason"]
 
     # 4. Zero-cost configuration resource
     sg = rows["aws_security_group.web"]

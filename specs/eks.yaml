@@ -13,12 +13,16 @@ version: 1
 resources:
 
   aws_eks_cluster:
+    guards:
+      - {attribute: outpost_config, absent: true}
     components:
       - name: standard_support
         service_code: AmazonEKS
         product_family: Compute
         filters:
-          operation: EKS
-        usage_type_suffix: EKS-Hours:perCluster
-        unit: Hrs
+          operation: CreateOperation
+          tiertype: HAStandard
+          locationType: AWS Region
+        usage_type_suffix: AmazonEKS-Hours:perCluster
+        unit: Hours
         quantity: {fixed: 730}

@@ -6,7 +6,9 @@ import re
 from typing import Any
 
 from optimizemycosts.models import Category, Finding, Severity
-from optimizemycosts.pricing.declarative import ComponentSpec, estimate_components
+from optimizemycosts.pricing.declarative import (
+    ComponentSpec, ResourceSpec, estimate_components, validate_resource_configuration,
+)
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import PriceCatalog
 
@@ -34,10 +36,22 @@ def _blocked(mask: Any, keys: set[str]) -> bool:
 def scenario_finding(
     catalog: PriceCatalog, specs: tuple[ComponentSpec, ...], resource_type: str,
     address: str, actions: list, data: dict, file: str, assumed_region: str | None,
+    resource_spec: ResourceSpec | None = None,
 ) -> Finding:
     keys = {"region"}
+    if resource_spec is not None:
+        for guard in resource_spec.guards:
+            keys.add(guard["attribute"])
+            if "when" in guard:
+                keys.add(guard["when"]["attribute"])
     for spec in specs:
         keys.update(value["attribute"] for value in spec.filters.values() if isinstance(value, dict))
+        if isinstance(spec.product_family, dict):
+            keys.add(spec.product_family["attribute"])
+        if isinstance(spec.usage_type_suffix, dict):
+            keys.add(spec.usage_type_suffix["attribute"])
+            if "prefix_attribute" in spec.usage_type_suffix:
+                keys.add(spec.usage_type_suffix["prefix_attribute"])
         if "attribute" in spec.quantity:
             keys.add(spec.quantity["attribute"])
 
@@ -76,6 +90,8 @@ def scenario_finding(
             continue
         regions[side] = region
         try:
+            if resource_spec is not None:
+                validate_resource_configuration(resource_spec, values)
             amount, quote, warnings = estimate_components(catalog, region, values, 1, specs)
         except (ValueError, OfferCatalogError) as exc:
             amounts[side] = None

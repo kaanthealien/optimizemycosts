@@ -54,10 +54,12 @@ Supported regional cost adapters can derive their existing normalized
 components from this cache; they do not model every stored product or term.
 Static `estimate` usage scenarios also read selected raw On-Demand tiers from
 the generic or distributed cache for S3, Lambda, CloudWatch Logs, ECR, API
-Gateway HTTP, SQS, DynamoDB, SNS, Athena SQL and Spark, and provisioned Kinesis;
+Gateway HTTP, SQS, DynamoDB, SNS, Athena SQL and Spark, provisioned Kinesis,
+Secrets Manager and KMS;
 their explicit input fields and exclusions are documented in the
 README. These standalone scenarios do not resolve account-wide tiers; catalog
 tiers can include free allowances, but other allowances are not resolved.
+KMS standard request quantities must already exclude the shared free allowance.
 For explicitly selected SKUs, `catalog estimate` and an opt-in
 `catalog_scenario` or `catalog_scenarios` usage entry can calculate one or
 more regional raw On-Demand components. They require a supplied tier start

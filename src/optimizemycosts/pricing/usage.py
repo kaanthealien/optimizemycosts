@@ -30,12 +30,15 @@ _USAGE_FIELDS = {
     "aws_sns_topic": {"monthly_fifo_publish_requests", "monthly_standard_request_units"},
     "aws_athena_workgroup": {"monthly_on_demand_sql_billable_tb", "monthly_spark_billable_dpu_hours"},
     "aws_kinesis_stream": {"monthly_standard_shard_hours", "monthly_put_payload_units"},
+    "aws_secretsmanager_secret": {"secret_months", "monthly_api_calls"},
+    "aws_kms_key": {"key_version_months", "monthly_billable_standard_requests"},
 }
 _INTEGER_FIELDS = {
     "monthly_requests", "monthly_http_request_units", "monthly_standard_request_units",
     "monthly_fifo_request_units", "monthly_read_request_units", "monthly_write_request_units",
     "monthly_fifo_publish_requests",
     "monthly_put_payload_units",
+    "monthly_api_calls", "monthly_billable_standard_requests",
 }
 
 
@@ -195,6 +198,10 @@ def load_usage(path: Path) -> dict[str, UsageSpec]:
     return usage
 
 
+def _usage_type_pattern(region: str, suffix: str) -> re.Pattern[str]:
+    return re.compile(rf"(?:(?:[A-Z0-9]+|{re.escape(region)})-)?{re.escape(suffix)}")
+
+
 def _tiered_price(
     catalog: PriceCatalog, region: str, quantity: Decimal, *,
     service: str, product_family: str | None, attributes: dict[str, str],
@@ -227,7 +234,7 @@ def _tiered_price(
     usage_type = product_attributes.get("usagetype")
     suffixes = (usage_suffix,) if isinstance(usage_suffix, str) else usage_suffix
     if not isinstance(usage_type, str) or not any(
-        re.fullmatch(rf"(?:[A-Z0-9]+-)?{re.escape(suffix)}", usage_type) for suffix in suffixes
+        _usage_type_pattern(region, suffix).fullmatch(usage_type) for suffix in suffixes
     ):
         raise ValueError(f"Unexpected {service} usage type for {region}.")
     terms = entry["terms"].get("OnDemand", {})
@@ -365,10 +372,7 @@ def estimate_catalog_selector(
         (selector.product_family is not None and product.get("productFamily") != selector.product_family)
         or any(attributes.get(key) != value for key, value in selector.attributes.items())
         or not isinstance(attributes.get("usagetype"), str)
-        or not re.fullmatch(
-            rf"(?:[A-Z0-9]+-)?{re.escape(selector.usage_type_suffix)}",
-            attributes["usagetype"],
-        )
+        or not _usage_type_pattern(region, selector.usage_type_suffix).fullmatch(attributes["usagetype"])
     ):
         raise ValueError("Selected product changed or does not match the scenario filters.")
     estimate["period"] = "month"
@@ -521,6 +525,23 @@ def usage_component_rules(
             "monthly_put_payload_units": ("AmazonKinesis", "Kinesis Streams",
                 {"group": "Payload Units", "operation": "PutRequest"},
                 "PutRequestPayloadUnits", ("PutRequest",)),
+        }
+    elif resource_type == "aws_secretsmanager_secret":
+        configs = {
+            "secret_months": ("AWSSecretsManager", "Secret",
+                {"group": "AWSSecretsManager-Secret", "operation": ""},
+                ("AWSSecretsManager-Secrets", "AWSSecretsManager-Secret"), ("Secrets",)),
+            "monthly_api_calls": ("AWSSecretsManager", "API Request",
+                {"group": "AWSSecretsManager-APIRequest", "operation": ""},
+                ("AWSSecretsManagerAPIRequest", "AWSSecretsManager-APIRequests"), ("API Requests",)),
+        }
+    elif resource_type == "aws_kms_key":
+        configs = {
+            "key_version_months": ("awskms", "Encryption Key",
+                {"operation": ""}, "KMS-Keys", ("Keys",)),
+            "monthly_billable_standard_requests": ("awskms", "API Request",
+                {"group": "awskms-APIRequest-All", "operation": ""},
+                "KMS-Requests", ("Requests",)),
         }
     else:
         raise ValueError(f"Unsupported usage resource: {resource_type}.")
