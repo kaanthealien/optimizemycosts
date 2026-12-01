@@ -2,7 +2,7 @@ name: Update public AWS price catalog
 
 on:
   schedule:
-    - cron: "0 6 * * 2"
+    - cron: "17 23 * * 1"
   workflow_dispatch:
 
 permissions:

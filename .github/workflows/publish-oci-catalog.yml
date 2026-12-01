@@ -2,7 +2,7 @@ name: Publish AWS OCI catalog
 
 on:
   schedule:
-    - cron: "0 9 * * 2"
+    - cron: "37 1 * * 2"
   workflow_dispatch:
     inputs:
       publish:

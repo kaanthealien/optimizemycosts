@@ -820,8 +820,9 @@ provide integrity relative to that index, not publisher authentication.
 An opt-in [OCI catalog publishing workflow](.github/workflows/publish-oci-catalog.yml)
 prepares all published locations, uploads a candidate to a separate GHCR
 package, verifies its root digest and only then updates `latest`. Production
-publication has not been run on GitHub. Its weekly schedule is disabled unless the
-repository variable `OMC_CATALOG_PUBLISH_ENABLED` is set to `true`; manual
+publication has not been run on GitHub. Its weekly schedule is Tuesday 01:37 UTC
+(04:37 in Türkiye) and is disabled unless the repository variable
+`OMC_CATALOG_PUBLISH_ENABLED` is set to `true`; manual
 full publication requires explicitly checking the `publish` input. A manual
 `prepare_only` dispatch builds the full catalog without authenticating to GHCR,
 uploading a package or changing `latest`; it reports shard counts, preparation
@@ -940,7 +941,8 @@ accessible; private repositories cannot serve it anonymously. Set
 use `--offline` with the bundled snapshot.
 
 The [catalog workflow](./.github/workflows/update-aws-price-catalog.yml)
-refreshes supported regional prices weekly, validates the catalog and tests,
+refreshes supported regional prices on Monday at 23:17 UTC (Tuesday 02:17 in
+Türkiye), validates the catalog and tests,
 then dispatches the Docker publication workflow. A successful dispatch starts
 a separate build; check that build for publication errors. Offline users need
 to pull the updated image to receive the new bundled snapshot.
