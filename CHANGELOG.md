@@ -8,6 +8,11 @@
 - The tool is now fully static and local: no AWS credentials or API calls
 
 ### Added
+- No-direct-charge families for S3 bucket settings, Lambda permissions/aliases/URLs/layers, SQS and
+  SNS policies, EventBridge rules/targets and CloudWatch Logs resource policies; Lambda event source
+  mappings only without provisioned pollers or metrics
+- Usage-based unknowns (metric filters, flow logs, Route 53 records, S3 lifecycle/replication and
+  similar) name the billed dimension instead of "not supported"
 - Remote modules from the `terraform init` cache (`.terraform/modules/modules.json`, source and
   exact version checked), the Terragrunt cache (single matching `.terragrunt-cache` entry) and
   prefix entries in `--module-source-map` with `//subdirectory` and `?ref=`

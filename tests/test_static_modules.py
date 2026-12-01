@@ -529,19 +529,29 @@ def test_free_resource_families_and_conditional_free_types(tmp_path):
         resource "aws_codedeploy_deployment_group" "ecs" { ecs_service { cluster_name = "c" } }
         resource "aws_codedeploy_deployment_group" "onprem" { on_premises_instance_tag_filter { key = "k" } }
         resource "aws_cloudwatch_log_metric_filter" "m" {}
+        resource "aws_s3_bucket_public_access_block" "b" {}
+        resource "aws_lambda_permission" "l" {}
+        resource "aws_lambda_event_source_mapping" "default" {}
+        resource "aws_lambda_event_source_mapping" "provisioned" { provisioned_poller_config { minimum_pollers = 1 } }
+        resource "aws_s3_bucket_lifecycle_configuration" "lc" {}
     """)
     rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
     for address in (
         "aws_security_group_rule.r", "aws_lb_target_group.t", "aws_appautoscaling_policy.p",
         "aws_ssm_parameter.standard", "aws_codedeploy_deployment_group.ecs",
+        "aws_s3_bucket_public_access_block.b", "aws_lambda_permission.l", "aws_lambda_event_source_mapping.default",
     ):
         assert rows[address]["status"] == "no-direct-charge", address
         assert rows[address]["documentation_url"].startswith("https://aws.amazon.com/")
     for address in (
         "aws_ssm_parameter.advanced", "aws_ssm_parameter.dynamic",
         "aws_codedeploy_deployment_group.onprem", "aws_cloudwatch_log_metric_filter.m",
+        "aws_lambda_event_source_mapping.provisioned", "aws_s3_bucket_lifecycle_configuration.lc",
     ):
         assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
+    # Usage-based types say which billed dimension is missing instead of "not supported".
+    assert "custom metrics" in rows["aws_cloudwatch_log_metric_filter.m"]["reason"]
+    assert "transition requests" in rows["aws_s3_bucket_lifecycle_configuration.lc"]["reason"]
 
 
 def test_terragrunt_function_evaluator_never_reads_outside_the_scanned_root(tmp_path):
