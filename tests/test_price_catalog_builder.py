@@ -7,6 +7,7 @@ from optimizemycosts.pricing.catalog_builder import (
     build_catalog,
     validate_catalog_coverage,
 )
+from optimizemycosts.pricing.aws import PublicCatalogPricing
 
 
 def _product(sku, family, attributes, price, unit, *, effective_date="2026-11-20T00:00:00Z"):
@@ -25,6 +26,7 @@ def _product(sku, family, attributes, price, unit, *, effective_date="2026-11-20
                             f"{sku}.dimension": {
                                 "unit": unit,
                                 "beginRange": "0",
+                                "endRange": "Inf",
                                 "pricePerUnit": {"USD": str(price)},
                                 "description": "test price",
                             }
@@ -88,7 +90,11 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
             _product(
                 "ebs-gp3",
                 "Storage",
-                {"regionCode": region, "volumeApiName": "gp3"},
+                {
+                    "regionCode": region, "volumeApiName": "gp3",
+                    "servicecode": "AmazonEC2", "locationType": "AWS Region",
+                    "operation": "", "usagetype": "EUC1-EBS:VolumeUsage.gp3",
+                },
                 0.08,
                 "GB-Mo",
             ),
@@ -133,6 +139,46 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
         "ebs-gp3",
         "rds-mysql",
     }
+
+
+@pytest.mark.parametrize(
+    ("region", "prefix"), [("eu-central-1", "EUC1-"), ("us-east-1", "")]
+)
+def test_builder_selects_only_flat_regional_ebs_storage(tmp_path, region, prefix):
+    base = {
+        "regionCode": region, "servicecode": "AmazonEC2",
+        "locationType": "AWS Region", "operation": "",
+    }
+    products = [
+        _product(volume, "Storage", {
+            **base, "volumeApiName": volume,
+            "usagetype": f"{prefix}EBS:VolumeUsage.{volume}",
+        }, price, "GB-Mo")
+        for volume, price in (("gp2", 0.1), ("gp3", 0.08))
+    ]
+    gp3 = {**base, "volumeApiName": "gp3", "usagetype": f"{prefix}EBS:VolumeUsage.gp3"}
+    for sku, attributes, unit in [
+        ("local-zone", {**gp3, "locationType": "AWS Local Zone"}, "GB-Mo"),
+        ("outposts", {**gp3, "locationType": "AWS Outposts"}, "GB-Mo"),
+        ("wrong-usage", {**gp3, "usagetype": f"{prefix}EBS:VolumeUsage.gp2"}, "GB-Mo"),
+        ("operation", {**gp3, "operation": "other"}, "GB-Mo"),
+        ("service", {**gp3, "servicecode": "Other"}, "GB-Mo"),
+        ("wrong-unit", gp3, "Hrs"),
+        ("tiered", gp3, "GB-Mo"),
+    ]:
+        products.append(_product(sku, "Storage", attributes, 0.5, unit))
+    products[-1]["terms"]["OnDemand"]["tiered"]["tiered.term"]["priceDimensions"]["tiered.dimension"]["endRange"] = "100"
+    offer = tmp_path / "AmazonEC2.json"
+    _write_offer(offer, products)
+    output = tmp_path / "catalog.json.gz"
+    build_catalog({(region, "AmazonEC2"): offer}, output)
+
+    catalog = json.loads(gzip.decompress(output.read_bytes()))
+    assert {row["sku"] for row in catalog["prices"]} == {"gp2", "gp3"}
+    pricing = PublicCatalogPricing(region=region, offline=True)
+    pricing._catalog = catalog
+    assert pricing.ebs_storage_quote("gp2").amount == 0.1
+    assert pricing.ebs_storage_quote("gp3").amount == 0.08
 
 
 def test_builder_selects_only_regional_alb_and_nlb_hourly_rates(tmp_path):
@@ -491,4 +537,3 @@ def test_builder_does_not_publish_catalog_with_incomplete_region_coverage(tmp_pa
         )
 
     assert not output.exists()
-

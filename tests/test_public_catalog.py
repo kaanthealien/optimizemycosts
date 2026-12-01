@@ -2,9 +2,11 @@ import gzip
 import hashlib
 import json
 from contextlib import contextmanager
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 
+import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
@@ -316,11 +318,22 @@ def test_offline_plan_reports_unsupported_public_catalog_region(tmp_path):
     assert all(f["estimated_monthly_change"] is None for f in payload["findings"])
 
 
-def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mixed_dates", [False, True])
+def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypatch, tmp_path, mixed_dates):
     def unexpected_network(*args, **kwargs):
         raise AssertionError("offline mode must not access the network")
 
     monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", unexpected_network)
+    if mixed_dates:
+        find_price = PublicCatalogPricing._find_catalog_price
+
+        def find_price_with_different_date(self, catalog, service_code, filters, *, units):
+            quote = find_price(self, catalog, service_code, filters, units=units)
+            if quote is not None and service_code == "AWSELB":
+                return replace(quote, catalog_publication_date="1900-01-01T00:00:00Z")
+            return quote
+
+        monkeypatch.setattr(PublicCatalogPricing, "_find_catalog_price", find_price_with_different_date)
     (tmp_path / "main.tf").write_text("""
         resource "aws_instance" "web" { instance_type = "t3.micro" count = 2 }
         resource "aws_instance" "dynamic" { instance_type = var.instance_type }
@@ -363,7 +376,18 @@ def test_static_estimate_reports_known_components_and_unknowns_offline(monkeypat
     assert resources["aws_instance.other_region"]["region_source"] == "resource"
     assert resources["module.child"]["status"] == "unknown"
     assert "source" in resources["module.child"]["reason"].lower()
-    assert payload["catalog_publication_date"]
+    dates = {
+        row["catalog_pricing"]["catalog_publication_date"]
+        for row in resources.values() if row["catalog_pricing"]
+    }
+    assert all(dates)
+    if len(dates) == 1:
+        assert payload["catalog_publication_date"] == dates.pop()
+    else:
+        assert payload["catalog_publication_date"] is None
+        assert "Prices use different catalog publication dates; see each resource." in payload["warnings"]
+    if mixed_dates:
+        assert len(dates) > 1
 
 
 def test_static_no_direct_charge_has_aws_reference_and_unknown_is_not_free(monkeypatch, tmp_path):
