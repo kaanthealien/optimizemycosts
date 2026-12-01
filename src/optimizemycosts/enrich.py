@@ -16,6 +16,49 @@ from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
 from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_node_count
 
 
+FIXED_FEE_RESOURCES = frozenset({
+    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+})
+_HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
+
+
+def _fixed_fee_price(
+    pricing: AWSPricing, resource_type: str, values: dict, region: str,
+) -> tuple[float | None, CatalogPrice | None, int | None]:
+    """Monthly (or hourly x 730) fixed fees; guards have already excluded unmodeled variants."""
+    quote_method = getattr(pricing, "fixed_fee_quote", None)
+    if not callable(quote_method):
+        return None, None, None
+    quantity = 1
+    if resource_type == "aws_kms_key":
+        kind = "kms_key"
+    elif resource_type == "aws_secretsmanager_secret":
+        kind = "secretsmanager_secret"
+    elif resource_type == "aws_cloudwatch_metric_alarm":
+        period = values.get("period")
+        # A single-metric alarm needs a metric name; its value does not change the price.
+        if values.get("metric_name") in (None, "") or type(period) is not int:
+            return None, None, None
+        if period >= 60 and period % 60 == 0:
+            kind = "cloudwatch_alarm_standard"
+        elif period in _HIGH_RESOLUTION_PERIODS:
+            kind = "cloudwatch_alarm_high_resolution"
+        else:
+            return None, None, None
+    elif resource_type == "aws_vpc_endpoint":
+        subnets = values.get("subnet_ids")
+        # One network interface per subnet (Availability Zone); the subnet IDs need not be resolved.
+        if values.get("vpc_endpoint_type") != "Interface" or not isinstance(subnets, list) or not subnets:
+            return None, None, None
+        kind, quantity = "vpc_interface_endpoint", 730 * len(subnets)
+    else:
+        return None, None, None
+    quote = quote_method(kind, region)
+    if quote is None or quote.currency != "USD":
+        return None, None, None
+    return round(quote.amount * quantity, 2), quote, quantity
+
+
 def _monthly_plan_price(
     pricing: AWSPricing,
     resource_type: str,
@@ -24,6 +67,8 @@ def _monthly_plan_price(
 ) -> tuple[float | None, CatalogPrice | None, int | None]:
     if resource_type in GUARDS and guard_violation(resource_type, values) is not None:
         return None, None, None
+    if resource_type in FIXED_FEE_RESOURCES:
+        return _fixed_fee_price(pricing, resource_type, values, region)
     if resource_type == "aws_instance":
         instance_type = values.get("instance_type")
         if not instance_type:
