@@ -50,3 +50,106 @@ IAM_NO_DIRECT_CHARGE_RESOURCES = frozenset({
 
 def is_iam_no_direct_charge(resource_type: str) -> bool:
     return resource_type in IAM_NO_DIRECT_CHARGE_RESOURCES
+
+
+# Configuration-only resource families. Each family is backed by the AWS pricing page that lists
+# the service's billed dimensions; none of these resources is a billed dimension. Types whose
+# configuration can create billed usage (metric filters publish custom metrics, EFS backup
+# policies enable AWS Backup, Route 53 records serve billed queries) are deliberately absent.
+_FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "VPC networking configuration has no direct charge; NAT gateways, endpoints, public IPv4 "
+        "addresses and data transfer are billed separately.",
+        "https://aws.amazon.com/vpc/pricing/",
+        (
+            "aws_security_group_rule", "aws_vpc_security_group_ingress_rule",
+            "aws_vpc_security_group_egress_rule", "aws_network_acl", "aws_network_acl_rule",
+            "aws_network_acl_association", "aws_route", "aws_main_route_table_association",
+            "aws_default_route_table", "aws_default_security_group", "aws_default_network_acl",
+            "aws_vpc_dhcp_options", "aws_vpc_dhcp_options_association", "aws_egress_only_internet_gateway",
+        ),
+    ),
+    (
+        "Load balancer listeners, rules and target groups have no direct charge; the load balancer "
+        "hours and capacity units are billed on the load balancer.",
+        "https://aws.amazon.com/elasticloadbalancing/pricing/",
+        (
+            "aws_lb_listener", "aws_lb_listener_rule", "aws_lb_target_group", "aws_lb_target_group_attachment",
+            "aws_lb_listener_certificate", "aws_alb_listener", "aws_alb_listener_rule", "aws_alb_target_group",
+            "aws_alb_target_group_attachment", "aws_alb_listener_certificate",
+        ),
+    ),
+    (
+        "RDS subnet, parameter and option groups have no direct charge; instances and storage are billed.",
+        "https://aws.amazon.com/rds/pricing/",
+        ("aws_db_subnet_group", "aws_db_parameter_group", "aws_db_option_group", "aws_rds_cluster_parameter_group"),
+    ),
+    (
+        "ElastiCache parameter groups have no direct charge; cache nodes are billed.",
+        "https://aws.amazon.com/elasticache/pricing/",
+        ("aws_elasticache_parameter_group",),
+    ),
+    (
+        "Auto Scaling has no additional charge; the scaled resources and any CloudWatch alarms are billed.",
+        "https://aws.amazon.com/autoscaling/pricing/",
+        (
+            "aws_appautoscaling_target", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
+            "aws_autoscaling_policy", "aws_autoscaling_schedule",
+        ),
+    ),
+    (
+        "CodeDeploy applications and deployment configurations have no charge; only on-premises "
+        "instance updates are billed.",
+        "https://aws.amazon.com/codedeploy/pricing/",
+        ("aws_codedeploy_app", "aws_codedeploy_deployment_config"),
+    ),
+    (
+        "KMS aliases have no charge; keys and requests are billed on the key.",
+        "https://aws.amazon.com/kms/pricing/",
+        ("aws_kms_alias",),
+    ),
+    (
+        "EC2 key pairs and launch templates have no charge; launched instances are billed.",
+        "https://aws.amazon.com/ec2/pricing/on-demand/",
+        ("aws_key_pair", "aws_launch_template"),
+    ),
+    (
+        "ECR repository and lifecycle policies have no charge; stored images and transfer are billed.",
+        "https://aws.amazon.com/ecr/pricing/",
+        ("aws_ecr_lifecycle_policy", "aws_ecr_repository_policy"),
+    ),
+    (
+        "EFS mount targets, access points and file system policies have no charge; storage and "
+        "throughput are billed on the file system.",
+        "https://aws.amazon.com/efs/pricing/",
+        ("aws_efs_mount_target", "aws_efs_access_point", "aws_efs_file_system_policy"),
+    ),
+    (
+        "SES identities have no charge; sent and received email is billed.",
+        "https://aws.amazon.com/ses/pricing/",
+        ("aws_ses_domain_identity", "aws_ses_domain_dkim"),
+    ),
+)
+
+FAMILY_NO_DIRECT_CHARGE_RESOURCES: dict[str, tuple[str, str]] = {
+    resource_type: (description, url)
+    for description, url, resource_types in _FAMILIES
+    for resource_type in resource_types
+}
+
+# Free only when the configuration provably selects the free option. The predicate receives the
+# statically resolved attributes and returns True only for a literal, free configuration.
+CONDITIONAL_NO_DIRECT_CHARGE: dict[str, tuple[str, str, object]] = {
+    "aws_ssm_parameter": (
+        "Standard-tier SSM parameters have no storage charge; Advanced parameters and higher "
+        "throughput API interactions are billed.",
+        "https://aws.amazon.com/systems-manager/pricing/",
+        # The provider default tier is Standard; any other or unresolved tier is not free.
+        lambda attributes: attributes.get("tier", "Standard") == "Standard",
+    ),
+    "aws_codedeploy_deployment_group": (
+        "CodeDeploy deployments to EC2, Lambda and ECS have no charge; on-premises instance updates are billed.",
+        "https://aws.amazon.com/codedeploy/pricing/",
+        lambda attributes: not ({"on_premises_instance_tag_filter", "on_premises_instance_tag_set"} & set(attributes)),
+    ),
+}
