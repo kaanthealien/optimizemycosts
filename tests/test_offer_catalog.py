@@ -22,6 +22,7 @@ from optimizemycosts.pricing.usage import (
 )
 from optimizemycosts.pricing.aws import PublicCatalogPricing
 from optimizemycosts.scanner.static_cost import estimate_root_module
+from optimizemycosts.scanner.offer_inventory import add_coverage_review_groups
 
 
 REGION = "eu-central-1"
@@ -674,6 +675,14 @@ def test_provider_schema_candidates_remain_unverified_and_offline(monkeypatch, t
     assert rows["aws_quicksight_analysis"]["offer_candidates"] == ["AmazonQuickSight"]
     assert rows["aws_quicksight_analysis"]["mapping"] == "name-candidate"
     assert rows["aws_something_else"]["offer_candidates"] == []
+    assert rows["aws_quicksight_analysis"]["cost_classification"] == "unknown"
+    assert rows["aws_quicksight_analysis"]["model_status"] == "unsupported"
+    groups = {(group["kind"], group["offer_candidate"]): group for group in data["review_groups"]}
+    assert groups[("offer_candidate", "AmazonQuickSight")]["resource_types"] == ["aws_quicksight_analysis"]
+    assert groups[("offer_candidate", "AmazonQuickSight")]["classification_counts"] == {"unknown": 1}
+    assert groups[("offer_candidate", "AmazonS3")]["classification_counts"] == {"usage_charge_possible": 1}
+    assert groups[("no_candidate", None)]["resource_types"] == ["aws_something_else"]
+    assert groups[("no_candidate", None)]["resource_family"] == "something"
     assert "not validated" in data["warnings"][0]
     assert len(calls) == 1
 
@@ -687,12 +696,38 @@ def test_provider_schema_candidates_remain_unverified_and_offline(monkeypatch, t
     assert "Duplicate schema key" in duplicate.output
 
 
+def test_schema_review_groups_keep_ambiguous_offers_separate():
+    inventory = {"resources": [
+        {"resource_type": "aws_example_a", "offer_candidates": ["AmazonExample"]},
+        {"resource_type": "aws_example_b", "offer_candidates": ["AmazonExample", "AWSExample"]},
+        {"resource_type": "aws_example_c", "offer_candidates": []},
+        {"resource_type": "aws_other_c", "offer_candidates": []},
+    ], "warnings": []}
+    coverage = {"resources": [
+        {"resource_type": name, "cost_classification": "unknown", "status": "unsupported"}
+        for name in ("aws_example_a", "aws_example_b", "aws_example_c", "aws_other_c")
+    ]}
+    add_coverage_review_groups(inventory, coverage)
+    groups = {(group["kind"], group["offer_candidate"]): group for group in inventory["review_groups"]}
+    assert groups[("offer_candidate", "AmazonExample")]["resource_types"] == ["aws_example_a"]
+    assert groups[("ambiguous", None)]["resource_types"] == ["aws_example_b"]
+    unmatched = {group["resource_family"]: group for group in inventory["review_groups"]
+                 if group["kind"] == "no_candidate"}
+    assert unmatched["example"]["resource_types"] == ["aws_example_c"]
+    assert unmatched["other"]["resource_types"] == ["aws_other_c"]
+    assert all(row["cost_classification"] == "unknown" for row in inventory["resources"])
+    coverage["resources"].pop()
+    with pytest.raises(OfferCatalogError, match="schema changed"):
+        add_coverage_review_groups(inventory, coverage)
+
+
 def test_resource_coverage_reports_each_schema_resource_without_claiming_validation(monkeypatch, tmp_path):
     schema = tmp_path / "schema.json"
     names = (
         "aws_instance", "aws_eip", "aws_eks_cluster", "aws_s3_bucket",
         "aws_cloudwatch_log_group", "aws_ecs_task_definition", "aws_iam_role",
-        "aws_elasticache_cluster", "aws_unknown_service",
+        "aws_elasticache_cluster", "aws_unknown_service", "aws_vpc", "aws_nat_gateway",
+        "aws_iam_policy", "aws_flow_log",
     )
     schema.write_text(json.dumps({
         "format_version": "1.0", "provider_schemas": {
@@ -712,8 +747,8 @@ def test_resource_coverage_reports_each_schema_resource_without_claiming_validat
     data = json.loads(result.stdout)
     assert data["provider_version"] == "6.73.0"
     assert data["counts"] == {
-        "verified": 0, "partial_model": 3, "catalog_model_unverified": 2,
-        "no_direct_charge_unverified": 2, "unsupported": 2,
+        "verified": 0, "partial_model": 4, "catalog_model_unverified": 2,
+        "no_direct_charge_unverified": 4, "unsupported": 3,
     }
     rows = {row["resource_type"]: row for row in data["resources"]}
     assert list(rows) == sorted(names)
@@ -727,12 +762,85 @@ def test_resource_coverage_reports_each_schema_resource_without_claiming_validat
     assert rows["aws_ecs_task_definition"]["built_in_spec"] == "disabled"
     assert rows["aws_elasticache_cluster"]["built_in_spec"] == "disabled"
     assert rows["aws_unknown_service"]["status"] == "unsupported"
+    assert rows["aws_instance"]["cost_classification"] == "direct_charge_possible"
+    assert rows["aws_ecs_task_definition"]["cost_classification"] == "indirect_charge_possible"
+    assert rows["aws_eip"]["cost_classification"] == "conditional_charge_possible"
+    assert rows["aws_cloudwatch_log_group"]["cost_classification"] == "usage_charge_possible"
+    assert rows["aws_vpc"]["cost_classification"] == "no_direct_charge"
+    assert rows["aws_vpc"]["price_components"][0]["name"] == "vpc_itself"
+    assert "not been established" in rows["aws_unknown_service"]["classification_reason"]
+    assert rows["aws_nat_gateway"]["price_components"][0]["unit"] == "Hrs"
+    assert "availability_mode" in rows["aws_nat_gateway"]["price_components"][0]["inputs"]
+    assert rows["aws_iam_role"]["cost_classification"] == "no_direct_charge"
+    assert rows["aws_iam_policy"]["cost_classification"] == "unknown"
+    assert rows["aws_flow_log"]["cost_classification"] == "usage_charge_possible"
+    assert rows["aws_flow_log"]["plan_review"] == "usage-unknown"
+    assert rows["aws_flow_log"]["classification_evidence"][0]["source"].startswith("https://docs.aws.amazon.com/")
+    assert "v6.73.0" in rows["aws_flow_log"]["classification_evidence"][1]["source"]
+    assert rows["aws_unknown_service"]["classification_evidence"] == []
+    assert rows["aws_instance"]["model_evidence"] == "service_pricing_reviewed"
+    assert rows["aws_unknown_service"]["model_evidence"] == "unassessed"
+    assert all(row["status"] != "verified" for row in rows.values())
+    assert all(
+        row["classification_evidence"][0]["source"].startswith(
+            ("https://aws.amazon.com/", "https://docs.aws.amazon.com/")
+        )
+        for row in rows.values() if row["classification_evidence"]
+    )
+    assert sum(data["cost_classification_counts"].values()) == len(names)
     assert runner.invoke(app, ["catalog", "resource-coverage", str(schema), "--provider-version", "6.73.0"]).stdout == result.stdout
 
     schema.write_text('{"format_version":"1.0","provider_schemas":{}}')
     invalid = runner.invoke(app, ["catalog", "resource-coverage", str(schema)])
     assert invalid.exit_code == 2
     assert "resource_schemas" in invalid.output
+
+
+def test_resource_coverage_classifies_reviewed_types_without_generalizing(tmp_path):
+    expected = {
+        "aws_iam_role": "no_direct_charge",
+        "aws_iam_role_policy": "no_direct_charge",
+        "aws_iam_role_policy_attachment": "no_direct_charge",
+        "aws_flow_log": "usage_charge_possible",
+        "aws_ecs_cluster": "indirect_charge_possible",
+        "aws_db_instance": "direct_charge_possible",
+        "aws_eks_cluster": "direct_charge_possible",
+        "aws_s3_bucket": "usage_charge_possible",
+        "aws_lambda_function": "usage_charge_possible",
+        "aws_lb": "direct_charge_possible",
+        "aws_dynamodb_table": "conditional_charge_possible",
+        "aws_opensearch_domain": "direct_charge_possible",
+        "aws_redshift_cluster": "direct_charge_possible",
+        "aws_elasticache_cluster": "direct_charge_possible",
+        "aws_route53_zone": "conditional_charge_possible",
+        "aws_sqs_queue": "usage_charge_possible",
+        "aws_sns_topic": "usage_charge_possible",
+        "aws_athena_workgroup": "usage_charge_possible",
+        "aws_ecr_repository": "usage_charge_possible",
+        "aws_apigatewayv2_api": "usage_charge_possible",
+        "aws_kinesis_stream": "conditional_charge_possible",
+        "aws_secretsmanager_secret": "conditional_charge_possible",
+        "aws_kms_key": "conditional_charge_possible",
+        "aws_iam_policy": "unknown",
+        "aws_route53_record": "unknown",
+    }
+    schema = tmp_path / "schema.json"
+    schema.write_text(json.dumps({
+        "format_version": "1.0", "provider_schemas": {
+            "registry.terraform.io/hashicorp/aws": {
+                "resource_schemas": {name: {"block": {}} for name in expected},
+            },
+        },
+    }))
+    result = CliRunner().invoke(app, ["catalog", "resource-coverage", str(schema)])
+    assert result.exit_code == 0, result.output
+    rows = {row["resource_type"]: row for row in json.loads(result.stdout)["resources"]}
+    assert {name: row["cost_classification"] for name, row in rows.items()} == expected
+    for name in expected:
+        if expected[name] != "unknown":
+            assert len(rows[name]["classification_evidence"]) == 2
+            assert rows[name]["classification_reason"]
+            assert rows[name]["status"] != "verified"
 
 
 @pytest.mark.parametrize("mismatch", ["region", "family", "attribute"])

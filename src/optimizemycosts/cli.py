@@ -62,7 +62,9 @@ from optimizemycosts.pricing.declarative import (
     load_resource_specs_dir,
 )
 from optimizemycosts.scanner.declarative_plan import scenario_finding
-from optimizemycosts.scanner.offer_inventory import inventory_plan, inventory_provider_schema, inventory_root_module
+from optimizemycosts.scanner.offer_inventory import (
+    add_coverage_review_groups, inventory_plan, inventory_provider_schema, inventory_root_module,
+)
 from optimizemycosts.scanner.model_coverage import resource_model_coverage
 
 app = typer.Typer(
@@ -233,8 +235,15 @@ def catalog_schema_candidates(
     """Discover unverified offer candidates from an AWS provider schema, offline."""
     try:
         result = inventory_provider_schema(schema, OfferCatalog(offline=True))
+        packaged_specs = Path(__file__).resolve().parent / "specs"
+        specs_dir = packaged_specs if packaged_specs.is_dir() else Path(__file__).resolve().parent.parent.parent / "specs"
+        coverage = resource_model_coverage(schema, specs_dir, None)
+        add_coverage_review_groups(result, coverage)
     except OfferCatalogError as exc:
         _catalog_error(exc)
+    except ValueError as exc:
+        typer.secho(str(exc), fg="red", err=True)
+        raise typer.Exit(code=2) from exc
     typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
 
 

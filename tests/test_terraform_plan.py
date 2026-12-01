@@ -678,6 +678,66 @@ def test_plan_pricing_covers_ebs_storage_when_all_cost_inputs_are_known(tmp_path
     assert finding.meta["catalog_pricing"]["after"]["effective_date"] == "2026-11-01T00:00:00Z"
 
 
+def test_ebs_plan_does_not_price_or_expose_sensitive_or_unknown_inputs(tmp_path):
+    changes = [
+        _change("aws_ebs_volume", "aws_ebs_volume.sensitive", ["create"], None,
+                {"type": "gp2", "size": 123456}),
+        _change("aws_ebs_volume", "aws_ebs_volume.unknown", ["create"], None,
+                {"type": "gp2", "size": 100}),
+    ]
+    changes[0]["change"]["after_sensitive"] = {"size": True}
+    changes[1]["change"]["after_unknown"] = {"size": True}
+    findings = TerraformPlanScanner().scan([_write_plan(tmp_path, changes)])
+
+    class Pricing:
+        region = "us-east-1"
+        pricing_checked_at = None
+
+        @staticmethod
+        def available():
+            return True
+
+        @staticmethod
+        def ebs_storage_quote(volume_type, region):
+            raise AssertionError("A masked size must not be priced.")
+
+        @staticmethod
+        def ebs_storage_monthly(volume_type, size_gib, region, **kwargs):
+            raise AssertionError("A masked size must not be priced.")
+
+    enrich_findings(findings, Pricing())
+    rows = {finding.resource_name: finding for finding in findings if finding.category == Category.COST_CHANGE}
+    assert rows["aws_ebs_volume.sensitive"].optimized_monthly_cost is None
+    assert rows["aws_ebs_volume.unknown"].optimized_monthly_cost is None
+    assert "123456" not in repr(findings)
+
+
+def test_ebs_gp2_lifecycle_uses_independent_aws_example_rate(tmp_path):
+    class Pricing(PublicCatalogPricing):
+        def ebs_storage_quote(self, volume_type, region=None):
+            assert volume_type == "gp2"
+            return CatalogPrice(0.10, "USD", "GB-Mo", "2026-11-30", "AWS gp2 example", "gp2")
+
+    before = {"type": "gp2", "size": 1000, "availability_zone": "us-east-1a"}
+    after = {"type": "gp2", "size": 2000, "availability_zone": "us-east-1a"}
+    changes = [
+        _change("aws_ebs_volume", "aws_ebs_volume.create", ["create"], None, after),
+        _change("aws_ebs_volume", "aws_ebs_volume.update", ["update"], before, after),
+        _change("aws_ebs_volume", "aws_ebs_volume.delete", ["delete"], before, None),
+        _change("aws_ebs_volume", "aws_ebs_volume.replace", ["delete", "create"], before, after),
+    ]
+    findings = TerraformPlanScanner().scan([_write_plan(tmp_path, changes)])
+    enrich_findings(findings, Pricing(region="us-east-1", offline=True))
+    rows = {finding.resource_name: finding for finding in findings if finding.category == Category.COST_CHANGE}
+    assert (rows["aws_ebs_volume.create"].current_monthly_cost,
+            rows["aws_ebs_volume.create"].optimized_monthly_cost) == (0, 200)
+    for action in ("update", "replace"):
+        assert (rows[f"aws_ebs_volume.{action}"].current_monthly_cost,
+                rows[f"aws_ebs_volume.{action}"].optimized_monthly_cost) == (100, 200)
+    assert (rows["aws_ebs_volume.delete"].current_monthly_cost,
+            rows["aws_ebs_volume.delete"].optimized_monthly_cost) == (100, 0)
+
+
 def test_plan_pricing_reports_nat_gateway_fixed_component_only(tmp_path):
     plan_path = _write_plan(
         tmp_path,
@@ -1680,7 +1740,6 @@ def test_plan_scanner_marks_network_and_cluster_resources_as_no_direct_charge(
         "aws_ecs_cluster",
         "aws_ecs_task_definition",
         "aws_elasticache_subnet_group",
-        "aws_flow_log",
         "aws_internet_gateway",
         "aws_route_table",
         "aws_route_table_association",
@@ -1711,11 +1770,20 @@ def test_plan_scanner_marks_network_and_cluster_resources_as_no_direct_charge(
         .meta["documentation_url"]
         == "https://aws.amazon.com/ecs/pricing/"
     )
-    assert (
-        next(f for f in findings if f.resource_type == "aws_flow_log")
-        .meta["documentation_url"]
-        == "https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html#flow-logs-pricing"
-    )
+
+
+def test_flow_log_plan_reports_unknown_usage_cost(tmp_path):
+    plan_path = _write_plan(tmp_path, [
+        _change("aws_flow_log", "aws_flow_log.demo", ["create"], None, {}),
+    ])
+    findings = TerraformPlanScanner().scan([plan_path])
+
+    assert len(findings) == 1
+    assert findings[0].current_monthly_cost is None
+    assert findings[0].optimized_monthly_cost is None
+    assert findings[0].meta["pricing_support"] == "usage-based-unpriced"
+    assert "vended" in findings[0].description.lower()
+    assert "flow-logs-pricing" in findings[0].meta["documentation_url"]
 
 
 def test_cloudwatch_log_group_is_supported_but_usage_based_without_volume(

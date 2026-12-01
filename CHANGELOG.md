@@ -28,6 +28,10 @@
 ## Unreleased
 
 ### Added
+- Resource coverage includes conservative cost classifications and pricing evidence for an initial priority slice.
+- Additional resource classifications link AWS pricing to provider 6.73.0 resource descriptions.
+- Schema candidate discovery groups resources by offer candidate and current coverage for bulk review.
+
 - Offline provider-schema resource coverage report with separate static and plan support and conservative validation labels.
 - Usage-rule audits expose matching product dimensions and detect usage-type drift between new snapshots.
 - Synthetic multi-unit Terragrunt regression covering unknown usage and generated-directory exclusion.
@@ -36,5 +40,7 @@
 - Catalog audit failure reason codes distinguish usage-type and product-filter misses.
 
 ### Fixed
+- VPC Flow Logs plan and static estimates no longer report usage-dependent log charges as zero.
+- Do not use or disclose masked EBS plan pricing attributes.
 - Include bundled declarative specs when building the Docker image.
 - Do not apply a single zonal NAT Gateway hourly price to regional, private or unknown configurations.

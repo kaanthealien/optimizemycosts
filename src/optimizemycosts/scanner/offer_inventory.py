@@ -129,6 +129,50 @@ def inventory_provider_schema(path: Path, catalog: OfferCatalog) -> dict[str, An
     }
 
 
+def add_coverage_review_groups(inventory: dict[str, Any], coverage: dict[str, Any]) -> None:
+    """Group unverified offer candidates with existing coverage, without promoting them."""
+    coverage_rows = {row["resource_type"]: row for row in coverage["resources"]}
+    if {row["resource_type"] for row in inventory["resources"]} != set(coverage_rows):
+        raise OfferCatalogError("Provider schema changed while building the coverage review groups.")
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in inventory["resources"]:
+        resource_type = row["resource_type"]
+        model = coverage_rows[resource_type]
+        row["cost_classification"] = model["cost_classification"]
+        row["model_status"] = model["status"]
+        offers = row["offer_candidates"]
+        if len(offers) == 1:
+            key = ("offer_candidate", offers[0])
+        elif offers:
+            key = ("ambiguous", "")
+        else:
+            key = ("no_candidate", resource_type.split("_", 2)[1])
+        group = groups.setdefault(key, {
+            "kind": key[0], "offer_candidate": key[1] if key[0] == "offer_candidate" else None,
+            "resource_family": key[1] if key[0] == "no_candidate" else None,
+            "resource_types": [], "classification_counts": {}, "model_status_counts": {},
+        })
+        group["resource_types"].append(resource_type)
+        for field, value in (
+            ("classification_counts", model["cost_classification"]),
+            ("model_status_counts", model["status"]),
+        ):
+            counts = group[field]
+            counts[value] = counts.get(value, 0) + 1
+    inventory["review_groups"] = sorted(
+        groups.values(),
+        key=lambda group: (
+            -group["classification_counts"].get("unknown", 0),
+            group["kind"], group["offer_candidate"] or group["resource_family"] or "",
+        ),
+    )
+    inventory["warnings"].append(
+        "Review groups use name-based offer candidates, not verified resource-to-service mappings; "
+        "classification and model status are unchanged. Ambiguous resources are separate; "
+        "unmatched resources are grouped by their name prefix, not verified service."
+    )
+
+
 def _fetch_offers(catalog: OfferCatalog, resources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     keys = sorted({
         (row["offer_candidates"][0], row["region"])

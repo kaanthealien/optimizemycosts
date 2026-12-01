@@ -495,10 +495,6 @@ class TerraformPlanScanner:
             "An ElastiCache subnet group has no direct charge; cache nodes are priced separately.",
             "https://aws.amazon.com/elasticache/pricing/",
         ),
-        "aws_flow_log": (
-            "VPC Flow Logs has no separate delivery charge; the destination service bills for ingestion and storage.",
-            "https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html#flow-logs-pricing",
-        ),
         "aws_internet_gateway": (
             "An internet gateway has no direct hourly charge.",
             "https://aws.amazon.com/vpc/faqs/",
@@ -682,6 +678,34 @@ class TerraformPlanScanner:
                                 "Only this resource's direct AWS service charge is represented."
                             ],
                             meta=resource_meta,
+                        )
+                    )
+                    continue
+                if resource_type == "aws_flow_log":
+                    url = "https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html#flow-logs-pricing"
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"VPC Flow Logs usage cost for '{address}' is unknown",
+                            description=(
+                                "Publishing flow logs incurs vended-log ingestion and archival charges; "
+                                "the plan does not contain the quantities required to estimate them."
+                            ),
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            recommendation="Estimate vended-log usage and destination charges separately.",
+                            evidence=f"{address}; actions={','.join(actions)}; AWS reference: {url}",
+                            assumptions=["Log volumes and destination charges are not estimated."],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "usage-based-unpriced",
+                                "documentation_url": url,
+                            },
                         )
                     )
                     continue
@@ -939,13 +963,17 @@ class TerraformPlanScanner:
                         after = dict(after)
                         after["public_ipv4_pool"] = "amazon"
 
-                if resource_type == "aws_nat_gateway":
+                masked_fields = {
+                    "aws_nat_gateway": ("connectivity_type", "availability_mode"),
+                    "aws_ebs_volume": ("type", "volume_type", "size", "iops", "throughput"),
+                }.get(resource_type)
+                if masked_fields:
                     for side in ("before", "after"):
                         values = before if side == "before" else after
                         if values is None:
                             continue
                         safe_values = dict(values)
-                        for field in ("connectivity_type", "availability_mode"):
+                        for field in masked_fields:
                             if any(
                                 change_data.get(f"{side}_{mask}") is True
                                 or (
