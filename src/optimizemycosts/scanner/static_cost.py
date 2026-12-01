@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from optimizemycosts.enrich import _monthly_plan_price, enrich_findings
+from optimizemycosts.enrich import _fargate_service_plan_price, _monthly_plan_price, enrich_findings
 from optimizemycosts.pricing.aws import PublicCatalogPricing
 from optimizemycosts.pricing.declarative import (
     ComponentSpec,
@@ -30,7 +30,8 @@ from optimizemycosts.pricing.usage import (
 )
 from optimizemycosts.scanner.static_modules import _instances, _resolve, _resource_region, resolve_static_project
 from optimizemycosts.scanner.terraform import (
-    TerraformPlanScanner, TerraformScanner, _elasticache_node_count, _iter_resources, _scalar,
+    TerraformPlanScanner, TerraformScanner, _ecs_architecture, _ecs_cpu_units, _ecs_memory_mib,
+    _elasticache_node_count, _iter_resources, _scalar,
 )
 
 
@@ -266,6 +267,83 @@ def _price_static_model(
         row["applied_assumptions"] = [assumption] if assumption else []
 
 
+def _free_reason(resource_type: str, categories: ZeroCostCategories | None) -> tuple[str, str | None, bool] | None:
+    """(description, documentation url, from the categories file) for a no-direct-charge type, else None."""
+    if categories is not None and categories.matches(resource_type):
+        return (
+            "No direct metered charge for this resource. Related services and usage may incur charges.", None, True,
+        )
+    if is_iam_no_direct_charge(resource_type):
+        return (
+            "AWS IAM identity resources have no direct metered price; services using these identities are "
+            "evaluated separately.",
+            TerraformPlanScanner.IAM_DOCUMENTATION_URL, False,
+        )
+    if resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
+        description, url = TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES[resource_type]
+        return description, url, False
+    return None
+
+
+def _apply_free(row: dict, resource_type: str, categories: ZeroCostCategories | None) -> None:
+    description, url, from_categories = _free_reason(resource_type, categories)  # type: ignore[misc]
+    row["status"] = "no-direct-charge"
+    row["monthly_usd"] = 0.0
+    if from_categories:
+        row["category"] = "zero_cost"
+        row["reason"] = description
+    else:
+        row["reason"] = description + " Related usage and service charges are separate."
+    if url is not None:
+        row["documentation_url"] = url
+
+
+_TASK_REFERENCE = re.compile(r"(?:\$\{)?aws_ecs_task_definition\.([A-Za-z0-9_-]+)\.(?:arn|id|family|revision)\}?")
+
+
+def _price_ecs_service(
+    row: dict, attributes: dict, siblings: dict, prefix: str, pricing, region: str, count: int,
+) -> None:
+    """Fargate vCPU and memory for the desired tasks of a service, from its task definition."""
+    launch_type = _scalar(attributes.get("launch_type"))
+    if launch_type != "FARGATE" or "capacity_provider_strategy" in attributes or "dynamic" in attributes:
+        row["reason"] = "Only a literal FARGATE launch type without a capacity provider strategy is priced."
+        return
+    desired = _scalar(attributes.get("desired_count"))
+    if isinstance(desired, bool) or not isinstance(desired, int) or desired < 0:
+        row["reason"] = "A literal desired_count is required; autoscaling and unresolved counts are unknown."
+        return
+    reference = _scalar(attributes.get("task_definition"))
+    match = _TASK_REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
+    task_attrs = siblings.get((prefix, "aws_ecs_task_definition", match.group(1))) if match else None
+    if task_attrs is None:
+        row["reason"] = "The task definition must be a resource of the same module so its size can be read."
+        return
+    if "ephemeral_storage" in task_attrs or "dynamic" in task_attrs:
+        row["reason"] = "Task definitions with extra ephemeral storage are not priced."
+        return
+    task = {
+        "cpu_units": _ecs_cpu_units(_scalar(task_attrs.get("cpu"))),
+        "memory_mib": _ecs_memory_mib(_scalar(task_attrs.get("memory"))),
+        "architecture": _ecs_architecture(_scalar(task_attrs.get("runtime_platform"))),
+    }
+    price, quote, quantity = _fargate_service_plan_price(pricing, task, desired * count, "FARGATE", region)
+    if price is None or quote is None or quantity is None:
+        row["reason"] = "A literal task CPU and memory, a Linux platform and a matching Fargate price are required."
+        return
+    row["status"] = "partial"
+    row["monthly_usd"] = price
+    row["reason"] = (
+        "Linux Fargate vCPU and memory for the desired tasks only; autoscaling, ephemeral storage, load "
+        "balancers, data transfer and other charges are excluded."
+    )
+    row["catalog_pricing"] = {
+        "sku": quote.sku, "unit": quote.unit, "unit_price": quote.amount,
+        "effective_date": quote.effective_date, "catalog_publication_date": quote.catalog_publication_date,
+        "quantity": quantity,
+    }
+
+
 def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
     usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
@@ -289,6 +367,12 @@ def estimate_root_module(
         (path, document, module.prefix, module.providers)
         for module in modules for path, document in module.documents
     ]
+    # Resources of the same module by (module prefix, type, name), so a service can read its task definition.
+    siblings: dict[tuple[str, str, str], dict] = {
+        (prefix, rtype, rname): rattrs
+        for _path, doc, prefix, _providers in documents
+        for rtype, rname, rattrs in _static_resources(doc)
+    }
     for path, document, prefix, providers in documents:
         for resource_type, name, attributes in _static_resources(document):
             if not resource_type.startswith("aws_"):
@@ -445,7 +529,11 @@ def estimate_root_module(
                     )
                 resources.append(row)
                 continue
-            if "for_each" in attributes or type(count) is not int or count < 0:
+            if _free_reason(resource_type, zero_cost_categories) is not None and count != 0:
+                # A free resource costs nothing for any count and in any region, so an unresolved
+                # count, for_each or region does not make it unknown.
+                _apply_free(row, resource_type, zero_cost_categories)
+            elif "for_each" in attributes or type(count) is not int or count < 0:
                 row["reason"] = "Resource count or for_each cannot be resolved."
             elif region_error or resource_region is None:
                 row["reason"] = region_error or "Resource region cannot be resolved."
@@ -484,31 +572,13 @@ def estimate_root_module(
                         )
                         if recs:
                             row["recommendations"] = recs
-            elif zero_cost_categories is not None and zero_cost_categories.matches(resource_type):
-                row["status"] = "no-direct-charge"
-                row["monthly_usd"] = 0.0
-                row["category"] = "zero_cost"
-                row["reason"] = (
-                    "No direct metered charge for this resource. Related services and usage may incur charges."
-                )
-            elif is_iam_no_direct_charge(resource_type) or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
-                if is_iam_no_direct_charge(resource_type):
-                    description = (
-                        "AWS IAM identity resources have no direct metered price; "
-                        "services using these identities are evaluated separately."
-                    )
-                    url = TerraformPlanScanner.IAM_DOCUMENTATION_URL
-                else:
-                    description, url = TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES[resource_type]
-                row["status"] = "no-direct-charge"
-                row["monthly_usd"] = 0.0
-                row["reason"] = description + " Related usage and service charges are separate."
-                row["documentation_url"] = url
             elif resource_type in _USAGE_FIELDS:
                 row["reason"] = (
                     "Usage quantities are unknown; provide supported fields in --usage-file: "
                     + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
                 )
+            elif resource_type == "aws_ecs_service":
+                _price_ecs_service(row, attributes, siblings, prefix, pricing, resource_region, count)
             elif resource_type in STATIC_MODELS:
                 _price_static_model(row, resource_type, attributes, pricing, resource_region, count)
             elif resource_type == "aws_eks_cluster":

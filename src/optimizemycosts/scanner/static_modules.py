@@ -115,6 +115,28 @@ def _read_hcl(path: Path) -> dict:
     return result
 
 
+_CONVERSION = re.compile(
+    r"^\$\{(tostring|tonumber)\(\s*((?:var|local|each|count)\.[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*\)\}$"
+)
+
+
+def _convert(function: str, inner: Any, original: str) -> Any:
+    """Apply tostring/tonumber to a resolved scalar; anything unresolved stays as the original text."""
+    if isinstance(inner, bool) or not isinstance(inner, (str, int, float)):
+        return original
+    if isinstance(inner, str) and inner.startswith("${"):
+        return original
+    if function == "tostring":
+        return str(inner)
+    try:
+        number = float(inner)
+    except ValueError:
+        return original
+    if number != number or number in (float("inf"), float("-inf")):
+        return original
+    return int(number) if number.is_integer() else number
+
+
 def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = None) -> Any:
     if isinstance(value, str):
         match = _REFERENCE.fullmatch(_unquote(value))
@@ -129,6 +151,10 @@ def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = 
                     return value
                 current = current[matching[0]]
             return current
+        converted = _CONVERSION.fullmatch(_unquote(value))
+        if converted:
+            inner = _resolve("${" + converted.group(2) + "}", variables, locals_, context)
+            return _convert(converted.group(1), inner, value)
         return value
     if isinstance(value, list):
         return [_resolve(item, variables, locals_, context) for item in value]
