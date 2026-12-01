@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Removed
+- Live AWS Price List API pricing (`--pricing-source api`, `--profile`) and the boto3 dependency
+- LLM token cost estimator (`llm` command) and the code scanner
+- The tool is now fully static and local: no AWS credentials or API calls
+
+### Added
+- Static Fargate pricing for `aws_ecs_service` from a same-module task definition
+- `tostring()`/`tonumber()` of a resolved variable or local in static resolution
+
+### Fixed
+- No-direct-charge resources are no longer unknown when their count, for_each or region is unresolved
+
 ## [1.0.0] - 2026-11-24
 
 ### Added

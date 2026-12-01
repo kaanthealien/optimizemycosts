@@ -349,7 +349,11 @@ def test_builtin_guards_reject_unsupported_configuration_before_querying(tmp_pat
     )
     rows = {row["address"]: row for row in report["resources"]}
     assert len(rows) == 10
-    for row in rows.values():
+    for address, row in rows.items():
+        if address == "aws_ecs_task_definition.task":
+            # A task definition has no charge; its tasks are priced through the service.
+            assert row["status"] == "no-direct-charge" and row["monthly_usd"] == 0.0
+            continue
         assert row["monthly_usd"] is None
         assert row["status"] == "unknown"
     assert "tenancy" in rows["aws_instance.dedicated"]["reason"]
