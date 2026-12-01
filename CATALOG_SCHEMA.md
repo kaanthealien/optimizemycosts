@@ -115,6 +115,16 @@ Unsuccessful checks can include `reason_code`: `usage_type_no_match`,
 found products without additional filters; neither proves service availability
 or the underlying cause. Warnings, including stale cache warnings, apply to the
 snapshot and must be considered when interpreting results.
+Incompatible rows from an absent usage type also include `diagnostics`
+(catalog version and publication date, `location_kind`, product families,
+usage-type samples and same-suffix alternatives; first page only) and a
+`root_cause`. A root cause is assigned only when its cited evidence covers the
+row, for example `feature_not_offered_in_region`,
+`storage_class_not_published_in_local_zone`, `non_provider_region_location` or
+`catalog_data_gap_service_available`; otherwise it is `unclassified`.
+`root_cause_counts` summarizes them. A root cause explains a mismatch; it never
+makes a resource priced, and a catalog data gap is never filled with another
+region's price.
 `catalog compare-model-audits` detects usage type drift when both snapshots
 include it, as well as rule and price
 drift, additions, removals and unresolved results; it does not authenticate

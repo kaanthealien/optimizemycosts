@@ -23,6 +23,19 @@ def render(payload: dict) -> str:
         if finding.get("estimated_monthly_change") is not None
     )
     signed_change = f"{total_change:+,.2f}" if cost_changes else "0.00"
+    completeness = payload.get("cost_completeness") or {}
+    counts = completeness.get("counts") or {}
+    unknown_count = counts.get(
+        "unknown",
+        sum(
+            1 for finding in cost_changes
+            if finding.get("estimated_monthly_change") is None
+            and (finding.get("meta") or {}).get("pricing_support") != "no-direct-charge"
+        ),
+    )
+    is_complete = completeness.get("is_complete", unknown_count == 0 and not (
+        payload.get("unsupported_aws_resource_changes") or 0
+    ))
     catalog_date = payload.get("catalog_published_at") or "unknown"
     pricing_source = payload.get("pricing_source") or "none"
     unsupported = payload.get("unsupported_aws_resource_changes") or 0
@@ -33,7 +46,9 @@ def render(payload: dict) -> str:
         "| Metric | Value |",
         "|---|---:|",
         f"| Findings | {summary.get('total_findings', len(findings))} |",
-        f"| Estimated monthly change | `${signed_change}` |",
+        f"| Known monthly change (modeled components only) | `${signed_change}` |",
+        f"| Resources with unknown cost | {unknown_count} |",
+        f"| Cost estimate complete | {'yes' if is_complete else 'no'} |",
         f"| Unsupported AWS resource changes | {unsupported} |",
         f"| Pricing source | `{pricing_source}` |",
         f"| Catalog publication date | `{catalog_date}` |",
@@ -78,6 +93,14 @@ def render(payload: dict) -> str:
             ]
         )
 
+    for name in (completeness.get("unknown_resources") or [])[:20]:
+        lines.append(f"- Unknown cost, not zero: `{name}`")
+    if not is_complete:
+        lines.extend([
+            "",
+            "> Cost gates evaluate known increases only. A passing gate does not guarantee ",
+            "> that unknown resources stay below the threshold.",
+        ])
     lines.extend(
         [
             "> This is a partial estimate, not account spend. Unknown quantities and ",

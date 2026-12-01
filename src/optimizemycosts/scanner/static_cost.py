@@ -15,8 +15,11 @@ from optimizemycosts.pricing.declarative import (
     evaluate_optimizations,
     validate_resource_configuration,
 )
+from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
+from optimizemycosts.report.completeness import static_completeness
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import (
+    CatalogProductAmbiguous, CatalogProductNotFound,
     ManualCatalogScenario, ManualCatalogScenarios, ManualCatalogSelector, ManualCatalogSelectors,
     PriceCatalog, UsageSpec, _USAGE_FIELDS, estimate_catalog_scenario, estimate_catalog_scenarios,
     estimate_catalog_selector, estimate_usage,
@@ -279,9 +282,18 @@ def estimate_root_module(
                         or type(shard_count) is not int or shard_count < 1
                     ):
                         raise ValueError(f"{address}: explicit PROVISIONED stream mode and positive shard_count are required.")
-                amount, quote, catalog_warnings = estimate_usage(
-                    usage_catalog, resource_region, resource_type, selected_usage, architecture=architecture
-                )
+                try:
+                    amount, quote, catalog_warnings = estimate_usage(
+                        usage_catalog, resource_region, resource_type, selected_usage, architecture=architecture
+                    )
+                except (CatalogProductNotFound, CatalogProductAmbiguous) as exc:
+                    # A missing catalog product is not a configuration error and not a zero price.
+                    row["reason"] = (
+                        f"No unique catalog price for this usage rule in {resource_region}: {exc} "
+                        "The cost is unknown, not zero. Run `catalog audit-models` for the root cause."
+                    )
+                    resources.append(row)
+                    continue
                 row["status"] = "scenario"
                 row["monthly_usd"] = amount
                 row["reason"] = (
@@ -345,8 +357,8 @@ def estimate_root_module(
                 row["reason"] = (
                     "No direct metered charge for this resource. Related services and usage may incur charges."
                 )
-            elif resource_type.startswith("aws_iam_") or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
-                if resource_type.startswith("aws_iam_"):
+            elif is_iam_no_direct_charge(resource_type) or resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
+                if is_iam_no_direct_charge(resource_type):
                     description = (
                         "AWS IAM identity resources have no direct metered price; "
                         "services using these identities are evaluated separately."
@@ -692,5 +704,6 @@ def estimate_root_module(
             "Hourly charges assume 730 hours per month. Estimates are not actual spend.",
         ],
         "warnings": warnings,
+        "cost_completeness": static_completeness(resources),
         "resources": resources,
     }

@@ -556,6 +556,15 @@ def estimate(
             resource["status"], reason
         )
     console.print(table)
+    completeness = result["cost_completeness"]
+    counts = completeness["counts"]
+    console.print(
+        f"Known subtotal (modeled components only): ${completeness['known_subtotal_monthly_usd']:,.2f}/month  ·  "
+        f"priced {counts['priced']}  ·  no direct charge {counts['no_direct_charge']}  ·  "
+        f"unknown {counts['unknown']}"
+    )
+    if not completeness["is_complete"]:
+        console.print(f"[yellow]{completeness['notice']}[/yellow]")
     for text in result["assumptions"] + result["warnings"]:
         console.print(f"[yellow]{text}[/yellow]")
     console.print(f"Catalog publication date: {result['catalog_publication_date'] or 'unknown'}")

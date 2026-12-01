@@ -26,6 +26,7 @@ from optimizemycosts.config import (
     SUBOPTIMAL_EBS_TYPES,
 )
 from optimizemycosts.models import Category, Currency, Finding, Severity
+from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
 
 
 def _unquote(value: Any) -> Any:
@@ -627,10 +628,10 @@ class TerraformPlanScanner:
                         findings.append(scenario)
                         continue
                 if (
-                    resource_type.startswith("aws_iam_")
+                    is_iam_no_direct_charge(resource_type)
                     or resource_type in self.NO_DIRECT_CHARGE_RESOURCES
                 ):
-                    if resource_type.startswith("aws_iam_"):
+                    if is_iam_no_direct_charge(resource_type):
                         description = (
                             "AWS IAM roles, policies, and related identity resources "
                             "have no direct metered price. Services configured to use "
