@@ -731,7 +731,85 @@ def test_unresolved_module_input_and_remote_source_are_never_guessed(tmp_path):
     assert "source" in rows["module.remote"]["reason"].lower()
 
 
-def test_explicit_remote_source_map_is_offline_exact_and_never_resolves_versioned_registry_modules(
+def _write_installed_module(root, key, source, version, body):
+    directory = root / ".terraform" / "modules" / key
+    directory.mkdir(parents=True)
+    (directory / "main.tf").write_text(body)
+    manifest = root / ".terraform" / "modules" / "modules.json"
+    entries = json.loads(manifest.read_text())["Modules"] if manifest.exists() else [{"Key": "", "Source": "", "Dir": "."}]
+    entries.append({"Key": key, "Source": source, "Version": version, "Dir": f".terraform/modules/{key}"})
+    manifest.write_text(json.dumps({"Modules": entries}))
+
+
+def test_terraform_init_module_cache_resolves_matching_registry_and_git_modules(tmp_path):
+    worker = 'variable "size" {}\nresource "aws_instance" "this" { instance_type = var.size }'
+    _write_installed_module(tmp_path, "registry", "registry.terraform.io/acme/worker/aws", "1.2.0", worker)
+    _write_installed_module(tmp_path, "git", "git::https://example.invalid/w.git?ref=v1", None, worker)
+    _write_installed_module(tmp_path, "stale", "registry.terraform.io/acme/worker/aws", "1.0.0", worker)
+    _write_installed_module(tmp_path, "moved", "registry.terraform.io/acme/other/aws", "1.0.0", worker)
+    (tmp_path / "main.tf").write_text("""
+        module "registry" {
+          source  = "acme/worker/aws"
+          version = "~> 1.2"
+          size    = "t3.micro"
+        }
+        module "git" {
+          source = "git::https://example.invalid/w.git?ref=v1"
+          size   = "t3.small"
+        }
+        module "stale" {
+          source  = "acme/worker/aws"
+          version = "1.2.0"
+          size    = "t3.micro"
+        }
+        module "moved" {
+          source = "acme/worker/aws"
+          size   = "t3.micro"
+        }
+        module "missing" { source = "acme/absent/aws" }
+    """)
+    result = estimate_root_module(tmp_path, FixturePricing())
+    rows = {r["address"]: r for r in result["resources"]}
+    assert rows["module.registry.aws_instance.this"]["monthly_usd"] == 73.0
+    assert rows["module.git.aws_instance.this"]["monthly_usd"] == 146.0
+    assert "different version" in rows["module.stale"]["reason"]
+    assert "different source" in rows["module.moved"]["reason"]
+    assert "run terraform init" in rows["module.missing"]["reason"]
+    assert any(".terraform/modules" in warning for warning in result["warnings"])
+
+
+def test_terragrunt_cache_is_used_only_for_a_single_matching_remote_download(tmp_path):
+    unit = tmp_path / "live" / "app"
+    unit.mkdir(parents=True)
+    (unit / "terragrunt.hcl").write_text("""
+        terraform { source = "git::https://example.invalid/modules.git//worker?ref=v1" }
+        generate "provider" {
+          path      = "provider.tf"
+          if_exists = "overwrite"
+          contents  = <<EOF
+provider "aws" { region = "us-east-1" }
+EOF
+        }
+        inputs = { size = "t3.micro" }
+    """)
+    working = unit / ".terragrunt-cache" / "h1" / "h2" / "worker"
+    working.mkdir(parents=True)
+    (working / "main.tf").write_text('variable "size" {}\nresource "aws_instance" "this" { instance_type = var.size }')
+    # The provider file Terragrunt generated is already in the cached working directory.
+    (working / "provider.tf").write_text('provider "aws" { region = "us-east-1" }')
+    result = estimate_root_module(tmp_path / "live", FixturePricing())
+    rows = {r["address"]: r for r in result["resources"]}
+    assert rows["app::aws_instance.this"]["monthly_usd"] == 73.0
+    assert rows["app::aws_instance.this"]["region"] == "us-east-1"
+    assert any(".terragrunt-cache" in warning for warning in result["warnings"])
+    stale = unit / ".terragrunt-cache" / "h1" / "old" / "worker"
+    stale.mkdir(parents=True)
+    (stale / "main.tf").write_text('resource "aws_instance" "this" { instance_type = "t3.small" }')
+    row = estimate_root_module(tmp_path / "live", FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None and "Several .terragrunt-cache entries" in row["reason"]
+
+
+def test_explicit_remote_source_map_is_offline_with_exact_and_prefix_entries(
     monkeypatch, tmp_path,
 ):
     module = tmp_path / "module"
@@ -761,10 +839,21 @@ def test_explicit_remote_source_map_is_offline_exact_and_never_resolves_versione
     report = json.loads(mapped.stdout)
     assert report["resources"][0]["address"] == "unit::aws_instance.worker"
     assert report["resources"][0]["status"] == "partial"
-    assert any("revision are not verified" in warning for warning in report["warnings"])
+    assert any("ref and version constraints are not verified" in warning for warning in report["warnings"])
     (unit / "terragrunt.hcl").write_text(f'terraform {{ source = "{source.replace("v1", "v2")}" }}')
     unmatched = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
     assert json.loads(unmatched.stdout)["resources"][0]["monthly_usd"] is None
+    # A repository prefix maps every //subdirectory and ref of that repository.
+    mapping.write_text(json.dumps({"git::https://example.invalid/repo.git": "./repo"}))
+    (tmp_path / "repo").mkdir()
+    shutil.copytree(module, tmp_path / "repo" / "worker")
+    prefixed = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
+    assert json.loads(prefixed.stdout)["resources"][0]["status"] == "partial"
+    (unit / "terragrunt.hcl").write_text(
+        'terraform { source = "git::https://example.invalid/repo.git//../escape?ref=v2" }'
+    )
+    escaped = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
+    assert json.loads(escaped.stdout)["resources"][0]["monthly_usd"] is None
 
     root = tmp_path / "terraform"
     root.mkdir()
@@ -777,7 +866,8 @@ def test_explicit_remote_source_map_is_offline_exact_and_never_resolves_versione
                                  "--module-source-map", str(mapping)])
     rows = {row["address"]: row for row in json.loads(result.stdout)["resources"]}
     assert rows["module.plain.aws_instance.worker"]["status"] == "partial"
-    assert rows["module.versioned"]["monthly_usd"] is None
+    # Explicit mappings also cover versioned registry modules; the constraint is reported as unverified.
+    assert rows["module.versioned.aws_instance.worker"]["status"] == "partial"
     mapping.write_text('{"same":"./module","same":"./module"}')
     invalid = runner.invoke(app, [*args, "--module-source-map", str(mapping)])
     assert invalid.exit_code == 2 and "Duplicate module source mapping" in invalid.output

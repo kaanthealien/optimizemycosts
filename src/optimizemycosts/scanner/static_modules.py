@@ -262,6 +262,95 @@ def _local_source(base: Path, source: Any) -> Path | None:
     return (base / source).resolve()
 
 
+_REGISTRY_HOST = "registry.terraform.io/"
+_VERSION_PIN = re.compile(r"^=?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$")
+
+
+def _normalize_source(source: str) -> str:
+    """Terraform records public registry sources with their host; the configuration usually omits it."""
+    return source[len(_REGISTRY_HOST):] if source.startswith(_REGISTRY_HOST) else source
+
+
+def _split_remote_source(source: str) -> tuple[str, str, str | None] | None:
+    """(base, subdirectory, ref) of a remote source such as ``git::https://host/repo.git//aws/eks?ref=v1``.
+
+    Only ``ref`` and ``depth`` query parameters are accepted; a subdirectory may not leave the source.
+    """
+    base, _, query = source.partition("?")
+    ref = None
+    if query:
+        for item in query.split("&"):
+            key, _, value = item.partition("=")
+            if key == "ref" and value and ref is None:
+                ref = value
+            elif key != "depth":
+                return None
+    scheme = base.find("://")
+    split = base.find("//", scheme + 3 if scheme >= 0 else 0)
+    subdirectory = ""
+    if split >= 0:
+        base, subdirectory = base[:split], base[split + 2:].strip("/")
+    if not base or any(part in {"", ".", ".."} for part in subdirectory.split("/") if subdirectory):
+        return None
+    return base, subdirectory, ref
+
+
+@dataclass(frozen=True)
+class _InstalledModule:
+    source: str
+    version: str | None
+    directory: Path
+
+
+def _installed_modules(root_module: Path) -> dict[str, _InstalledModule]:
+    """Remote modules installed by ``terraform init`` (``.terraform/modules/modules.json``).
+
+    Only entries whose directory stays inside ``.terraform/modules`` are used; local module
+    entries are resolved from the configuration itself.
+    """
+    manifest = root_module / ".terraform" / "modules" / "modules.json"
+    if not manifest.is_file():
+        return {}
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+    installed_root = (root_module / ".terraform" / "modules").resolve()
+    result = {}
+    for entry in data.get("Modules", []) if isinstance(data, dict) else []:
+        if not isinstance(entry, dict):
+            continue
+        key, source, directory = entry.get("Key"), entry.get("Source"), entry.get("Dir")
+        version = entry.get("Version")
+        if not (isinstance(key, str) and key and isinstance(source, str) and isinstance(directory, str)):
+            continue
+        target = (root_module / directory).resolve()
+        if target.is_relative_to(installed_root) and target.is_dir():
+            result[key] = _InstalledModule(source, version if isinstance(version, str) else None, target)
+    return result
+
+
+def _terragrunt_cached_source(unit_dir: Path, source: str) -> tuple[Path | None, str | None]:
+    """The working directory ``terragrunt init`` downloaded for a remote source, or a reason it is unusable."""
+    parts = _split_remote_source(source)
+    if parts is None:
+        return None, "Terragrunt source query parameters other than ref are not supported."
+    cache = unit_dir / ".terragrunt-cache"
+    if not cache.is_dir():
+        return None, None
+    subdirectory = parts[1]
+    candidates = []
+    for download in sorted(path for path in cache.glob("*/*") if path.is_dir()):
+        working = (download / subdirectory).resolve() if subdirectory else download.resolve()
+        if working.is_relative_to(download.resolve()) and working.is_dir() and any(working.glob("*.tf")):
+            candidates.append(working)
+    if len(candidates) > 1:
+        return None, (
+            "Several .terragrunt-cache entries match this source; remove stale entries or run terragrunt init again."
+        )
+    return (candidates[0], None) if candidates else (None, None)
+
+
 def load_module_source_map(path: Path) -> dict[str, Path]:
     def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result = {}
@@ -597,18 +686,49 @@ def resolve_static_project(
                     if local.is_relative_to(destination):
                         return origin / local.relative_to(destination)
             return local
-        value = _scalar(source)
-        if versioned or not isinstance(value, str) or "${" in value or source_map is None:
+        value = _unquote(_scalar(source))
+        if not isinstance(value, str) or "${" in value or source_map is None:
             return None
         mapped = source_map.get(value)
+        if mapped is None:
+            # Prefix mapping: a repository or registry address plus an optional //subdirectory.
+            parts = _split_remote_source(value)
+            if parts is not None:
+                base, subdirectory, _ = parts
+                repository = source_map.get(base) or source_map.get(_normalize_source(base))
+                if repository is not None:
+                    candidate = (repository / subdirectory).resolve() if subdirectory else repository
+                    mapped = candidate if candidate.is_relative_to(repository) else None
         if mapped is not None:
             warning = (
-                "A remote module source was mapped to a local directory by the user; "
-                "source equivalence and revision are not verified."
+                "A remote module source was mapped to a local directory by the user; source equivalence, "
+                "ref and version constraints are not verified."
             )
             if warning not in warnings:
                 warnings.append(warning)
         return mapped
+
+    def installed_directory(installed: dict[str, _InstalledModule], key: str, block: dict) -> tuple[Path | None, str]:
+        source = _unquote(_scalar(block.get("source")))
+        entry = installed.get(key)
+        if entry is None or not isinstance(source, str):
+            return None, (
+                "Remote module source is not available locally; run terraform init or map it with "
+                "--module-source-map."
+            )
+        if _normalize_source(entry.source) != _normalize_source(source):
+            return None, "The module installed in .terraform/modules has a different source; run terraform init."
+        constraint = _unquote(_scalar(block.get("version")))
+        pin = _VERSION_PIN.fullmatch(constraint.strip()) if isinstance(constraint, str) else None
+        if pin is not None and entry.version is not None and pin.group(1) != entry.version:
+            return None, "The module installed in .terraform/modules has a different version; run terraform init."
+        warning = (
+            "Remote modules were read from .terraform/modules as installed by terraform init; "
+            "they reflect the last init, not necessarily the current constraints."
+        )
+        if warning not in warnings:
+            warnings.append(warning)
+        return entry.directory, ""
 
     def unknown(address: str, reason: str) -> None:
         unresolved.append({
@@ -617,8 +737,12 @@ def resolve_static_project(
         })
 
     def visit(directory: Path, prefix: str, supplied: dict, inherited: ProviderRegions,
-              stack: tuple[Path, ...], generated: list[tuple[Path, dict]], root_module: bool) -> None:
+              stack: tuple[Path, ...], generated: list[tuple[Path, dict]], root_module: bool,
+              key_path: str = "", installed: dict[str, _InstalledModule] | None = None) -> None:
         directory = directory.resolve()
+        if root_module:
+            installed = _installed_modules(directory)
+        installed = installed or {}
         if directory in stack:
             unknown(prefix or ".", "Local Terraform module cycle cannot be resolved.")
             return
@@ -645,6 +769,7 @@ def resolve_static_project(
         modules.append(StaticModule(prefix, resolved, providers))
         for _, document in resolved:
             for name, block in _blocks(document, "module"):
+                key = f"{key_path}.{name}" if key_path else name
                 address = f"{prefix}.module.{name}" if prefix and not prefix.endswith("::") else f"{prefix}module.{name}"
                 instances = _instances(block)
                 if instances is None:
@@ -656,6 +781,11 @@ def resolve_static_project(
                     target = source_directory(
                         directory, instance_block.get("source"), versioned="version" in instance_block,
                     )
+                    if target is None and _local_source(directory, instance_block.get("source")) is None:
+                        target, reason = installed_directory(installed, key, instance_block)
+                        if target is None:
+                            unknown(instance_address, reason)
+                            continue
                     if target is None or not target.is_dir():
                         unknown(instance_address, "Module source is not an available local directory.")
                         continue
@@ -682,7 +812,10 @@ def resolve_static_project(
                         str(_unquote(key)): value for key, value in instance_block.items()
                         if key not in {"source", "providers", "count", "for_each", "depends_on", "__is_block__"}
                     }
-                    visit(target, instance_address, inputs, child_providers, stack + (directory,), [], False)
+                    visit(
+                        target, instance_address, inputs, child_providers, stack + (directory,), [], False,
+                        key, installed,
+                    )
 
     root = root.resolve()
     def walk_error(error: OSError) -> None:
@@ -703,6 +836,7 @@ def resolve_static_project(
     if units:
         for unit in units:
             prefix = "" if unit.parent == root else f"{unit.parent.relative_to(root)}::"
+            from_cache = False
             try:
                 document = _read_hcl(unit)
                 if _scalar(document.get("skip")) is True:
@@ -722,8 +856,23 @@ def resolve_static_project(
                         # get_terragrunt_dir() is the directory of this unit's terragrunt.hcl.
                         source = "./" + source[len("${get_terragrunt_dir()}/"):]
                     target = source_directory(unit.parent, source)
+                    if target is None and isinstance(source, str) and _local_source(unit.parent, source) is None:
+                        target, cache_reason = _terragrunt_cached_source(unit.parent.resolve(), source)
+                        if cache_reason is not None:
+                            raise ValueError(f"{cache_reason} {unit}.")
+                        if target is not None:
+                            from_cache = True
+                            warning = (
+                                "Remote Terragrunt sources were read from .terragrunt-cache as downloaded by "
+                                "terragrunt init; the cache may be older than the current configuration."
+                            )
+                            if warning not in warnings:
+                                warnings.append(warning)
                     if target is None or not target.is_dir():
-                        raise ValueError(f"Terragrunt source is not an available local directory: {unit}.")
+                        raise ValueError(
+                            f"Terragrunt source is not available locally; run terragrunt init or map it with "
+                            f"--module-source-map: {unit}."
+                        )
                 if target != unit.parent.resolve() and any(
                     list(unit.parent.glob(pattern))
                     for pattern in ("*.tf", "*.tf.json", "terraform.tfvars", "terraform.tfvars.json",
@@ -742,5 +891,6 @@ def resolve_static_project(
                     unknown(prefix or ".", f"Terragrunt before_hook cannot be statically resolved: {unit}.")
                     continue
                 overlays.update({target / origin.name: origin for origin in copies})
-            visit(target, prefix, inputs, {}, (), generated, True)
+            # A cached working directory already contains the files Terragrunt generated.
+            visit(target, prefix, inputs, {}, (), [] if from_cache else generated, True)
     return modules, unresolved, warnings
