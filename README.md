@@ -618,8 +618,8 @@ by the caller and is not inferred from the schema JSON; pass `--lock-file
 `provider_version_source`). It
 lists every AWS resource in that schema, separately reports static and plan
 support, and labels models partial, catalog-only, declared no-direct-charge
-without independent verification, or unsupported. `aws_nat_gateway`, `aws_eip`
-and `aws_ebs_volume` can be `verified`: every validation gate must pass at report
+without independent verification, or unsupported. `aws_nat_gateway`, `aws_eip`,
+`aws_ebs_volume` and `aws_lb` (ALB/NLB hourly) can be `verified`: every validation gate must pass at report
 time (cited AWS documentation, no unreviewed provider-schema attribute, catalog
 price and SKU matching an independent reference from raw AWS offer files, and the
 reviewed provider version). Verified does not mean a complete bill: usage-based

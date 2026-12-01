@@ -54,6 +54,10 @@ class EvidencePricing(PublicCatalogPricing):
     def public_ipv4_hourly_quote(self, region=None):
         return self._quote(region, "public_ipv4_in_use", "Hrs")
 
+    def load_balancer_hourly_quote(self, load_balancer_type, region=None):
+        name = {"application": "alb_hours", "network": "nlb_hours"}.get(load_balancer_type)
+        return self._quote(region, name, "Hrs") if name else None
+
 
 def pricing(region: str = REGION) -> EvidencePricing:
     return EvidencePricing(region=region, offline=True)
@@ -89,7 +93,8 @@ def plan_prices(tmp_path, changes, config=None, region=REGION):
 
 def cost_change(findings, name):
     return next(
-        f for f in findings if f.resource_name == name and f.category == Category.COST_CHANGE
+        f for f in findings
+        if f.resource_name == name and f.category == Category.COST_CHANGE and f.meta.get("plan_change")
     )
 
 

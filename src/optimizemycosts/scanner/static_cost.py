@@ -655,17 +655,29 @@ def estimate_root_module(
                     else:
                         row["reason"] = "No matching EKS standard-support price is available."
             elif resource_type == "aws_lb":
-                lb_type = _scalar(attributes.get("load_balancer_type"))
+                # The provider default type is application.
+                lb_type = _scalar(attributes.get("load_balancer_type", "application"))
+                unmodeled = [
+                    name for name in ("customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools")
+                    if name in attributes
+                ]
                 if lb_type not in ("application", "network"):
                     row["reason"] = "Load balancer type must be a literal application or network."
+                elif unmodeled:
+                    row["reason"] = (
+                        "Price-affecting argument(s) are not modeled, so no price is derived: "
+                        + ", ".join(unmodeled) + "."
+                    )
                 else:
-                    quote = pricing.load_balancer_hourly_quote(lb_type, resource_region)
-                    if quote is not None:
+                    price, quote, quantity = _monthly_plan_price(
+                        pricing, resource_type, {"load_balancer_type": lb_type}, resource_region
+                    )
+                    if price is not None and quote is not None and quantity is not None:
                         row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * 730 * count, 2)
+                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
                         row["reason"] = (
-                            "Regional fixed hourly charge only; capacity units, "
-                            "traffic, and other charges are excluded."
+                            "Regional fixed hourly charge only; capacity units, public IPv4 "
+                            "addresses, traffic, and other charges are excluded."
                         )
                         row["catalog_pricing"] = {
                             "sku": quote.sku,
@@ -673,7 +685,7 @@ def estimate_root_module(
                             "unit_price": quote.amount,
                             "effective_date": quote.effective_date,
                             "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": 730 * count,
+                            "quantity": quantity * count,
                         }
                     else:
                         row["reason"] = "No matching load balancer price is available."
