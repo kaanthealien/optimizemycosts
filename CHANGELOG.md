@@ -13,6 +13,12 @@
 - Terragrunt: `deep`/`no_merge` include strategies, `skip = true` units, `inputs = local.x`,
   `get_terragrunt_dir()` sources, `merge`/`yamldecode`/`jsondecode(file(...))` locals (YAML/JSON
   inside the scanned root only) and `before_hook` directory copies (`cp -r <dir> .`)
+- Static conditions: `?:`, `==`, `!=`, `<`/`>`, `&&`, `||`, `!` and `length()` over literal values;
+  mixed-type comparisons and unresolved references stay unknown
+- No-direct-charge families (VPC rules/ACLs, LB listeners/target groups, RDS/ElastiCache groups,
+  Auto Scaling, CodeDeploy, KMS aliases, ECR policies, EFS mount targets/access points, SES
+  identities), each with an AWS pricing page; Standard-tier SSM parameters and non-on-premises
+  CodeDeploy deployment groups are free only when the configuration proves it
 
 ### Fixed
 - No-direct-charge resources are no longer unknown when their count, for_each or region is unresolved

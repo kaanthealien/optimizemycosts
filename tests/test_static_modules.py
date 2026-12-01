@@ -428,6 +428,68 @@ def test_terragrunt_real_world_layout_deep_merge_yaml_inputs_skip_and_hook_copy(
     assert rows["live/us-east-1/app::module.worker.aws_instance.worker"]["monthly_usd"] == 73.0
 
 
+def test_conditional_and_length_counts_resolve_only_with_literal_inputs(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        variable "create" { default = true }
+        variable "skip" { default = false }
+        variable "azs" { default = ["a", "b", "c"] }
+        variable "flag_text" { default = "true" }
+        resource "aws_instance" "on" {
+          count         = var.create == true ? 1 : 0
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "off" {
+          count         = (var.create && var.skip) ? 1 : 0
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "per_az" {
+          count         = length(var.azs) > 2 ? length(var.azs) : 1
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "typed" {
+          count         = var.flag_text == true ? 1 : 0
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "unknown" {
+          count         = var.missing ? 1 : 0
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.on"]["monthly_usd"] == 73.0
+    assert rows["aws_instance.off"]["status"] == "not-created"
+    assert rows["aws_instance.per_az"]["monthly_usd"] == 219.0
+    # "true" == true depends on the variable type in HCL, so it is never guessed.
+    assert rows["aws_instance.typed"]["monthly_usd"] is None
+    assert rows["aws_instance.unknown"]["monthly_usd"] is None
+
+
+def test_free_resource_families_and_conditional_free_types(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_security_group_rule" "r" {}
+        resource "aws_lb_target_group" "t" {}
+        resource "aws_appautoscaling_policy" "p" {}
+        resource "aws_ssm_parameter" "standard" { value = "x" }
+        resource "aws_ssm_parameter" "advanced" { tier = "Advanced" }
+        resource "aws_ssm_parameter" "dynamic" { tier = var.tier }
+        resource "aws_codedeploy_deployment_group" "ecs" { ecs_service { cluster_name = "c" } }
+        resource "aws_codedeploy_deployment_group" "onprem" { on_premises_instance_tag_filter { key = "k" } }
+        resource "aws_cloudwatch_log_metric_filter" "m" {}
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    for address in (
+        "aws_security_group_rule.r", "aws_lb_target_group.t", "aws_appautoscaling_policy.p",
+        "aws_ssm_parameter.standard", "aws_codedeploy_deployment_group.ecs",
+    ):
+        assert rows[address]["status"] == "no-direct-charge", address
+        assert rows[address]["documentation_url"].startswith("https://aws.amazon.com/")
+    for address in (
+        "aws_ssm_parameter.advanced", "aws_ssm_parameter.dynamic",
+        "aws_codedeploy_deployment_group.onprem", "aws_cloudwatch_log_metric_filter.m",
+    ):
+        assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
+
+
 def test_terragrunt_function_evaluator_never_reads_outside_the_scanned_root(tmp_path):
     from optimizemycosts.scanner.static_modules import _Unresolved, _deep_merge, _evaluate_terragrunt_expression
 
