@@ -31,7 +31,7 @@ from optimizemycosts.pricing.usage import (
 from optimizemycosts.scanner.static_modules import _instances, _resolve, _resource_region, resolve_static_project
 from optimizemycosts.scanner.terraform import (
     TerraformPlanScanner, TerraformScanner, _ecs_architecture, _ecs_cpu_units, _ecs_memory_mib,
-    _elasticache_node_count, _iter_resources, _scalar,
+    _elasticache_node_count, _iter_resources, _scalar, _unquote,
 )
 
 
@@ -223,12 +223,39 @@ _STATIC_SCOPE = {
 }
 
 
+def _dynamic_labels(blocks: object) -> set[str] | None:
+    """Labels of ``dynamic "<label>"`` blocks, or None if the structure is not recognised."""
+    if isinstance(blocks, dict):
+        blocks = [blocks]
+    if not isinstance(blocks, list):
+        return None
+    labels = set()
+    for block in blocks:
+        if not isinstance(block, dict):
+            return None
+        for key, body in block.items():
+            if key == "__is_block__":
+                continue
+            # A dynamic block whose for_each resolved to an empty collection generates nothing.
+            if isinstance(body, dict) and body.get("for_each") in ([], {}):
+                continue
+            labels.add(str(_unquote(key)))
+    return labels
+
+
 def _price_static_model(
     row: dict, resource_type: str, attributes: dict, pricing, region: str, count: int,
 ) -> None:
     if "dynamic" in attributes:
-        row["reason"] = "Dynamic blocks are not supported."
-        return
+        labels = _dynamic_labels(attributes["dynamic"])
+        model = MODELS.get(resource_type)
+        priced = sorted(labels - model.neutral_attributes) if model is not None and labels is not None else None
+        if priced is None or priced:
+            detail = f": {', '.join(priced)}" if priced else ""
+            row["reason"] = f"Dynamic blocks that can change the price are not supported{detail}."
+            return
+        # Every dynamic block was reviewed as having no effect on this model's price.
+        attributes = {key: value for key, value in attributes.items() if key != "dynamic"}
     values = _static_values(resource_type, attributes)
     violation = guard_violation(resource_type, values)
     if violation is not None:

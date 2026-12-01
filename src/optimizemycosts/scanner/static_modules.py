@@ -13,6 +13,7 @@ import hcl2
 import yaml
 from lark.exceptions import LarkError
 
+from optimizemycosts.scanner import expressions
 from optimizemycosts.scanner.terraform import _scalar, _unquote
 
 _REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$")
@@ -68,7 +69,8 @@ def _resource_region(
             return None, None, "Explicit provider configuration cannot be resolved."
     if reference in providers and not providers[reference][2]:
         return None, None, "Duplicate provider configuration cannot be resolved."
-    if "region" in attributes:
+    # In Terraform a null argument is the same as an omitted one, so region = null uses the provider.
+    if "region" in attributes and _scalar(attributes["region"]) is not None:
         region = _literal_region(attributes["region"])
         if region is None:
             return None, None, "Explicit resource region cannot be resolved to a literal."
@@ -113,7 +115,19 @@ def _read_hcl(path: Path) -> dict:
         raise ValueError(f"Could not parse {path}: {exc}") from exc
     if not isinstance(result, dict):
         raise ValueError(f"Invalid HCL document: {path}.")
-    return result
+    return _strip_comments(result)
+
+
+def _strip_comments(value: Any) -> Any:
+    """python-hcl2 reports comments as ``__comments__``/``__inline_comments__`` keys; they are not configuration."""
+    if isinstance(value, dict):
+        return {
+            key: _strip_comments(item) for key, item in value.items()
+            if not (isinstance(key, str) and key.startswith("__") and key.endswith("comments__"))
+        }
+    if isinstance(value, list):
+        return [_strip_comments(item) for item in value]
+    return value
 
 
 _CONVERSION = re.compile(
@@ -138,143 +152,15 @@ def _convert(function: str, inner: Any, original: str) -> Any:
     return int(number) if number.is_integer() else number
 
 
-_EXPRESSION_TOKEN = re.compile(
-    r'\s*(?:(?P<number>\d+(?:\.\d+)?)|"(?P<string>(?:[^"\\$%]|\\.)*)"'
-    r"|length\(\s*(?P<length>(?:var|local|each)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)\s*\)"
-    r"|(?P<ref>(?:var|local|each|count)(?:\.[A-Za-z_][A-Za-z0-9_-]*)+)"
-    r"|(?P<keyword>true|false|null)\b|(?P<empty_map>\{\s*\})|(?P<empty_list>\[\s*\])"
-    r"|(?P<op>==|!=|<=|>=|&&|\|\||[!<>?:()]))"
-)
-
-
-def _evaluate_condition(source: str, lookup) -> Any:
-    """Evaluate a literal-only HCL condition: references, literals, ! == != < > <= >= && || ?: and ().
-
-    Any unresolved reference, unsupported syntax or mixed-type comparison raises _Unresolved;
-    HCL does not convert "1" == 1 and string-to-bool conversion depends on variable types.
-    """
-    tokens: list[tuple[str, Any]] = []
-    position = 0
-    while source[position:].strip():
-        match = _EXPRESSION_TOKEN.match(source, position)
-        if match is None:
-            raise _Unresolved
-        kind = match.lastgroup
-        raw = match.group(kind)
-        if kind == "number":
-            tokens.append(("value", float(raw) if "." in raw else int(raw)))
-        elif kind == "string":
-            tokens.append(("value", json.loads(f'"{raw}"')))
-        elif kind == "length":
-            # length() of a collection is known even when its elements are not resolved.
-            resolved = lookup(raw)
-            if not isinstance(resolved, (list, dict)):
-                raise _Unresolved
-            tokens.append(("value", len(resolved)))
-        elif kind == "empty_map":
-            tokens.append(("value", {}))
-        elif kind == "empty_list":
-            tokens.append(("value", []))
-        elif kind == "keyword":
-            tokens.append(("value", {"true": True, "false": False, "null": None}[raw]))
-        elif kind == "ref":
-            resolved = lookup(raw)
-            if isinstance(resolved, str) and "${" in resolved:
-                raise _Unresolved
-            tokens.append(("value", _unquote(resolved) if isinstance(resolved, str) else resolved))
-        else:
-            tokens.append(("op", raw))
-        position = match.end()
-    index = 0
-
-    def peek() -> tuple[str, Any] | None:
-        return tokens[index] if index < len(tokens) else None
-
-    def expect(op: str) -> None:
-        nonlocal index
-        if peek() != ("op", op):
-            raise _Unresolved
-        index += 1
-
-    def boolean(value: Any) -> bool:
-        if not isinstance(value, bool):
-            raise _Unresolved
-        return value
-
-    def scalar(value: Any) -> Any:
-        if isinstance(value, (dict, list)):
-            raise _Unresolved
-        return value
-
-    def primary() -> Any:
-        nonlocal index
-        token = peek()
-        if token is None:
-            raise _Unresolved
-        index += 1
-        if token == ("op", "("):
-            value = conditional()
-            expect(")")
-            return value
-        if token == ("op", "!"):
-            return not boolean(primary())
-        if token[0] == "value":
-            return token[1]
-        raise _Unresolved
-
-    def comparison() -> Any:
-        nonlocal index
-        left = primary()
-        token = peek()
-        if token in {("op", "=="), ("op", "!=")}:
-            index += 1
-            right = primary()
-            if left is not None and right is not None:
-                numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (left, right))
-                if not numeric and type(scalar(left)) is not type(scalar(right)):
-                    raise _Unresolved
-            return (left == right) if token[1] == "==" else (left != right)
-        if token in {("op", "<"), ("op", ">"), ("op", "<="), ("op", ">=")}:
-            index += 1
-            right = primary()
-            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (left, right)):
-                raise _Unresolved
-            return {"<": left < right, ">": left > right, "<=": left <= right, ">=": left >= right}[token[1]]
-        return left
-
-    def conjunction() -> Any:
-        nonlocal index
-        left = comparison()
-        while peek() == ("op", "&&"):
-            index += 1
-            right = comparison()
-            left = boolean(left) and boolean(right)
-        return left
-
-    def disjunction() -> Any:
-        nonlocal index
-        left = conjunction()
-        while peek() == ("op", "||"):
-            index += 1
-            right = conjunction()
-            left = boolean(left) or boolean(right)
-        return left
-
-    def conditional() -> Any:
-        nonlocal index
-        condition = disjunction()
-        if peek() != ("op", "?"):
-            return condition
-        index += 1
-        when_true = conditional()
-        expect(":")
-        when_false = conditional()
-        return when_true if boolean(condition) else when_false
-
-    result = conditional()
-    if index != len(tokens):
-        raise _Unresolved
-    return result
+def _plain(value: Any) -> Any:
+    """Drop python-hcl2 string quoting in a resolved value, including map keys."""
+    if isinstance(value, str):
+        return _unquote(value)
+    if isinstance(value, dict):
+        return {_unquote(key): _plain(item) for key, item in value.items() if key != "__is_block__"}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
 
 
 def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = None) -> Any:
@@ -296,14 +182,15 @@ def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = 
             inner = _resolve("${" + converted.group(2) + "}", variables, locals_, context)
             return _convert(converted.group(1), inner, value)
         text = _unquote(value)
-        if isinstance(text, str) and text.startswith("${") and text.endswith("}") and any(
-            operator in text for operator in ("?", "==", "!=", "&&", "||", "!", "<", ">", "length(")
+        if (
+            isinstance(text, str) and text.startswith("${") and text.endswith("}")
+            and any(marker in text for marker in "?=!<>&|()[]{}+-*/%")
         ):
             try:
-                return _evaluate_condition(
-                    text[2:-1], lambda ref: _resolve("${" + ref + "}", variables, locals_, context),
+                return expressions.evaluate(
+                    text[2:-1], lambda ref: _plain(_resolve("${" + ref + "}", variables, locals_, context)),
                 )
-            except _Unresolved:
+            except expressions.Unresolved:
                 return value
         return value
     if isinstance(value, list):
