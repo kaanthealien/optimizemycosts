@@ -205,7 +205,16 @@ region, including a named provider alias. If no default provider region is
 specified, `--region` is assumed; unresolved provider references or regions
 are not guessed. Each result includes `region_source` (`resource`, `provider`
 or `assumed`). Even priced resources are partial: storage,
-traffic, and other charges may be missing. It does not produce a total.
+traffic, and other charges may be missing. The report includes a
+`cost_completeness` block with a known subtotal of the modeled components only,
+the counts of priced, no-direct-charge and unknown resources, the unknown
+addresses and `is_complete`. The subtotal is never a full total while any
+resource is unknown. A missing catalog product for a usage rule marks only that
+resource unknown. `scan-plan` reports the same block for known monthly change,
+and `--fail-on-cost-increase` evaluates known increases only: a passing gate
+does not guarantee that unknown resources stay below the threshold. Only
+explicitly reviewed `aws_iam_*` types are classified as no direct charge; a name
+prefix is not evidence, so other IAM types stay unknown.
 For selected resources with no direct charge, `estimate` reports
 `no-direct-charge`, explains that related services can still incur charges,
 and includes a clickable AWS documentation reference. Unknown resources

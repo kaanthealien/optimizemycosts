@@ -18,6 +18,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from optimizemycosts.models import Category, Currency, Finding, Severity
+from optimizemycosts.report.completeness import finding_pricing_status, plan_completeness
 
 SEVERITY_STYLE = {
     Severity.CRITICAL: "bold red",
@@ -97,6 +98,7 @@ def render_report(
                 "usage-based charges that are absent from the plan."
             ),
             "summary": _summary(findings),
+            "cost_completeness": plan_completeness(findings, unsupported_aws_resource_changes),
             "findings": [_finding_to_dict(f) for f in findings],
         }
         text = json.dumps(payload, indent=2, ensure_ascii=False)
@@ -106,6 +108,7 @@ def render_report(
 
     console = console or Console()
     _render_summary(console, findings, region)
+    _render_completeness(console, plan_completeness(findings, unsupported_aws_resource_changes))
     console.print(f"[dim]Scan completed at: {scanned_at}[/dim]")
     if pricing_checked_at:
         console.print(f"[dim]AWS pricing catalog queried at: {pricing_checked_at}[/dim]")
@@ -187,6 +190,21 @@ def _render_summary(console: Console, findings: list[Finding], region: str) -> N
             f"Potential price difference: [bold green]${savings:,.2f}/mo[/bold green]"
         )
     console.print(Panel("\n".join(lines), title=header, border_style="cyan"))
+
+
+def _render_completeness(console: Console, completeness: dict) -> None:
+    counts = completeness["counts"]
+    if not (counts["priced"] or counts["unknown"] or counts["no_direct_charge"]
+            or counts["unsupported_resource_changes"]):
+        return
+    console.print(
+        f"Known monthly change (modeled components only): "
+        f"${completeness['known_monthly_change_usd']:+,.2f}  ·  priced {counts['priced']}  ·  "
+        f"no direct charge {counts['no_direct_charge']}  ·  unknown {counts['unknown']}"
+    )
+    if not completeness["is_complete"]:
+        console.print(f"[yellow]{completeness['notice']}[/yellow]")
+        console.print(f"[yellow]{completeness['gate_notice']}[/yellow]")
 
 
 def _render_cost_findings(console: Console, findings: list[Finding]) -> None:
@@ -363,6 +381,22 @@ def render_markdown(payload: dict) -> str:
             ])
             + " |"
         )
+    completeness = payload.get("cost_completeness")
+    if isinstance(completeness, dict):
+        counts = completeness.get("counts", {})
+        lines.extend([
+            "",
+            "## Cost completeness",
+            "",
+            f"- Known monthly change (modeled components only): "
+            f"**${completeness.get('known_monthly_change_usd', 0.0):+,.2f}**",
+            f"- Priced: {counts.get('priced', 0)}, no direct charge: {counts.get('no_direct_charge', 0)}, "
+            f"unknown: **{counts.get('unknown', 0)}**",
+            f"- Complete: **{'yes' if completeness.get('is_complete') else 'no'}**",
+        ])
+        for name in completeness.get("unknown_resources", []):
+            lines.append(f"  - unknown: `{name}`")
+        lines.extend(["", f"> {completeness.get('notice', '')}", f"> {completeness.get('gate_notice', '')}"])
     lines.extend([
         "",
         "> Partial estimate. Unknown quantities and unsupported resources are never reported as zero cost.",
@@ -386,6 +420,7 @@ def render_csv(payload: dict) -> str:
         "resource_name",
         "region",
         "category",
+        "pricing_status",
         "current_monthly_cost",
         "optimized_monthly_cost",
         "estimated_monthly_change",
@@ -394,7 +429,10 @@ def render_csv(payload: dict) -> str:
     writer = csv.DictWriter(output, fieldnames=fields)
     writer.writeheader()
     for finding in payload.get("findings", []):
-        writer.writerow({field: finding.get(field) for field in fields})
+        writer.writerow({
+            field: (finding_pricing_status(finding) or "" if field == "pricing_status" else finding.get(field))
+            for field in fields
+        })
     return output.getvalue()
 
 
@@ -403,6 +441,23 @@ def render_sarif(payload: dict) -> str:
     for finding in payload.get("findings", []):
         change = finding.get("estimated_monthly_change")
         if change is None:
+            if finding_pricing_status(finding) == "unknown":
+                results.append({
+                    "ruleId": "optimizemycosts/unpriced-resource",
+                    "level": "note",
+                    "message": {
+                        "text": (
+                            f"{finding.get('resource_name') or finding.get('title')}: monthly cost is "
+                            "unknown; it is not zero and is excluded from known totals and cost gates."
+                        )
+                    },
+                    "locations": [{
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": finding.get("file") or "plan.json"},
+                        }
+                    }],
+                    "properties": finding,
+                })
             continue
         results.append({
             "ruleId": "optimizemycosts/cost-change",
@@ -431,9 +486,13 @@ def render_sarif(payload: dict) -> str:
                     "rules": [{
                         "id": "optimizemycosts/cost-change",
                         "shortDescription": {"text": "AWS plan cost change"},
+                    }, {
+                        "id": "optimizemycosts/unpriced-resource",
+                        "shortDescription": {"text": "AWS resource with unknown monthly cost"},
                     }],
                 }
             },
+            "properties": {"cost_completeness": payload.get("cost_completeness")},
             "results": results,
         }],
     }

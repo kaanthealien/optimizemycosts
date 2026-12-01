@@ -24,6 +24,8 @@
 - Generic explicit product selectors and multi-service/location scenario batches ✅
 - Offline provider-schema candidate discovery and regional usage-rule catalog audit ✅
 - Offline audit snapshot comparison for price and catalog-filter drift ✅
+- Evidence-bound root causes for usage-rule catalog audit mismatches ✅
+- Known subtotal, unknown resources and completeness in every report format ✅
 - Offline provider resource coverage report with separate static and plan statuses ✅
 - Validated rule authoring and promotion of new candidate models
 - Evidence-based recommendation rules and alternative-price compatibility validation

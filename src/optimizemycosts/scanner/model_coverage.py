@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from optimizemycosts.pricing.declarative import load_resource_specs_dir
+from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
 from optimizemycosts.pricing.usage import usage_rule_resources
 from optimizemycosts.scanner.offer_inventory import provider_resource_types
 from optimizemycosts.scanner.terraform import TerraformPlanScanner
@@ -311,7 +312,7 @@ def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str
     classification_counts: dict[str, int] = {}
     rows = []
     for resource in resources:
-        no_direct = resource.startswith("aws_iam_") or resource in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES
+        no_direct = is_iam_no_direct_charge(resource) or resource in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES
         static = (
             "partial" if resource in _STATIC_PARTIAL else
             "scenario" if resource in _STATIC_SCENARIO else

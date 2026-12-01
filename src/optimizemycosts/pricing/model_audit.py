@@ -9,10 +9,44 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from optimizemycosts.pricing.audit_root_causes import classify_mismatch, location_kind
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.usage import (
     CatalogProductAmbiguous, CatalogProductNotFound, _tiered_price, usage_component_rules, usage_rule_resources,
 )
+
+
+def _diagnostics(catalog: OfferCatalog, service: str, region: str, suffix: str) -> dict[str, Any]:
+    """Facts about what the catalog publishes for this location; never used to price anything."""
+
+    def product(item: dict[str, Any]) -> dict[str, Any]:
+        value = item.get("product")
+        return value if isinstance(value, dict) else {}
+
+    def usage_type(item: dict[str, Any]) -> str | None:
+        attributes = product(item).get("attributes")
+        return attributes.get("usagetype") if isinstance(attributes, dict) else None
+
+    page = catalog.prices(service, region, limit=100)
+    products = page.get("products", [])
+    alternatives = catalog.prices(service, region, usage_suffix=suffix, limit=5).get("products", [])
+    return {
+        "catalog_version": page.get("version"),
+        "catalog_publication_date": page.get("publication_date"),
+        "location_kind": location_kind(region),
+        "products_in_first_page": len(products),
+        "has_more_products": page.get("next_offset") is not None,
+        "product_families": sorted({str(product(item).get("productFamily")) for item in products}),
+        "usage_type_samples": sorted({usage_type(item) or "" for item in products})[:25],
+        "same_suffix_alternatives": [
+            {
+                "sku": product(item).get("sku"),
+                "usage_type": usage_type(item),
+                "product_family": product(item).get("productFamily"),
+            }
+            for item in alternatives
+        ],
+    }
 
 
 def audit_usage_models(
@@ -84,6 +118,18 @@ def audit_usage_models(
                                 reason_code="product_filters_no_match" if candidates["products"]
                                 else "usage_type_no_match",
                             )
+                            try:
+                                row["diagnostics"] = _diagnostics(catalog, service, region, suffix)
+                            except OfferCatalogError as diagnostic_error:
+                                row["diagnostics"] = {"error": str(diagnostic_error)}
+                            row["root_cause"] = classify_mismatch(
+                                service, field, region, row["reason_code"]
+                            ) or {
+                                "code": "unclassified",
+                                "summary": "No evidence-bound root cause has been established.",
+                                "action": "Keep unknown until independent evidence is reviewed.",
+                                "evidence": [],
+                            }
                     except CatalogProductAmbiguous as exc:
                         row.update(status="incompatible", reason=str(exc), reason_code="ambiguous_product")
                     except ValueError as exc:
@@ -100,11 +146,17 @@ def audit_usage_models(
                         )
                     counts[row["status"]] += 1
                     rows.append(row)
+    root_causes: dict[str, int] = {}
+    for item in rows:
+        cause = item.get("root_cause")
+        if cause is not None:
+            root_causes[cause["code"]] = root_causes.get(cause["code"], 0) + 1
     return {
         "schema_version": 1,
         "scope": "catalog-compatibility-only",
         "offline": True,
         "counts": counts,
+        "root_cause_counts": dict(sorted(root_causes.items())),
         "results": rows,
         "catalog_warnings": list(dict.fromkeys(catalog.warnings)),
         "warnings": [

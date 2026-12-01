@@ -38,8 +38,12 @@
 - CI wheel, coverage, lint and rootless read-only Docker smoke checks.
 - Multiple shallow Terragrunt includes and explicit exact remote-source to local-directory mappings.
 - Catalog audit failure reason codes distinguish usage-type and product-filter misses.
+- `cost_completeness` in `estimate` and `scan-plan` JSON separates the known subtotal from unknown resources; Markdown, CSV (`pricing_status`), SARIF and the PR comment show unknowns and state that cost gates evaluate known increases only.
+- Audit mismatches carry catalog diagnostics (version, location kind, families, usage types, same-suffix alternatives) and an evidence-bound `root_cause`; unexplained rows are `unclassified`.
 
 ### Fixed
+- `aws_iam_*` prefixes and `aws_autoscaling_group` are no longer treated as zero cost; only explicitly reviewed IAM types are no-direct-charge.
+- `estimate` no longer aborts when a usage rule has no matching catalog product; that resource is reported unknown.
 - VPC Flow Logs plan and static estimates no longer report usage-dependent log charges as zero.
 - Do not use or disclose masked EBS plan pricing attributes.
 - Include bundled declarative specs when building the Docker image.

@@ -207,7 +207,17 @@ yoksa çözümlenen varsayılan veya alias AWS provider'ın sabit bölgesi
 kullanılır. Varsayılan provider'da bölge belirtilmemişse `--region` varsayılır;
 çözümlenemeyen provider ve bölgeler tahmin edilmez. Her sonuçta `region_source`
 (`resource`, `provider` veya `assumed`) gösterilir. Fiyatlandırılan kaynaklar
-da kısmidir: depolama, trafik ve diğer ücretler eksik olabilir. Toplam üretilmez.
+da kısmidir: depolama, trafik ve diğer ücretler eksik olabilir. Rapor,
+yalnızca modellenen bileşenlerin bilinen alt toplamını, fiyatlanan,
+doğrudan ücreti olmayan ve bilinmeyen kaynak sayılarını, bilinmeyen adresleri
+ve `is_complete` alanını içeren bir `cost_completeness` bloğu içerir. Herhangi
+bir kaynak bilinmiyorsa alt toplam tam toplam değildir. Bir kullanım kuralı için
+katalogda ürün bulunamazsa yalnızca o kaynak bilinmeyen olur. `scan-plan` aynı
+bloğu bilinen aylık değişim için verir; `--fail-on-cost-increase` yalnızca
+bilinen artışları değerlendirir, geçen bir kapı bilinmeyen kaynakların eşiğin
+altında kalacağını garanti etmez. Yalnızca açıkça gözden geçirilmiş `aws_iam_*`
+türleri doğrudan ücretsiz sayılır; isim öneki kanıt değildir, diğer IAM türleri
+bilinmeyen kalır.
 Doğrudan ücreti olmayan seçili kaynaklar `no-direct-charge` olarak gösterilir;
 ilişkili servislerin ücretli olabileceği açıklanır ve tıklanabilir AWS
 dokümantasyon bağlantısı eklenir. Bilinmeyen kaynaklar bilinmeyen kalır.
