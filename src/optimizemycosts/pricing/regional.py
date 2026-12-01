@@ -56,7 +56,6 @@ class RegionalCatalogPricing(PublicCatalogPricing):
         return True
 
     def clear_cache(self) -> None:
-        super().clear_cache()
         self._active_key = None
         self._active_catalog = None
         self._failed_keys.clear()
