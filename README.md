@@ -538,6 +538,10 @@ AWS credentials:
 | `aws_nat_gateway` | Fixed hourly component; data processing is not estimated |
 | `aws_lb` | Regional ALB/NLB fixed hourly component; capacity units and related usage are unknown |
 | `aws_eip` | AWS-owned public IPv4 hourly charge; BYOIP and custom pools are not guessed |
+| `aws_vpc_endpoint` | Interface endpoint hours × subnets (AZs); gateway endpoints are free; data processing is not estimated |
+| `aws_kms_key` | Customer managed key-month; rotation versions and requests are not estimated |
+| `aws_secretsmanager_secret` | Secret-month; replicas and managed external secrets stay unknown |
+| `aws_cloudwatch_metric_alarm` | Single-metric standard or high-resolution alarm; metric math and anomaly detection stay unknown |
 | `aws_cloudwatch_log_group` | Flagged as usage-based and unknown without log volume |
 | VPC, subnet, route, security group, internet gateway, ECS cluster, IAM, and selected supporting resources | Direct resource charge is reported as none; related service and usage charges remain separate |
 
@@ -625,7 +629,8 @@ lists every AWS resource in that schema, separately reports static and plan
 support, and labels models partial, catalog-only, declared no-direct-charge
 without independent verification, or unsupported. `aws_nat_gateway`, `aws_eip`,
 `aws_ebs_volume`, `aws_lb` (ALB/NLB hourly), `aws_instance`, `aws_db_instance` (MySQL, PostgreSQL and
-MariaDB), `aws_elasticache_replication_group`, `aws_redshift_cluster` and `aws_opensearch_domain` can be
+MariaDB), `aws_elasticache_replication_group`, `aws_redshift_cluster`, `aws_opensearch_domain`,
+`aws_kms_key`, `aws_secretsmanager_secret`, `aws_cloudwatch_metric_alarm` and `aws_vpc_endpoint` (interface) can be
 `verified`: every validation gate must pass at report
 time (cited AWS documentation, no unreviewed provider-schema attribute, catalog
 price and SKU matching an independent reference from raw AWS offer files, and the

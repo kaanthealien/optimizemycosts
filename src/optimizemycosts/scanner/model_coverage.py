@@ -16,6 +16,7 @@ from optimizemycosts.scanner.terraform import TerraformPlanScanner
 _STATIC_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
+    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
 })
 _PLAN_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",

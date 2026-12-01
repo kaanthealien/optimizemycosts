@@ -190,6 +190,12 @@ CONDITIONAL_NO_DIRECT_CHARGE: dict[str, tuple[str, str, object]] = {
         # The provider default tier is Standard; any other or unresolved tier is not free.
         lambda attributes: attributes.get("tier", "Standard") == "Standard",
     ),
+    "aws_vpc_endpoint": (
+        "Gateway endpoints (S3 and DynamoDB) have no charge; interface and other endpoint types are billed.",
+        "https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html",
+        # The provider default type is Gateway; any other or unresolved type is not free.
+        lambda attributes: attributes.get("vpc_endpoint_type", "Gateway") == "Gateway",
+    ),
     "aws_lambda_event_source_mapping": (
         "Lambda event source mappings in the default (on-demand) mode have no charge; provisioned "
         "pollers and enhanced metrics are billed.",
