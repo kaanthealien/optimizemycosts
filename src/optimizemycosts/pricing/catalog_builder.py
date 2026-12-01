@@ -187,7 +187,14 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
             return "fargate_x86_memory"
     if (
         family == "Storage"
-        and attributes.get("volumeApiName", "").lower() in {"gp2", "gp3"}
+        and attributes.get("servicecode") == "AmazonEC2"
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("operation") == ""
+        and attributes.get("volumeApiName") in {"gp2", "gp3"}
+        and re.fullmatch(
+            rf"(?:[A-Z0-9]+-)?EBS:VolumeUsage\.{attributes['volumeApiName']}",
+            str(attributes.get("usagetype", "")),
+        )
     ):
         return "ebs_storage"
     if family == "NAT Gateway":
@@ -227,6 +234,10 @@ def _normalize_region(
                 unit = dimension.get("unit")
                 normalized_unit = "Hrs" if unit in {"Hrs", "hours", "Hours"} else unit
                 if normalized_unit not in {"Hrs", "GB-Mo"} or dimension.get("beginRange", "0") != "0":
+                    continue
+                if kind == "ebs_storage" and (
+                    normalized_unit != "GB-Mo" or dimension.get("endRange") != "Inf"
+                ):
                     continue
                 if kind in {"redshift_node", "opensearch_node"} and dimension.get("endRange") != "Inf":
                     continue
