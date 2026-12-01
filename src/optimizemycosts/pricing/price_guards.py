@@ -52,6 +52,21 @@ def _unset_guard(attribute: str, reason: str) -> Guard:
 
 
 GUARDS: dict[str, tuple[Guard, ...]] = {
+    "aws_secretsmanager_secret": (
+        _unset_guard("replica", "Replica secrets are not modeled."),
+        _unset_guard("type", "Managed external secrets are not modeled."),
+    ),
+    "aws_cloudwatch_metric_alarm": (
+        _unset_guard("metric_query", "Metric math and query alarms are billed per metric in the expression."),
+        _unset_guard("threshold_metric_id", "Anomaly detection alarms add two band metrics."),
+        _unset_guard("evaluation_criteria", "PromQL alarms add query charges."),
+        _unset_guard("evaluation_interval", "PromQL alarms add query charges."),
+        _unset_guard("warm_up_configuration", "Alarm warm-up configuration is not reviewed."),
+    ),
+    "aws_vpc_endpoint": (
+        _unset_guard("resource_configuration_arn", "Resource endpoints are priced per resource."),
+        _unset_guard("service_network_arn", "Service network endpoints are priced differently."),
+    ),
     "aws_ebs_volume": (
         _unset_guard("outpost_arn", "Outposts storage is priced differently."),
         _unset_guard("volume_initialization_rate", "Provisioned initialization rate is an extra charge."),

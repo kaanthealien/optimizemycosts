@@ -8,6 +8,12 @@
 - The tool is now fully static and local: no AWS credentials or API calls
 
 ### Added
+- Verified fixed-fee models: `aws_kms_key` (key-month), `aws_secretsmanager_secret` (secret-month),
+  `aws_cloudwatch_metric_alarm` (standard or high-resolution single-metric alarm) and interface
+  `aws_vpc_endpoint` (hours per subnet); gateway endpoints are no-direct-charge. The bundled catalog
+  now includes the awskms, AWSSecretsManager and AmazonCloudWatch offers
+- Expression functions `lookup` and `distinct`; a missing attribute of a resolved object makes `try()`
+  fall back
 - No-direct-charge families for S3 bucket settings, Lambda permissions/aliases/URLs/layers, SQS and
   SNS policies, EventBridge rules/targets and CloudWatch Logs resource policies; Lambda event source
   mappings only without provisioned pollers or metrics

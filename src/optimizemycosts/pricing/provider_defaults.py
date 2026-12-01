@@ -59,6 +59,7 @@ DEFAULTS: tuple[Default, ...] = (
         "aws_ebs_volume", "throughput", 125, "https://aws.amazon.com/ebs/pricing/ (gp3 includes a 125 MB/s baseline)",
         when=lambda values: values.get("type") == "gp3",
     ),
+    Default("aws_vpc_endpoint", "vpc_endpoint_type", "Gateway", TF_DOCS + "vpc_endpoint (vpc_endpoint_type: Defaults to Gateway)"),
     Default("aws_lb", "load_balancer_type", "application", TF_DOCS + "lb (load_balancer_type: default application)"),
     Default(
         "aws_eip", "public_ipv4_pool", "amazon", TF_DOCS + "eip (public_ipv4_pool: EC2 pool identifier or amazon)",

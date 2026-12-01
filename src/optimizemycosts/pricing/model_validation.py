@@ -40,6 +40,11 @@ PRICING_RDS = "https://aws.amazon.com/rds/pricing/"
 PRICING_ELASTICACHE = "https://aws.amazon.com/elasticache/pricing/"
 PRICING_REDSHIFT = "https://aws.amazon.com/redshift/pricing/"
 PRICING_OPENSEARCH = "https://aws.amazon.com/opensearch-service/pricing/"
+PRICING_KMS = "https://aws.amazon.com/kms/pricing/"
+PRICING_SECRETS_MANAGER = "https://aws.amazon.com/secrets-manager/pricing/"
+PRICING_CLOUDWATCH = "https://aws.amazon.com/cloudwatch/pricing/"
+PRICING_PRIVATELINK = "https://aws.amazon.com/privatelink/pricing/"
+DOC_GATEWAY_ENDPOINTS = "https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html"
 _TF = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
 DOC_INSTANCE = _TF + "website/docs/r/instance.html.markdown"
 DOC_DB_INSTANCE = _TF + "website/docs/r/db_instance.html.markdown"
@@ -462,6 +467,129 @@ MODELS: dict[str, ModelSpec] = {
         ),
         limitations=("UltraWarm, cold storage and coordinator nodes make the price unknown.",),
     ),
+    "aws_kms_key": ModelSpec(
+        resource_type="aws_kms_key",
+        components=(
+            Component("customer_managed_key_month", "priced", "one key version, prorated hourly"),
+            Component("rotated_key_versions", "unmodeled-configuration",
+                      "the first and second rotation each add one key-month later; not in the first month"),
+            Component("api_requests", "usage", "billed per request after the free tier; quantity unknown"),
+            Component("cloudhsm_or_external_key_store", "external", "CloudHSM clusters are billed separately"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            # Symmetric, asymmetric, HMAC, multi-Region, imported, CloudHSM and XKS keys cost the same.
+            "customer_master_key_spec", "key_usage", "multi_region", "custom_key_store_id", "xks_key_id",
+            "enable_key_rotation", "rotation_period_in_days", "is_enabled", "deletion_window_in_days",
+            "bypass_policy_lockout_safety_check", "description", "policy", "tags", "tags_all",
+            "arn", "id", "key_id", "timeouts", "region",
+        }),
+        evidence_components=("kms_key_month",),
+        documents=(
+            _doc(PRICING_KMS, "Each KMS key costs $1/month (prorated hourly); the price is the same for symmetric, "
+                 "asymmetric, HMAC, multi-Region, imported, CloudHSM and external key store keys."),
+            _doc(PRICING_KMS, "The first and second rotation of a key each add $1/month; later rotations are not billed."),
+            _doc(PRICING_KMS, "Keys scheduled for deletion are not charged."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_match_independent_evidence",
+        ),
+        limitations=("Rotation adds up to two key-months in later months; requests are usage-based.",),
+    ),
+    "aws_secretsmanager_secret": ModelSpec(
+        resource_type="aws_secretsmanager_secret",
+        components=(
+            Component("secret_month", "priced", "one secret, prorated hourly"),
+            Component("api_calls", "usage", "billed per 10,000 calls; quantity unknown"),
+            Component("replica_secrets", "unmodeled-configuration", "replicas make the price unknown"),
+            Component("free_trial", "external", "the 30-day trial for new secrets is not applied"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset({"replica", "type"}),
+        neutral_attributes=frozenset({
+            "description", "force_overwrite_replica_secret", "kms_key_id", "name", "name_prefix", "policy",
+            "recovery_window_in_days", "tags", "tags_all", "arn", "id", "region",
+        }),
+        evidence_components=("secretsmanager_secret_month",),
+        documents=(
+            _doc(PRICING_SECRETS_MANAGER, "Secrets Manager charges per secret per month, prorated for secrets "
+                 "stored less than a month, plus a charge per 10,000 API calls."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_fixed_fee_unmodeled_variants_stay_unknown",
+        ),
+        limitations=("Replica secrets and managed external secrets make the price unknown.",),
+    ),
+    "aws_cloudwatch_metric_alarm": ModelSpec(
+        resource_type="aws_cloudwatch_metric_alarm",
+        components=(
+            Component("single_metric_alarm_month", "priced", "standard or high resolution from the period"),
+            Component("metric_math_and_query_alarms", "unmodeled-configuration", "billed per metric; unknown"),
+            Component("anomaly_detection_alarms", "unmodeled-configuration", "two band metrics extra; unknown"),
+            Component("free_tier_alarms", "external", "the account-wide free tier is not applied"),
+        ),
+        priced_attributes=frozenset({"period", "metric_name"}),
+        guard_attributes=frozenset({
+            "metric_query", "threshold_metric_id", "evaluation_criteria", "evaluation_interval",
+            "warm_up_configuration",
+        }),
+        neutral_attributes=frozenset({
+            "actions_enabled", "alarm_actions", "alarm_description", "alarm_name", "comparison_operator",
+            "datapoints_to_alarm", "dimensions", "evaluate_low_sample_count_percentiles", "evaluation_periods",
+            "evaluation_window", "extended_statistic", "insufficient_data_actions", "namespace", "ok_actions",
+            "statistic", "tags", "tags_all", "threshold", "treat_missing_data", "unit", "arn", "id", "region",
+        }),
+        evidence_components=("cloudwatch_alarm_standard_month", "cloudwatch_alarm_high_resolution_month"),
+        documents=(
+            _doc(PRICING_CLOUDWATCH, "Metric alarms incur costs for each metric listed in the alarm metric "
+                 "expression; alarm costs are prorated by the hour."),
+            _doc(PRICING_CLOUDWATCH, "High-resolution alarms have an evaluation period of less than 60 seconds."),
+            _doc(PRICING_CLOUDWATCH, "Anomaly detection alarms add two alarm-metric costs for the band metrics."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_fixed_fee_unmodeled_variants_stay_unknown",
+        ),
+        limitations=("Metric math, anomaly detection, PromQL and Metrics Insights alarms are unknown.",),
+    ),
+    "aws_vpc_endpoint": ModelSpec(
+        resource_type="aws_vpc_endpoint",
+        components=(
+            Component("interface_endpoint_az_hours", "priced", "730 hours per subnet (Availability Zone)"),
+            Component("gateway_endpoint", "priced", "documented as no additional charge (S3 and DynamoDB)"),
+            Component("data_processing_per_gb", "usage", "billed per GB processed; quantity unknown"),
+            Component("cross_region_data_transfer", "external", "inter-Region transfer is billed separately"),
+            Component("resource_service_network_and_gwlb_endpoints", "unmodeled-configuration", "unknown"),
+        ),
+        priced_attributes=frozenset({"vpc_endpoint_type", "subnet_ids"}),
+        guard_attributes=frozenset({"resource_configuration_arn", "service_network_arn"}),
+        neutral_attributes=frozenset({
+            # subnet_configuration selects addresses inside the subnets listed in subnet_ids.
+            "subnet_configuration", "auto_accept", "dns_options", "ip_address_type", "policy",
+            "private_dns_enabled", "route_table_ids", "security_group_ids", "service_name",
+            # Cross-Region interface endpoints have no hourly premium.
+            "service_region", "tags", "tags_all", "vpc_id", "timeouts", "arn", "cidr_blocks", "dns_entry", "id",
+            "network_interface_ids", "owner_id", "prefix_list_id", "requester_managed", "state", "region",
+        }),
+        evidence_components=("vpc_interface_endpoint_hours",),
+        documents=(
+            _doc(PRICING_PRIVATELINK, "Each VPC endpoint is billed for each hour it remains provisioned in each "
+                 "Availability Zone; partial hours bill as full hours; data processing is billed per GB."),
+            _doc(PRICING_PRIVATELINK, "Cross-Region interface endpoints have no premium on hours or processing."),
+            _doc(DOC_GATEWAY_ENDPOINTS, "There is no additional charge for using gateway endpoints."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_vpc_endpoint_gateway_is_free_and_interface_bills_per_subnet",
+        ),
+        limitations=(
+            "Some AWS services include their interface endpoint cost in the service price; the endpoint is "
+            "still shown at the PrivateLink rate.",
+        ),
+    ),
 }
 
 EXCLUDED_COMPONENTS: dict[str, list[dict[str, str]]] = {
@@ -513,6 +641,13 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
         "public_ipv4_in_use": lambda: pricing.public_ipv4_hourly_quote(region),
         "alb_hours": lambda: pricing.load_balancer_hourly_quote("application", region),
         "nlb_hours": lambda: pricing.load_balancer_hourly_quote("network", region),
+        "kms_key_month": lambda: pricing.fixed_fee_quote("kms_key", region),
+        "secretsmanager_secret_month": lambda: pricing.fixed_fee_quote("secretsmanager_secret", region),
+        "cloudwatch_alarm_standard_month": lambda: pricing.fixed_fee_quote("cloudwatch_alarm_standard", region),
+        "cloudwatch_alarm_high_resolution_month": lambda: pricing.fixed_fee_quote(
+            "cloudwatch_alarm_high_resolution", region,
+        ),
+        "vpc_interface_endpoint_hours": lambda: pricing.fixed_fee_quote("vpc_interface_endpoint", region),
     }
     return quotes[name]()
 
