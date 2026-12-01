@@ -609,7 +609,19 @@ lists every AWS resource in that schema, separately reports static and plan
 support, and labels models partial, catalog-only, declared no-direct-charge
 without independent verification, or unsupported. No model is currently marked
 fully verified. Built-in specs are separately marked opt-in or disabled.
-`schema-candidates` and `audit-models` are offline and require cached AWS indexes; the audit
+Coverage rows also report a conservative cost classification, evidence links
+and known component coverage for the initial priority resources. Resources with
+no independent classification evidence remain unknown, including legacy
+unverified no-direct-charge classifications. `service_pricing_reviewed` means
+only that the linked service pricing was reviewed, not that a model is verified;
+the VPC-only no-direct-charge classification excludes related services and traffic.
+VPC Flow Logs ingestion and archival remain unknown without usage data; they
+are not counted as free.
+`schema-candidates` and `audit-models` are offline and require cached AWS indexes.
+`schema-candidates` groups resources by unverified offer candidate, with a separate breakdown
+of current classifications and model support. Ambiguous candidates stay separate;
+unmatched resources are grouped only by name prefix. These groups accelerate
+review and do not infer resource charges or prices. The audit
 also requires the relevant cached offers. Generating the provider schema
 separately requires an installed Terraform AWS provider; the tool does not run
 Terraform or initialize a backend. Schema candidates are name-based or existing

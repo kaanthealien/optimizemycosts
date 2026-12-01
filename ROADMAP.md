@@ -56,3 +56,17 @@
 
 The project does not promise exact account spend. Supported costs are partial
 unless all usage quantities are known. Unknown prices remain unset.
+
+## Cost engine completion criteria
+
+- Every resource in the targeted provider schema has an evidence-backed charge
+  classification, or remains explicitly unknown with the missing evidence stated.
+- Prioritize observed, high-impact resources and validate their individual
+  charge components with independent prices, applicable configuration and
+  lifecycle tests. A catalog match alone is not model verification.
+- Unknown usage and unsupported dimensions remain visible across reports and CI;
+  no unknown cost is silently treated as free.
+- Realistic static Terragrunt and Terraform plan regressions, including multiple
+  units and secret redaction, pass in CI. A single sample is not sufficient.
+- Repeat for additional provider resources and regions; don't claim complete
+  prices for every possible configuration.

@@ -19,7 +19,285 @@ _PLAN_PARTIAL = frozenset({
     "aws_elasticache_replication_group", "aws_ecs_service",
 })
 _STATIC_SCENARIO = frozenset({"aws_eks_cluster"})
-_PLAN_USAGE_UNKNOWN = frozenset({"aws_lambda_function", "aws_s3_bucket", "aws_cloudwatch_log_group"})
+_PLAN_USAGE_UNKNOWN = frozenset({
+    "aws_lambda_function", "aws_s3_bucket", "aws_cloudwatch_log_group", "aws_flow_log",
+})
+
+_PRIORITY_EVIDENCE: dict[str, dict[str, Any]] = {
+    "aws_instance": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/ec2/pricing/on-demand/",
+        "components": [
+            {"name": "on_demand_compute_hours", "coverage": "partial",
+             "inputs": ["instance_type", "region"], "unit": "Hrs"},
+            {"name": "data_transfer", "coverage": "not_included"},
+        ],
+    },
+    "aws_ebs_volume": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/ebs/pricing/",
+        "components": [
+            {"name": "volume_storage", "coverage": "partial",
+             "inputs": ["type", "size", "iops", "throughput", "region"], "unit": "GB-Mo"},
+            {"name": "additional_iops_and_throughput", "coverage": "not_included"},
+            {"name": "snapshots", "coverage": "not_included"},
+        ],
+    },
+    "aws_nat_gateway": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/vpc/pricing/",
+        "components": [
+            {"name": "public_zonal_gateway_hours", "coverage": "partial",
+             "inputs": ["connectivity_type", "availability_mode", "region"], "unit": "Hrs"},
+            {"name": "regional_gateway_hours", "coverage": "not_included"},
+            {"name": "data_processing_and_transfer", "coverage": "not_included"},
+        ],
+    },
+    "aws_ecs_service": {
+        "classification": "indirect_charge_possible",
+        "pricing_url": "https://aws.amazon.com/fargate/pricing/",
+        "components": [
+            {"name": "fargate_vcpu_and_memory", "coverage": "plan_partial",
+             "inputs": ["desired_count", "launch_type", "task_definition",
+                        "task_definition.cpu", "task_definition.memory",
+                        "task_definition.runtime_platform", "region"],
+             "unit": "vCPU-Hours and GB-Hours"},
+            {"name": "additional_ephemeral_storage", "coverage": "not_included"},
+        ],
+    },
+    "aws_ecs_task_definition": {
+        "classification": "indirect_charge_possible",
+        "pricing_url": "https://aws.amazon.com/ecs/pricing/",
+        "components": [
+            {"name": "underlying_task_resources", "coverage": "plan_partial_via_service"},
+        ],
+    },
+    "aws_elasticache_replication_group": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/elasticache/pricing/",
+        "components": [
+            {"name": "provisioned_node_hours", "coverage": "plan_partial",
+             "inputs": ["node_type", "engine", "number_cache_clusters or num_cache_clusters", "region"],
+             "unit": "Hrs"},
+            {"name": "backup_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_eip": {
+        "classification": "conditional_charge_possible",
+        "pricing_url": "https://aws.amazon.com/vpc/pricing/",
+        "components": [
+            {"name": "amazon_public_ipv4_hours", "coverage": "plan_partial",
+             "inputs": ["public_ipv4_pool", "customer_owned_ipv4_pool", "region"], "unit": "Hrs"},
+            {"name": "non_amazon_address_pools", "coverage": "not_comprehensively_modeled"},
+        ],
+    },
+    "aws_cloudwatch_log_group": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/cloudwatch/pricing/",
+        "components": [
+            {"name": "log_ingestion_and_storage", "coverage": "static_usage_scenario",
+             "inputs": ["standard_custom_ingested_gb", "stored_gb_month", "region"],
+             "unit": "GB and GB-Mo"},
+        ],
+    },
+    "aws_vpc": {
+        "classification": "no_direct_charge",
+        "pricing_url": "https://aws.amazon.com/vpc/faqs/",
+        "components": [
+            {"name": "vpc_itself", "coverage": "no_direct_charge"},
+            {"name": "associated_services_and_data_transfer", "coverage": "not_included"},
+        ],
+    },
+}
+
+_REVIEWED_EVIDENCE: dict[str, dict[str, Any]] = {
+    "aws_iam_role": {
+        "classification": "no_direct_charge",
+        "pricing_url": "https://aws.amazon.com/iam/faqs/",
+        "reason": "IAM is offered at no additional charge; services accessed using the role may incur charges.",
+        "components": [{"name": "iam_role", "coverage": "no_direct_charge"}],
+    },
+    "aws_iam_role_policy": {
+        "classification": "no_direct_charge",
+        "pricing_url": "https://aws.amazon.com/iam/faqs/",
+        "reason": "An inline IAM role policy has no additional IAM charge; related service charges are separate.",
+        "components": [{"name": "iam_inline_policy", "coverage": "no_direct_charge"}],
+    },
+    "aws_iam_role_policy_attachment": {
+        "classification": "no_direct_charge",
+        "pricing_url": "https://aws.amazon.com/iam/faqs/",
+        "reason": "Attaching an IAM policy to a role has no additional IAM charge; related service charges are separate.",
+        "components": [{"name": "iam_policy_attachment", "coverage": "no_direct_charge"}],
+    },
+    "aws_flow_log": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html#flow-logs-pricing",
+        "reason": "Publishing VPC flow logs incurs vended-log ingestion and archival charges; destination charges may also apply.",
+        "components": [{"name": "vended_log_ingestion_and_archival", "coverage": "not_included"}],
+    },
+    "aws_ecs_cluster": {
+        "classification": "indirect_charge_possible",
+        "pricing_url": "https://aws.amazon.com/ecs/pricing/",
+        "reason": "ECS orchestration has no additional charge; compute, managed-instance fees and other services may be charged.",
+        "components": [{"name": "underlying_compute_and_services", "coverage": "not_included"}],
+    },
+    "aws_db_instance": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/rds/pricing/",
+        "reason": "RDS DB instance compute is metered; storage, backups, licensing and other charges may also apply.",
+        "components": [
+            {"name": "db_instance_compute", "coverage": "partial"},
+            {"name": "storage_backup_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_eks_cluster": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/eks/pricing/",
+        "reason": "EKS charges per cluster hour, with support-tier and optional feature charges; workers are separate.",
+        "components": [
+            {"name": "standard_support_cluster_hours", "coverage": "static_usage_scenario"},
+            {"name": "extended_support_workers_and_features", "coverage": "not_included"},
+        ],
+    },
+    "aws_s3_bucket": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/s3/pricing/",
+        "reason": "Objects, requests, transfers and optional bucket features can incur S3 charges.",
+        "components": [
+            {"name": "standard_storage", "coverage": "static_usage_scenario"},
+            {"name": "requests_other_storage_classes_and_features", "coverage": "not_included"},
+        ],
+    },
+    "aws_lambda_function": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/lambda/pricing/",
+        "reason": "Lambda charges depend on requests, duration and configuration; other compute modes and features differ.",
+        "components": [
+            {"name": "on_demand_requests_and_duration", "coverage": "static_usage_scenario"},
+            {"name": "other_compute_modes_and_features", "coverage": "not_included"},
+        ],
+    },
+    "aws_lb": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/elasticloadbalancing/pricing/",
+        "reason": "Load balancers incur hourly and usage charges, varying by type; IP and data transfer can be additional.",
+        "components": [
+            {"name": "application_and_network_lb_hours", "coverage": "partial"},
+            {"name": "capacity_units_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_dynamodb_table": {
+        "classification": "conditional_charge_possible",
+        "pricing_url": "https://aws.amazon.com/dynamodb/pricing/",
+        "reason": "DynamoDB charges for storage and reads and writes, with on-demand or provisioned capacity and free-tier conditions.",
+        "components": [
+            {"name": "on_demand_requests_and_standard_storage", "coverage": "static_usage_scenario"},
+            {"name": "provisioned_capacity_and_other_features", "coverage": "not_included"},
+        ],
+    },
+    "aws_opensearch_domain": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/opensearch-service/pricing/",
+        "reason": "Managed OpenSearch domains incur instance, storage and transfer charges.",
+        "components": [
+            {"name": "data_node_hours", "coverage": "partial"},
+            {"name": "storage_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_redshift_cluster": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/redshift/pricing/",
+        "reason": "Provisioned Redshift clusters incur node-hour charges and can incur separate storage and usage charges.",
+        "components": [
+            {"name": "provisioned_node_hours", "coverage": "partial"},
+            {"name": "storage_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_elasticache_cluster": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/elasticache/pricing/",
+        "reason": "Provisioned ElastiCache nodes are billed by time; other charges may also apply.",
+        "components": [{"name": "provisioned_node_hours", "coverage": "not_included"}],
+    },
+    "aws_route53_zone": {
+        "classification": "conditional_charge_possible",
+        "pricing_url": "https://aws.amazon.com/route53/pricing/",
+        "reason": "Hosted zones are charged monthly with an exception for testing; queries and optional features may also be charged.",
+        "components": [{"name": "hosted_zone_and_queries", "coverage": "not_included"}],
+    },
+    "aws_sqs_queue": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/sqs/pricing/",
+        "reason": "SQS requests are metered by request type and payload; shared free tier and additional service charges can apply.",
+        "components": [
+            {"name": "standard_and_fifo_requests", "coverage": "static_usage_scenario"},
+            {"name": "fair_queue_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_sns_topic": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/sns/pricing/",
+        "reason": "SNS topic charges depend on requests, deliveries and topic type.",
+        "components": [
+            {"name": "standard_and_fifo_requests", "coverage": "static_usage_scenario"},
+            {"name": "deliveries_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_athena_workgroup": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/athena/pricing/",
+        "reason": "Workgroup queries and Spark executions are metered; capacity reservations and related services can add charges.",
+        "components": [
+            {"name": "on_demand_sql_and_spark", "coverage": "static_usage_scenario"},
+            {"name": "reserved_capacity_and_related_services", "coverage": "not_included"},
+        ],
+    },
+    "aws_ecr_repository": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/ecr/pricing/",
+        "reason": "ECR repositories incur storage and transfer charges subject to applicable free tiers.",
+        "components": [
+            {"name": "active_storage", "coverage": "static_usage_scenario"},
+            {"name": "transfer_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_apigatewayv2_api": {
+        "classification": "usage_charge_possible",
+        "pricing_url": "https://aws.amazon.com/api-gateway/pricing/",
+        "reason": "HTTP and WebSocket API usage is metered differently; data transfer and other charges can apply.",
+        "components": [
+            {"name": "http_requests", "coverage": "static_usage_scenario"},
+            {"name": "websocket_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_kinesis_stream": {
+        "classification": "conditional_charge_possible",
+        "pricing_url": "https://aws.amazon.com/kinesis/data-streams/pricing/",
+        "reason": "Kinesis stream charges depend on capacity mode, data, duration and optional features.",
+        "components": [
+            {"name": "provisioned_shard_hours_and_put_units", "coverage": "static_usage_scenario"},
+            {"name": "on_demand_and_other_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_secretsmanager_secret": {
+        "classification": "conditional_charge_possible",
+        "pricing_url": "https://aws.amazon.com/secrets-manager/pricing/",
+        "reason": "Secrets Manager bills stored secrets and API calls, subject to applicable free trials and credits.",
+        "components": [
+            {"name": "secret_months_and_api_calls", "coverage": "static_usage_scenario"},
+            {"name": "related_service_charges", "coverage": "not_included"},
+        ],
+    },
+    "aws_kms_key": {
+        "classification": "conditional_charge_possible",
+        "pricing_url": "https://aws.amazon.com/kms/pricing/",
+        "reason": "Customer-managed keys and rotations may incur storage charges; request pricing and exceptions vary.",
+        "components": [
+            {"name": "key_version_months_and_standard_requests", "coverage": "static_usage_scenario"},
+            {"name": "other_requests_and_related_services", "coverage": "not_included"},
+        ],
+    },
+}
 
 
 def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str | None) -> dict[str, Any]:
@@ -30,6 +308,7 @@ def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str
         "verified": 0, "partial_model": 0, "catalog_model_unverified": 0,
         "no_direct_charge_unverified": 0, "unsupported": 0,
     }
+    classification_counts: dict[str, int] = {}
     rows = []
     for resource in resources:
         no_direct = resource.startswith("aws_iam_") or resource in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES
@@ -54,21 +333,52 @@ def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str
         else:
             status = "unsupported"
         counts[status] += 1
+        evidence = _PRIORITY_EVIDENCE.get(resource) or _REVIEWED_EVIDENCE.get(resource)
+        classification = evidence["classification"] if evidence else "unknown"
+        classification_counts[classification] = classification_counts.get(classification, 0) + 1
         rows.append({
             "resource_type": resource, "status": status,
             "static_estimate": static, "plan_review": plan,
             "built_in_spec": (
                 "disabled" if spec and spec.disabled_reason else "opt-in" if spec else "none"
             ),
+            "priority": (
+                "sample_vertical_slice"
+                if resource in _PRIORITY_EVIDENCE and resource != "aws_vpc"
+                or resource in {"aws_iam_role", "aws_iam_role_policy", "aws_iam_role_policy_attachment",
+                                "aws_flow_log", "aws_ecs_cluster"} else "unassessed"
+            ),
+            "cost_classification": classification,
+            "classification_evidence": [{
+                "source": evidence["pricing_url"],
+                "checked_at": "2026-12-01" if resource in _REVIEWED_EVIDENCE else "2026-11-30",
+                "scope": "AWS service pricing only; complete configuration and lifecycle remain unverified",
+            }, *([{
+                "source": f"https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.73.0/website/docs/r/{resource[4:]}.html.markdown",
+                "checked_at": "2026-12-01",
+                "scope": "Terraform provider 6.73.0 resource description, not price-model validation",
+            }] if resource in _REVIEWED_EVIDENCE else [])] if evidence else [],
+            "classification_reason": (
+                evidence["reason"] if resource in _REVIEWED_EVIDENCE and evidence else
+                "The VPC itself has no additional charge; related services and data transfer can be charged."
+                if resource == "aws_vpc" else
+                "Service pricing evidence describes possible charges, not all resource configurations."
+                if evidence else
+                "Independent resource-level cost classification has not been established."
+            ),
+            "price_components": evidence["components"] if evidence else [],
+            "model_evidence": "service_pricing_reviewed" if evidence else "unassessed",
         })
     return {
         "schema_version": 1, "scope": "provider-resource-model-coverage",
         "provider": "registry.terraform.io/hashicorp/aws",
         "provider_version": provider_version, "terraform_schema_format_version": format_version,
-        "counts": counts, "resources": rows,
+        "counts": counts, "cost_classification_counts": dict(sorted(classification_counts.items())),
+        "resources": rows,
         "warnings": [
             "No model is marked verified: full lifecycle, independent pricing and configuration evidence has not been established.",
-            "Partial models and usage scenarios cover selected charges only; no-direct-charge classifications are not independently verified here.",
+            "Partial models and usage scenarios cover selected charges only; legacy no-direct-charge statuses are not independently verified.",
             "Built-in specs are opt-in scenarios, not verified resource models. This report does not inspect AWS catalogs.",
+            "Cost classifications are limited to independently cited service pricing; other resource classifications remain unknown.",
         ],
     }

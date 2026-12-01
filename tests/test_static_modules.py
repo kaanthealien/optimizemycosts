@@ -9,7 +9,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
-from optimizemycosts.pricing.aws import CatalogPrice
+from optimizemycosts.pricing.aws import CatalogPrice, PublicCatalogPricing
 from optimizemycosts.pricing.declarative import load_specs
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.usage import load_usage
@@ -31,6 +31,13 @@ class FixturePricing:
         if amount is None:
             return None
         return CatalogPrice(amount, "USD", "Hrs", "2026-01-01", "test", instance_type)
+
+
+def test_flow_log_static_cost_is_not_reported_as_free(tmp_path):
+    (tmp_path / "main.tf").write_text('resource "aws_flow_log" "example" {}')
+    row = estimate_root_module(tmp_path, FixturePricing())["resources"][0]
+    assert row["status"] == "unknown"
+    assert row["monthly_usd"] is None
 
 
 def test_declarative_specs_use_resolved_attributes_and_resource_region(tmp_path):
@@ -418,6 +425,22 @@ def test_static_nat_prices_only_known_public_zonal_gateways(tmp_path):
     assert rows["aws_nat_gateway.zonal"]["monthly_usd"] == 32.85
     for name in ("regional", "dynamic", "private"):
         assert rows[f"aws_nat_gateway.{name}"]["monthly_usd"] is None
+
+
+def test_static_ebs_uses_aws_example_rate_and_rejects_unmodeled_performance(tmp_path):
+    class Pricing(PublicCatalogPricing):
+        def ebs_storage_quote(self, volume_type, region=None):
+            return CatalogPrice(0.10, "USD", "GB-Mo", "2026-11-30", "AWS gp2 example", "gp2")
+
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_ebs_volume" "example" { availability_zone = "us-east-1a" type = "gp2" size = 2000 }
+        resource "aws_ebs_volume" "extra" { availability_zone = "us-east-1a" type = "gp3" size = 2000 iops = 10000 throughput = 500 }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(
+        tmp_path, Pricing(region="us-east-1", offline=True),
+    )["resources"]}
+    assert rows["aws_ebs_volume.example"]["monthly_usd"] == 200
+    assert rows["aws_ebs_volume.extra"]["monthly_usd"] is None
 
 
 def test_terragrunt_example_regression_and_generated_directories_are_skipped(tmp_path):

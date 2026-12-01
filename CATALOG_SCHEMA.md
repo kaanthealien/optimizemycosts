@@ -80,7 +80,32 @@ in a local provider schema and describes static and plan support without
 claiming full model validation or checking catalog data; its provider version
 is supplied by the caller. `catalog schema-candidates` reads Terraform provider schema JSON
 and the cached offer index to discover unverified offer candidates; it never
-promotes candidates to price models.
+promotes candidates to price models. It also joins resource coverage into
+`review_groups`, sorted by the number of unknown classifications. Unambiguous
+offer candidates are grouped by offer; ambiguous matches remain separate and
+unmatched resources are grouped by resource-name prefix. Each group lists its
+resource types, classification counts and model-support counts. Prefix and
+offer matches are discovery hints, not verified resource-to-service mappings
+or evidence that any individual resource is charged or free. This works offline
+with a cached index and reports stale-index warnings.
+Each coverage row includes `cost_classification`, `classification_evidence`, `classification_reason`,
+`price_components`, `priority` and `model_evidence`. The initial priority set
+covers the sample's EC2, EBS, NAT, ECS, ElastiCache, EIP and CloudWatch
+resources. Its linked AWS pages establish possible service charges only: they
+do not verify the Terraform model or every configuration. A component's coverage
+describes current support, not completeness; component `inputs` are relevant
+configuration or scenario inputs, not an exhaustive list of requirements.
+`model_evidence` distinguishes `service_pricing_reviewed` from `unassessed`;
+neither indicates that the model, a catalog SKU, or all lifecycle cases were
+independently verified. The VPC classification applies to the VPC itself,
+not associated services or traffic. Resources without independent
+classification evidence remain `unknown`, including legacy
+`no_direct_charge_unverified` entries; empty evidence does not establish that
+the resource is free. `cost_classification_counts` summarizes these labels
+separately from existing model-support counts. The additional reviewed resource
+classifications cite both AWS pricing and the Terraform provider 6.73.0 resource
+description; the cited provider version is not automatically checked against
+the schema supplied by the caller. Classification does not add a pricing model.
 Version 1 audit snapshots include exact price tiers, rule-filter fingerprints
 and catalog warnings. New snapshots also record rule filters and the matching
 product family, attributes and usage type for compatible products.

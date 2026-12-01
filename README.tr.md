@@ -607,8 +607,21 @@ AWS kaynağının statik ve plan desteğini ayrı gösterir; modelleri kısmi, y
 katalog modeli, bağımsız doğrulaması olmayan doğrudan ücretsiz sınıflandırma
 veya desteklenmeyen olarak etiketler. Şu anda hiçbir model tamamen doğrulanmış
 sayılmaz. Yerleşik spec'ler ayrıca isteğe bağlı veya devre dışı olarak gösterilir.
+Kapsam raporu öncelikli kaynaklar için ayrıca ihtiyatlı ücret sınıflandırması,
+kanıt bağlantıları ve bilinen bileşen desteğini gösterir. Bağımsız sınıflandırma
+kanıtı olmayan kaynaklar, önceki doğrulanmamış doğrudan ücretsiz etiketleri
+dahil, ücret sınıflandırmasında bilinmeyen kalır. `service_pricing_reviewed`
+yalnızca bağlantıdaki servis fiyatlandırmasının incelendiğini belirtir; modelin
+doğrulandığı anlamına gelmez. VPC için doğrudan ücret yok sınıflandırması
+yalnızca VPC'nin kendisine aittir; ilişkili servisleri ve trafiği kapsamaz.
+VPC Flow Logs için alım ve arşivleme maliyetleri kullanım bilgisi olmadan
+bilinmez; ücretsiz sayılmaz.
 `schema-candidates` ve `audit-models` çevrimdışıdır ve AWS indekslerinin önbellekte olmasını
-gerektirir; denetim ayrıca ilgili teklifleri de önbellekte arar. Sağlayıcı
+gerektirir. `schema-candidates` kaynakları doğrulanmamış teklif adaylarına göre
+toplu inceleme gruplarına ayırır; eşleşmeyenleri yalnızca isim önekine göre
+gruplar, belirsiz eşleşmeleri ayrı tutar. Gruplar mevcut sınıflandırma ve model
+durumlarını sayar; ücret ya da fiyat doğrulamaz. Denetim ayrıca ilgili teklifleri
+de önbellekte arar. Sağlayıcı
 şemasını ayrıca üretmek için Terraform AWS sağlayıcısı kurulu olmalıdır; araç
 Terraform çalıştırmaz veya backend başlatmaz. Şemadaki adaylar isimden veya
 mevcut teklif eşleştirmelerinden türetilir, doğrulanmış model değildir. Denetim,
