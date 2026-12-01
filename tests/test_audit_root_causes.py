@@ -122,3 +122,31 @@ def test_estimate_marks_unmatched_usage_rule_unknown_instead_of_aborting(tmp_pat
     assert rows["aws_vpc.v"]["status"] == "no-direct-charge"
     assert payload["cost_completeness"]["unknown_resources"] == ["aws_sns_topic.fifo"]
     assert payload["cost_completeness"]["is_complete"] is False
+
+
+@pytest.mark.parametrize(("region", "priced"), [("us-east-1", True), ("eu-west-2", False), ("us-gov-west-1", False)])
+def test_athena_pyspark_v3_is_priced_only_where_the_engine_is_documented(tmp_path, monkeypatch, region, priced):
+    from optimizemycosts.scanner import static_cost
+
+    monkeypatch.setattr(
+        static_cost, "estimate_usage",
+        lambda *args, **kwargs: (12.5, {"catalog_publication_date": "2026-01-01"}, []),
+    )
+    (tmp_path / "main.tf").write_text(
+        f'provider "aws" {{\n  region = "{region}"\n}}\n'
+        'resource "aws_athena_workgroup" "spark" {\n  name = "spark"\n'
+        '  configuration { engine_version { selected_engine_version = "PySpark engine version 3" } }\n}\n'
+    )
+    usage = tmp_path / "usage.json"
+    usage.write_text(json.dumps({"aws_athena_workgroup.spark": {"monthly_spark_billable_dpu_hours": 100}}))
+    result = CliRunner().invoke(app, [
+        "estimate", str(tmp_path), "--pricing-source", "aws-regional", "--offline",
+        "--usage-file", str(usage), "--json",
+    ])
+    assert result.exit_code == 0, result.output
+    row = json.loads(result.output)["resources"][0]
+    if priced:
+        assert row["monthly_usd"] == 12.5
+    else:
+        assert row["monthly_usd"] is None and row["status"] == "unknown"
+        assert "not documented as available" in row["reason"]

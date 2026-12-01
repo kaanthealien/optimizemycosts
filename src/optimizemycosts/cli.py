@@ -65,7 +65,7 @@ from optimizemycosts.scanner.declarative_plan import scenario_finding
 from optimizemycosts.scanner.offer_inventory import (
     add_coverage_review_groups, inventory_plan, inventory_provider_schema, inventory_root_module,
 )
-from optimizemycosts.scanner.model_coverage import resource_model_coverage
+from optimizemycosts.scanner.model_coverage import provider_version_from_lock_file, resource_model_coverage
 
 app = typer.Typer(
     name="optimizemycosts",
@@ -253,12 +253,27 @@ def catalog_resource_coverage(
     provider_version: Optional[str] = typer.Option(
         None, "--provider-version", help="AWS provider version recorded by the caller, if known.",
     ),
+    lock_file: Optional[Path] = typer.Option(
+        None, "--lock-file",
+        help=".terraform.lock.hcl pinning the AWS provider; verifies the provider version.",
+    ),
 ) -> None:
     """Inventory AWS provider resources and current partial or unverified model support, offline."""
     packaged_specs = Path(__file__).resolve().parent / "specs"
     specs_dir = packaged_specs if packaged_specs.is_dir() else Path(__file__).resolve().parent.parent.parent / "specs"
     try:
-        result = resource_model_coverage(schema, specs_dir, provider_version)
+        source = None
+        if lock_file is not None:
+            locked = provider_version_from_lock_file(lock_file)
+            if provider_version is not None and provider_version != locked:
+                raise ValueError(
+                    f"--provider-version {provider_version} does not match the lock file version {locked}."
+                )
+            provider_version, source = locked, "lock-file"
+        result = resource_model_coverage(
+            schema, specs_dir, provider_version, provider_version_source=source,
+            pricing=PublicCatalogPricing(offline=True),
+        )
     except (OfferCatalogError, ValueError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
@@ -563,6 +578,8 @@ def estimate(
         f"priced {counts['priced']}  ·  no direct charge {counts['no_direct_charge']}  ·  "
         f"unknown {counts['unknown']}"
     )
+    for resource_type, names in completeness.get("excluded_components", {}).items():
+        console.print(f"Not included for {resource_type}: {', '.join(names)}")
     if not completeness["is_complete"]:
         console.print(f"[yellow]{completeness['notice']}[/yellow]")
     for text in result["assumptions"] + result["warnings"]:

@@ -1,0 +1,863 @@
+{
+  "generated_at": "2026-12-01T20:17:16Z",
+  "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
+  "regions": {
+    "ap-northeast-1": [
+      {
+        "components": {
+          "ebs_gp2_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.12 per GB-month of General Purpose SSD (gp2) provisioned storage - Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "2KRSTFABXH77P2FQ",
+                "unit": "GB-Mo",
+                "usage_type": "APN1-EBS:VolumeUsage.gp2",
+                "usd": "0.1200000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_iops": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.006 per provisioned IOPS-month of gp3 - Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "7TFGMV47Q2PEQ9W7",
+                "unit": "IOPS-Mo",
+                "usage_type": "APN1-EBS:VolumeP-IOPS.gp3",
+                "usd": "0.0060000000"
+              }
+            ],
+            "expected_unit": "IOPS-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_throughput": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.048 per provisioned MiBps-month of gp3 - Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "PCKHHBTPD7TEQ3K4",
+                "unit": "GiBps-mo",
+                "usage_type": "APN1-EBS:VolumeP-Throughput.gp3",
+                "usd": "49.1520000000"
+              }
+            ],
+            "expected_unit": "GiBps-mo",
+            "unique": true
+          },
+          "ebs_gp3_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.096 per GB-month of General Purpose (gp3) provisioned storage - Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "C8Y3GJZBQTH8T5JV",
+                "unit": "GB-Mo",
+                "usage_type": "APN1-EBS:VolumeUsage.gp3",
+                "usd": "0.0960000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "nat_gateway_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.062 per NAT Gateway Hour",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "CA23TN2NAN47KGCF",
+                "unit": "Hrs",
+                "usage_type": "APN1-NatGateway-Hours",
+                "usd": "0.0620000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "nat_family_usage_types": [
+          "NatGateway-Bytes",
+          "NatGateway-Hours",
+          "NatGateway-Prvd-Bytes",
+          "NatGateway-Prvd-Gbps",
+          "RegionalNatGateway-Bytes",
+          "RegionalNatGateway-Hours"
+        ],
+        "offer": "AmazonEC2",
+        "offer_version": "20261201180056",
+        "publication_date": "2026-12-01T18:00:56Z"
+      },
+      {
+        "components": {
+          "public_ipv4_idle": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per Idle public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "MMYTPNY38NP7H9XM",
+                "unit": "Hrs",
+                "usage_type": "APN1-PublicIPv4:IdleAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "public_ipv4_in_use": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per In-use public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "ZP85FQT9FHKJRAG5",
+                "unit": "Hrs",
+                "usage_type": "APN1-PublicIPv4:InUseAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonVPC",
+        "offer_version": "20261130182728",
+        "publication_date": "2026-11-30T18:27:28Z"
+      }
+    ],
+    "ap-southeast-1": [
+      {
+        "components": {
+          "ebs_gp2_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.12 per GB-month of General Purpose SSD (gp2) provisioned storage - Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "KVW47BDJMV6V4TYA",
+                "unit": "GB-Mo",
+                "usage_type": "APS1-EBS:VolumeUsage.gp2",
+                "usd": "0.1200000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_iops": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.006 per provisioned IOPS-month of gp3 - Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "2E2UPG87QNW3YXTR",
+                "unit": "IOPS-Mo",
+                "usage_type": "APS1-EBS:VolumeP-IOPS.gp3",
+                "usd": "0.0060000000"
+              }
+            ],
+            "expected_unit": "IOPS-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_throughput": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.048 per provisioned MiBps-month of gp3 - Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "KCVPP3N98SG7VR3P",
+                "unit": "GiBps-mo",
+                "usage_type": "APS1-EBS:VolumeP-Throughput.gp3",
+                "usd": "49.1520000000"
+              }
+            ],
+            "expected_unit": "GiBps-mo",
+            "unique": true
+          },
+          "ebs_gp3_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.096 per GB-month of General Purpose (gp3) provisioned storage - Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "X8SY8CJFS8WV7VQN",
+                "unit": "GB-Mo",
+                "usage_type": "APS1-EBS:VolumeUsage.gp3",
+                "usd": "0.0960000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "nat_gateway_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.059 per NAT Gateway Hour",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "98TA3WPUP3A4AH4Y",
+                "unit": "Hrs",
+                "usage_type": "APS1-NatGateway-Hours",
+                "usd": "0.0590000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "nat_family_usage_types": [
+          "NatGateway-Bytes",
+          "NatGateway-Hours",
+          "RegionalNatGateway-Bytes",
+          "RegionalNatGateway-Hours"
+        ],
+        "offer": "AmazonEC2",
+        "offer_version": "20261201180056",
+        "publication_date": "2026-12-01T18:00:56Z"
+      },
+      {
+        "components": {
+          "public_ipv4_idle": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per Idle public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "6H23B5MFAG22ZMYA",
+                "unit": "Hrs",
+                "usage_type": "APS1-PublicIPv4:IdleAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "public_ipv4_in_use": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per In-use public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "C8D8VMQRDHMB9KRU",
+                "unit": "Hrs",
+                "usage_type": "APS1-PublicIPv4:InUseAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonVPC",
+        "offer_version": "20261130182728",
+        "publication_date": "2026-11-30T18:27:28Z"
+      }
+    ],
+    "eu-central-1": [
+      {
+        "components": {
+          "ebs_gp2_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.119 per GB-month of General Purpose SSD (gp2) provisioned storage - EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "WHD78M63XVBREKT5",
+                "unit": "GB-Mo",
+                "usage_type": "EUC1-EBS:VolumeUsage.gp2",
+                "usd": "0.1190000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_iops": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.006 per provisioned IOPS-month of gp3 - EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "8AGS2P58KKNUHB49",
+                "unit": "IOPS-Mo",
+                "usage_type": "EUC1-EBS:VolumeP-IOPS.gp3",
+                "usd": "0.0060000000"
+              }
+            ],
+            "expected_unit": "IOPS-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_throughput": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0476 per provisioned MiBps-month of gp3 - EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "GRZF7WF5ECWS5FS2",
+                "unit": "GiBps-mo",
+                "usage_type": "EUC1-EBS:VolumeP-Throughput.gp3",
+                "usd": "48.7424000000"
+              }
+            ],
+            "expected_unit": "GiBps-mo",
+            "unique": true
+          },
+          "ebs_gp3_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0952 per GB-month of General Purpose (gp3) provisioned storage - EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "43AUDFP7M3XV6YHQ",
+                "unit": "GB-Mo",
+                "usage_type": "EUC1-EBS:VolumeUsage.gp3",
+                "usd": "0.0952000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "nat_gateway_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.052 per NAT Gateway Hour",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "FY5BA3Q38RMNEMJS",
+                "unit": "Hrs",
+                "usage_type": "EUC1-NatGateway-Hours",
+                "usd": "0.0520000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "nat_family_usage_types": [
+          "NatGateway-Bytes",
+          "NatGateway-Hours",
+          "RegionalNatGateway-Bytes",
+          "RegionalNatGateway-Hours"
+        ],
+        "offer": "AmazonEC2",
+        "offer_version": "20261201180056",
+        "publication_date": "2026-12-01T18:00:56Z"
+      },
+      {
+        "components": {
+          "public_ipv4_idle": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per Idle public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "KH2J39MVHUU7XNG2",
+                "unit": "Hrs",
+                "usage_type": "EUC1-PublicIPv4:IdleAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "public_ipv4_in_use": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per In-use public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "P6D6UQPC87KFKK3N",
+                "unit": "Hrs",
+                "usage_type": "EUC1-PublicIPv4:InUseAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonVPC",
+        "offer_version": "20261130182728",
+        "publication_date": "2026-11-30T18:27:28Z"
+      }
+    ],
+    "eu-west-1": [
+      {
+        "components": {
+          "ebs_gp2_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.11 per GB-month of General Purpose SSD (gp2) provisioned storage - EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "GDX844Q9TQAG2YZ2",
+                "unit": "GB-Mo",
+                "usage_type": "EU-EBS:VolumeUsage.gp2",
+                "usd": "0.1100000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_iops": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0055 per provisioned IOPS-month of gp3 - EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "RC6HKYUDYUP35XBV",
+                "unit": "IOPS-Mo",
+                "usage_type": "EU-EBS:VolumeP-IOPS.gp3",
+                "usd": "0.0055000000"
+              }
+            ],
+            "expected_unit": "IOPS-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_throughput": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.044 per provisioned MiBps-month of gp3 - EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "RCDVGPFWPEZE4D4N",
+                "unit": "GiBps-mo",
+                "usage_type": "EU-EBS:VolumeP-Throughput.gp3",
+                "usd": "45.0560000000"
+              }
+            ],
+            "expected_unit": "GiBps-mo",
+            "unique": true
+          },
+          "ebs_gp3_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.088 per GB-month of General Purpose (gp3) provisioned storage - EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "TXACT7E3PV6ZX2NM",
+                "unit": "GB-Mo",
+                "usage_type": "EU-EBS:VolumeUsage.gp3",
+                "usd": "0.0880000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "nat_gateway_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.048 per NAT Gateway Hour",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "KFNSSCHWD43WZK2R",
+                "unit": "Hrs",
+                "usage_type": "EU-NatGateway-Hours",
+                "usd": "0.0480000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "nat_family_usage_types": [
+          "NatGateway-Bytes",
+          "NatGateway-Hours",
+          "NatGateway-Prvd-Bytes",
+          "NatGateway-Prvd-Gbps",
+          "RegionalNatGateway-Bytes",
+          "RegionalNatGateway-Hours"
+        ],
+        "offer": "AmazonEC2",
+        "offer_version": "20261201180056",
+        "publication_date": "2026-12-01T18:00:56Z"
+      },
+      {
+        "components": {
+          "public_ipv4_idle": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per Idle public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "MHVKGXCT3GPZ4RVC",
+                "unit": "Hrs",
+                "usage_type": "EU-PublicIPv4:IdleAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "public_ipv4_in_use": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per In-use public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "CNZ4XSXPRJXGA4ZF",
+                "unit": "Hrs",
+                "usage_type": "EU-PublicIPv4:InUseAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonVPC",
+        "offer_version": "20261130182728",
+        "publication_date": "2026-11-30T18:27:28Z"
+      }
+    ],
+    "us-east-1": [
+      {
+        "components": {
+          "ebs_gp2_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per GB-month of General Purpose SSD (gp2) provisioned storage - US East (Northern Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "HY3BZPP2B6K8MSJF",
+                "unit": "GB-Mo",
+                "usage_type": "EBS:VolumeUsage.gp2",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_iops": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per provisioned IOPS-month of gp3 - US East (N. Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "7Q58NR58VQEASA4W",
+                "unit": "IOPS-Mo",
+                "usage_type": "EBS:VolumeP-IOPS.gp3",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "IOPS-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_throughput": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.04 per provisioned MiBps-month of gp3 - US East (N. Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "SQUFRQX4K92S4SBB",
+                "unit": "GiBps-mo",
+                "usage_type": "EBS:VolumeP-Throughput.gp3",
+                "usd": "40.9600000000"
+              }
+            ],
+            "expected_unit": "GiBps-mo",
+            "unique": true
+          },
+          "ebs_gp3_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.08 per GB-month of General Purpose (gp3) provisioned storage - US East (N. Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "JG3KUJMBRGHV3N8G",
+                "unit": "GB-Mo",
+                "usage_type": "EBS:VolumeUsage.gp3",
+                "usd": "0.0800000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "nat_gateway_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.045 per NAT Gateway Hour",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "M2YSHUBETB3JX4M4",
+                "unit": "Hrs",
+                "usage_type": "NatGateway-Hours",
+                "usd": "0.0450000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "nat_family_usage_types": [
+          "NatGateway-Bytes",
+          "NatGateway-Hours",
+          "NatGateway-Prvd-Bytes",
+          "NatGateway-Prvd-Gbps",
+          "RegionalNatGateway-Bytes",
+          "RegionalNatGateway-Hours"
+        ],
+        "offer": "AmazonEC2",
+        "offer_version": "20261201180056",
+        "publication_date": "2026-12-01T18:00:56Z"
+      },
+      {
+        "components": {
+          "public_ipv4_idle": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per Idle public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "T6YDQKTMVWKNJFJ8",
+                "unit": "Hrs",
+                "usage_type": "USE1-PublicIPv4:IdleAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "public_ipv4_in_use": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per In-use public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "4GQUNXTFWVSGPUZK",
+                "unit": "Hrs",
+                "usage_type": "USE1-PublicIPv4:InUseAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonVPC",
+        "offer_version": "20261130182728",
+        "publication_date": "2026-11-30T18:27:28Z"
+      }
+    ],
+    "us-west-2": [
+      {
+        "components": {
+          "ebs_gp2_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per GB-month of General Purpose SSD (gp2) provisioned storage - US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "AUJG8J97AVK3PF8K",
+                "unit": "GB-Mo",
+                "usage_type": "USW2-EBS:VolumeUsage.gp2",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_iops": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per provisioned IOPS-month of gp3 - US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "XBTB827YUJSN6SSV",
+                "unit": "IOPS-Mo",
+                "usage_type": "USW2-EBS:VolumeP-IOPS.gp3",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "IOPS-Mo",
+            "unique": true
+          },
+          "ebs_gp3_extra_throughput": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.04 per provisioned MiBps-month of gp3 - US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "3MQHJKUUZSKTF82F",
+                "unit": "GiBps-mo",
+                "usage_type": "USW2-EBS:VolumeP-Throughput.gp3",
+                "usd": "40.9600000000"
+              }
+            ],
+            "expected_unit": "GiBps-mo",
+            "unique": true
+          },
+          "ebs_gp3_storage": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.08 per GB-month of General Purpose (gp3) provisioned storage - US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "BB8UJWJ4XPFJB95G",
+                "unit": "GB-Mo",
+                "usage_type": "USW2-EBS:VolumeUsage.gp3",
+                "usd": "0.0800000000"
+              }
+            ],
+            "expected_unit": "GB-Mo",
+            "unique": true
+          },
+          "nat_gateway_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.045 per NAT Gateway Hour",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "44T683R45QPT8RYQ",
+                "unit": "Hrs",
+                "usage_type": "USW2-NatGateway-Hours",
+                "usd": "0.0450000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "nat_family_usage_types": [
+          "NatGateway-Bytes",
+          "NatGateway-Hours",
+          "NatGateway-Prvd-Bytes",
+          "NatGateway-Prvd-Gbps",
+          "RegionalNatGateway-Bytes",
+          "RegionalNatGateway-Hours"
+        ],
+        "offer": "AmazonEC2",
+        "offer_version": "20261201180056",
+        "publication_date": "2026-12-01T18:00:56Z"
+      },
+      {
+        "components": {
+          "public_ipv4_idle": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per Idle public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "4KKZ7RH6GMEH6Q4Q",
+                "unit": "Hrs",
+                "usage_type": "USW2-PublicIPv4:IdleAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "public_ipv4_in_use": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.005 per In-use public IPv4 address per hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "NBHXEKTE88TJDDQF",
+                "unit": "Hrs",
+                "usage_type": "USW2-PublicIPv4:InUseAddress",
+                "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonVPC",
+        "offer_version": "20261130182728",
+        "publication_date": "2026-11-30T18:27:28Z"
+      }
+    ]
+  },
+  "schema_version": 1,
+  "selectors": {
+    "ebs_gp2_storage": {
+      "offer": "AmazonEC2",
+      "product_family": "Storage",
+      "unit": "GB-Mo",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeUsage\\.gp2$"
+    },
+    "ebs_gp3_extra_iops": {
+      "offer": "AmazonEC2",
+      "product_family": "System Operation",
+      "unit": "IOPS-Mo",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeP-IOPS\\.gp3$"
+    },
+    "ebs_gp3_extra_throughput": {
+      "offer": "AmazonEC2",
+      "product_family": "Provisioned Throughput",
+      "unit": "GiBps-mo",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeP-Throughput\\.gp3$"
+    },
+    "ebs_gp3_storage": {
+      "offer": "AmazonEC2",
+      "product_family": "Storage",
+      "unit": "GB-Mo",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeUsage\\.gp3$"
+    },
+    "nat_gateway_hours": {
+      "offer": "AmazonEC2",
+      "product_family": "NAT Gateway",
+      "unit": "Hrs",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?NatGateway-Hours$"
+    },
+    "public_ipv4_idle": {
+      "offer": "AmazonVPC",
+      "product_family": null,
+      "unit": "Hrs",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?PublicIPv4:IdleAddress$"
+    },
+    "public_ipv4_in_use": {
+      "offer": "AmazonVPC",
+      "product_family": null,
+      "unit": "Hrs",
+      "usage_type_regex": "^(?:[A-Z0-9]+-)?PublicIPv4:InUseAddress$"
+    }
+  }
+}

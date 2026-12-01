@@ -753,7 +753,7 @@ def test_resource_coverage_reports_each_schema_resource_without_claiming_validat
     rows = {row["resource_type"]: row for row in data["resources"]}
     assert list(rows) == sorted(names)
     assert rows["aws_instance"]["static_estimate"] == rows["aws_instance"]["plan_review"] == "partial"
-    assert rows["aws_eip"]["static_estimate"] == "unknown"
+    assert rows["aws_eip"]["static_estimate"] == "partial"
     assert rows["aws_eip"]["plan_review"] == "partial"
     assert rows["aws_eks_cluster"]["static_estimate"] == "scenario"
     assert rows["aws_s3_bucket"]["static_estimate"] == "usage-scenario"

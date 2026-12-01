@@ -611,12 +611,23 @@ uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --all-regio
 uv run optimizemycosts catalog audit-models --all-resources --region eu-central-1
 ```
 
-`resource-coverage` çevrimdışıdır ve AWS indeksi gerektirmez; sürüm kullanıcı
-tarafından girilir, şema JSON'undan çıkarılmaz veya doğrulanmaz. Şemadaki her
+`resource-coverage` çevrimdışıdır ve AWS indeksi gerektirmez. Sürüm kullanıcı
+tarafından girilir, şema JSON'undan çıkarılmaz; `--lock-file .terraform.lock.hcl`
+ile kilit dosyasından okunabilir (rapor `provider_version_source` alanını
+kaydeder). Şemadaki her
 AWS kaynağının statik ve plan desteğini ayrı gösterir; modelleri kısmi, yalnızca
 katalog modeli, bağımsız doğrulaması olmayan doğrudan ücretsiz sınıflandırma
-veya desteklenmeyen olarak etiketler. Şu anda hiçbir model tamamen doğrulanmış
-sayılmaz. Yerleşik spec'ler ayrıca isteğe bağlı veya devre dışı olarak gösterilir.
+veya desteklenmeyen olarak etiketler. `aws_nat_gateway`, `aws_eip` ve
+`aws_ebs_volume` `verified` olabilir; bunun için rapor anında tüm doğrulama
+kapıları geçmelidir (alıntılanmış AWS dokümanı, gözden geçirilmemiş provider
+şeması özniteliği olmaması, katalog fiyatı ve SKU'sunun ham AWS offer
+dosyalarından türetilen bağımsız referansla eşleşmesi ve incelenen provider
+sürümü). Verified tam fatura anlamına gelmez: NAT veri işleme veya EBS
+snapshot gibi kullanıma bağlı ve harici bileşenler dışarıda bırakılmış olarak
+listelenir ve asla sıfır sayılmaz; desteklenmeyen yapılandırmalar (regional veya
+private NAT, BYOIP/IPAM adresleri, dahil taban değerin üzerindeki gp3, diğer
+volume tipleri, Outposts) bilinmeyen kalır. Yeni bir provider özniteliği veya
+eskimiş fiyat referansı, inceleme yapılana kadar etiketi kaldırır. Yerleşik spec'ler ayrıca isteğe bağlı veya devre dışı olarak gösterilir.
 Kapsam raporu öncelikli kaynaklar için ayrıca ihtiyatlı ücret sınıflandırması,
 kanıt bağlantıları ve bilinen bileşen desteğini gösterir. Bağımsız sınıflandırma
 kanıtı olmayan kaynaklar, önceki doğrulanmamış doğrudan ücretsiz etiketleri

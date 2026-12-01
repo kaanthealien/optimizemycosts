@@ -95,6 +95,8 @@ def render(payload: dict) -> str:
 
     for name in (completeness.get("unknown_resources") or [])[:20]:
         lines.append(f"- Unknown cost, not zero: `{name}`")
+    for resource_type, names in (completeness.get("excluded_components") or {}).items():
+        lines.append(f"- Not included for `{resource_type}`: {', '.join(names)}")
     if not is_complete:
         lines.extend([
             "",
