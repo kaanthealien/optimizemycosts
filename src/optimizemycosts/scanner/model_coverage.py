@@ -1,9 +1,12 @@
 """Conservative resource-model inventory from a local AWS provider schema."""
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
 from optimizemycosts.pricing.declarative import load_resource_specs_dir
+from optimizemycosts.pricing.model_validation import REVIEWED_PROVIDER_VERSION, evaluate_model
 from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
 from optimizemycosts.pricing.usage import usage_rule_resources
 from optimizemycosts.scanner.offer_inventory import provider_resource_types
@@ -12,7 +15,7 @@ from optimizemycosts.scanner.terraform import TerraformPlanScanner
 
 _STATIC_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
-    "aws_opensearch_domain", "aws_ebs_volume", "aws_lb",
+    "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
 })
 _PLAN_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
@@ -301,8 +304,42 @@ _REVIEWED_EVIDENCE: dict[str, dict[str, Any]] = {
 }
 
 
-def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str | None) -> dict[str, Any]:
+def provider_version_from_lock_file(path: Path) -> str:
+    """Read the AWS provider version from a .terraform.lock.hcl file."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"Could not read lock file: {exc}") from exc
+    match = re.search(
+        r'provider\s+"registry\.terraform\.io/hashicorp/aws"\s*\{[^}]*?version\s*=\s*"([^"]+)"', text, re.S
+    )
+    if match is None:
+        raise ValueError("The lock file does not pin registry.terraform.io/hashicorp/aws.")
+    return match.group(1)
+
+
+def _resource_attributes(schema: Path, names: set[str]) -> dict[str, set[str]]:
+    document = json.loads(schema.read_text(encoding="utf-8"))
+    resource_schemas = document["provider_schemas"]["registry.terraform.io/hashicorp/aws"]["resource_schemas"]
+    result: dict[str, set[str]] = {}
+    for name in names:
+        block = resource_schemas.get(name, {}).get("block", {})
+        result[name] = set(block.get("attributes", {})) | set(block.get("block_types", {}))
+    return result
+
+
+def resource_model_coverage(
+    schema: Path, specs_dir: Path, provider_version: str | None,
+    *, provider_version_source: str | None = None, pricing: Any | None = None,
+) -> dict[str, Any]:
     format_version, resources = provider_resource_types(schema)
+    from optimizemycosts.pricing.model_validation import MODELS
+
+    attributes_by_resource = _resource_attributes(schema, set(MODELS) & set(resources))
+    validations = {
+        name: evaluate_model(name, attributes_by_resource.get(name), provider_version, pricing)
+        for name in MODELS if name in resources
+    }
     specs = load_resource_specs_dir(specs_dir)
     usage = set(usage_rule_resources())
     counts = {
@@ -325,7 +362,10 @@ def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str
             "no-direct-charge" if no_direct else "unknown"
         )
         spec = specs.get(resource)
-        if static in {"partial", "scenario"} or plan == "partial":
+        validation = validations.get(resource)
+        if validation is not None and validation["verified"]:
+            status = "verified"
+        elif static in {"partial", "scenario"} or plan == "partial":
             status = "partial_model"
         elif resource in usage:
             status = "catalog_model_unverified"
@@ -368,16 +408,26 @@ def resource_model_coverage(schema: Path, specs_dir: Path, provider_version: str
                 "Independent resource-level cost classification has not been established."
             ),
             "price_components": evidence["components"] if evidence else [],
-            "model_evidence": "service_pricing_reviewed" if evidence else "unassessed",
+            "model_evidence": (
+                "verified" if validation is not None and validation["verified"]
+                else "service_pricing_reviewed" if evidence else "unassessed"
+            ),
+            **({"validation": validation} if validation is not None else {}),
         })
     return {
         "schema_version": 1, "scope": "provider-resource-model-coverage",
         "provider": "registry.terraform.io/hashicorp/aws",
-        "provider_version": provider_version, "terraform_schema_format_version": format_version,
+        "provider_version": provider_version,
+        "provider_version_source": provider_version_source or (
+            "caller-supplied (unverified)" if provider_version else "not provided"
+        ),
+        "reviewed_provider_version": REVIEWED_PROVIDER_VERSION,
+        "terraform_schema_format_version": format_version,
         "counts": counts, "cost_classification_counts": dict(sorted(classification_counts.items())),
         "resources": rows,
         "warnings": [
-            "No model is marked verified: full lifecycle, independent pricing and configuration evidence has not been established.",
+            "A model is verified only when every validation gate passes; verified is not a complete bill: "
+            "usage-based and external components stay listed as excluded and are never zero.",
             "Partial models and usage scenarios cover selected charges only; legacy no-direct-charge statuses are not independently verified.",
             "Built-in specs are opt-in scenarios, not verified resource models. This report does not inspect AWS catalogs.",
             "Cost classifications are limited to independently cited service pricing; other resource classifications remain unknown.",

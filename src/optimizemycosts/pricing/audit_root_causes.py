@@ -10,20 +10,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from optimizemycosts.pricing.service_availability import ATHENA_SPARK_35_REGIONS, ATHENA_SPARK_DOC
+
 CHECKED_AT = "2026-12-01"
 
 _REGION = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d+$")
 _LOCAL_ZONE = re.compile(r"^([a-z]{2}(?:-[a-z]+)+-\d+)-[a-z]+-\d+$")
 
-# AWS documentation: Apache Spark version 3.5 for Athena "is available in the following AWS Regions".
-# https://docs.aws.amazon.com/athena/latest/ug/notebooks-spark-considerations-and-limitations.html
-ATHENA_SPARK_REGIONS = frozenset({
-    "ap-south-1", "ap-northeast-2", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1",
-    "ca-central-1", "eu-central-1", "eu-west-1", "eu-west-2", "eu-west-3", "eu-north-1",
-    "sa-east-1", "us-east-1", "us-east-2", "us-west-2",
-})
+ATHENA_SPARK_REGIONS = ATHENA_SPARK_35_REGIONS
 
-_ATHENA_DOC = "https://docs.aws.amazon.com/athena/latest/ug/notebooks-spark-considerations-and-limitations.html"
+_ATHENA_DOC = ATHENA_SPARK_DOC
 _S3_LZ_DOC = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/directory-bucket-data-residency.html"
 _SNS_GOV_FIFO = "https://aws.amazon.com/about-aws/whats-new/2023/12/amazon-sns-fifo-topics-aws-govcloud-us-regions/"
 _SNS_GOV_ARCHIVE = (

@@ -202,6 +202,8 @@ def _render_completeness(console: Console, completeness: dict) -> None:
         f"${completeness['known_monthly_change_usd']:+,.2f}  ·  priced {counts['priced']}  ·  "
         f"no direct charge {counts['no_direct_charge']}  ·  unknown {counts['unknown']}"
     )
+    for resource_type, names in completeness.get("excluded_components", {}).items():
+        console.print(f"[dim]Not included for {resource_type}: {', '.join(names)}[/dim]")
     if not completeness["is_complete"]:
         console.print(f"[yellow]{completeness['notice']}[/yellow]")
         console.print(f"[yellow]{completeness['gate_notice']}[/yellow]")
@@ -396,6 +398,8 @@ def render_markdown(payload: dict) -> str:
         ])
         for name in completeness.get("unknown_resources", []):
             lines.append(f"  - unknown: `{name}`")
+        for resource_type, names in completeness.get("excluded_components", {}).items():
+            lines.append(f"- Not included for `{resource_type}`: {', '.join(names)}")
         lines.extend(["", f"> {completeness.get('notice', '')}", f"> {completeness.get('gate_notice', '')}"])
     lines.extend([
         "",

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS
 from optimizemycosts.models import Category, Currency, Finding
 from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
 from optimizemycosts.scanner.terraform import _opensearch_data_nodes, _redshift_node_count
@@ -140,16 +141,34 @@ def _monthly_plan_price(
         if callable(quote_method) and callable(price_method):
             volume_type = values.get("type")
             size = values.get("size")
-            try:
-                size_gib = int(size)
-                iops = int(values["iops"]) if values.get("iops") is not None else None
-                throughput = (
-                    int(values["throughput"])
-                    if values.get("throughput") is not None
-                    else None
-                )
-            except (TypeError, ValueError):
+            # Exact API names only; Terraform never normalizes case, and other types are not modeled.
+            if volume_type not in ("gp2", "gp3"):
                 return None, None, None
+            # Outposts storage and volume initialization rate are charged differently or extra.
+            if any(values.get(field) not in (None, "") for field in ("outpost_arn", "volume_initialization_rate")):
+                return None, None, None
+            zone = values.get("availability_zone")
+            if zone not in (None, "") and not (
+                isinstance(zone, str) and re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d[a-z]", zone)
+            ):
+                # Local Zone and Wavelength Zone volumes use a different price list location.
+                return None, None, None
+            if (
+                isinstance(size, bool) or not isinstance(size, (int, float))
+                or size != int(size) or size <= 0
+            ):
+                return None, None, None
+            size_gib = int(size)
+            iops, throughput = values.get("iops"), values.get("throughput")
+            if volume_type == "gp3":
+                # Only the included gp3 baseline is priced; extra IOPS or throughput are separate charges.
+                if (
+                    isinstance(iops, bool) or isinstance(throughput, bool)
+                    or iops != 3000 or throughput != 125
+                ):
+                    return None, None, None
+            iops = int(iops) if volume_type == "gp3" else None
+            throughput = int(throughput) if volume_type == "gp3" else None
             price = price_method(
                 volume_type,
                 size_gib,
@@ -185,6 +204,14 @@ def _monthly_plan_price(
         )
 
     if resource_type == "aws_eip":
+        # BYOIP addresses and IPAM pool allocations are not modeled; domain "standard" is retired EC2-Classic.
+        if any(
+            values.get(field) not in (None, "")
+            for field in ("address", "ipam_pool_id", "network_border_group")
+        ):
+            return None, None, None
+        if values.get("domain") not in (None, "", "vpc"):
+            return None, None, None
         if values.get("customer_owned_ipv4_pool"):
             return 0.0, None, 730
         public_pool = values.get("public_ipv4_pool")
@@ -241,6 +268,9 @@ def _record_plan_pricing(
         for quote in (before_quote, after_quote)
         if quote is not None and quote.catalog_publication_date
     }
+    if finding.resource_type in EXCLUDED_COMPONENTS:
+        # Components that are not part of the price above, never zero.
+        finding.meta["excluded_components"] = EXCLUDED_COMPONENTS[finding.resource_type]
     finding.meta["catalog_pricing"] = {
         "source": getattr(pricing, "source_name", "AWS Price List Query API"),
         "catalog_publication_date": (
@@ -387,6 +417,7 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "size": f.meta.get("before_size_gib"),
                             "iops": f.meta.get("before_iops"),
                             "throughput": f.meta.get("before_throughput"),
+                            **(f.meta.get("before_blockers") or {}),
                         }
                     )
                 if after_values is not None:
@@ -396,6 +427,7 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "size": f.meta.get("after_size_gib"),
                             "iops": f.meta.get("after_iops"),
                             "throughput": f.meta.get("after_throughput"),
+                            **(f.meta.get("after_blockers") or {}),
                         }
                     )
             elif f.resource_type == "aws_nat_gateway":
@@ -470,6 +502,7 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "customer_owned_ipv4_pool": f.meta.get(
                                 "before_customer_owned_ipv4_pool"
                             ),
+                            **(f.meta.get("before_blockers") or {}),
                         }
                     )
                 if after_values is not None:
@@ -481,6 +514,7 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "customer_owned_ipv4_pool": f.meta.get(
                                 "after_customer_owned_ipv4_pool"
                             ),
+                            **(f.meta.get("after_blockers") or {}),
                         }
                     )
                 if after_values is not None:
@@ -492,13 +526,20 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                         }
                     )
 
+            before_region = f.meta.get("before_region") or region
+            after_region = f.meta.get("after_region") or region
+            # A configured but unknown resource region cannot be priced in the default region.
             before_price, before_quote, before_quantity = (
-                _monthly_plan_price(pricing, f.resource_type, before_values, region)
+                (None, None, None)
+                if before_values is not None and f.meta.get("before_region_unknown")
+                else _monthly_plan_price(pricing, f.resource_type, before_values, before_region)
                 if before_values is not None
                 else (0.0, None, None)
             )
             after_price, after_quote, after_quantity = (
-                _monthly_plan_price(pricing, f.resource_type, after_values, region)
+                (None, None, None)
+                if after_values is not None and f.meta.get("after_region_unknown")
+                else _monthly_plan_price(pricing, f.resource_type, after_values, after_region)
                 if after_values is not None
                 else (0.0, None, None)
             )

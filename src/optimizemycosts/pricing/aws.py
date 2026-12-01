@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import re
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -43,6 +44,17 @@ PUBLIC_CATALOG_URL = (
 )
 PUBLIC_CATALOG_CACHE_TTL = timedelta(hours=24)
 PUBLIC_CATALOG_MAX_BYTES = 30 * 1024 * 1024
+
+
+_ZONAL_NAT_HOURS = re.compile(r"(?:[A-Z0-9]+-)?NatGateway-Hours")
+
+
+def _ipv4_usage_kind(usage_type: str) -> str:
+    if usage_type.endswith("PublicIPv4:InUseAddress"):
+        return "in-use"
+    if usage_type.endswith("PublicIPv4:IdleAddress"):
+        return "idle"
+    return "other"
 
 
 @dataclass(frozen=True)
@@ -154,6 +166,15 @@ class AWSPricing:
                         expected_kind = "redshift_node" if service_code == "AmazonRedshift" else "opensearch_node"
                         if _product_kind(product.get("product", {}), requested_region) != expected_kind:
                             continue
+                    if (
+                        service_code == "AmazonEC2"
+                        and any(
+                            item["Field"] == "productFamily" and item["Value"] == "NAT Gateway"
+                            for item in filters
+                        )
+                        and not _ZONAL_NAT_HOURS.fullmatch(str(product_attributes.get("usagetype", "")))
+                    ):
+                        continue
                     if (
                         service_code == "AmazonElastiCache"
                         and "extendedsupport"
@@ -534,8 +555,8 @@ class AWSPricing:
         if normalized_type == "gp3" and (
             iops is None
             or throughput is None
-            or iops > 3000
-            or throughput > 125
+            or iops != 3000
+            or throughput != 125
         ):
             return None
         quote = self.ebs_storage_quote(normalized_type, region)
@@ -928,6 +949,7 @@ class PublicCatalogPricing(AWSPricing):
             return None
 
         candidates: list[CatalogPrice] = []
+        usage_by_sku: dict[str, str] = {}
         for row in catalog["prices"]:
             if not isinstance(row, dict) or row.get("kind") != expected_kind:
                 continue
@@ -940,12 +962,17 @@ class PublicCatalogPricing(AWSPricing):
                 if item["Field"] not in {"productFamily"}
             ):
                 continue
+            usage_type = str(attributes.get("usagetype", ""))
+            if expected_kind == "nat_gateway" and not _ZONAL_NAT_HOURS.fullmatch(usage_type):
+                # Regional, Transit Gateway and Cloud WAN NAT variants are different products.
+                continue
             try:
                 amount = float(row["amount"])
             except (KeyError, TypeError, ValueError):
                 continue
             if not isfinite(amount) or amount < 0:
                 continue
+            usage_by_sku[str(row.get("sku", ""))] = usage_type
             candidates.append(
                 CatalogPrice(
                     amount=amount,
@@ -961,4 +988,14 @@ class PublicCatalogPricing(AWSPricing):
 
         if not candidates or len({candidate.amount for candidate in candidates}) != 1:
             return None
+        if expected_kind == "public_ipv4":
+            # In-use and idle addresses are separate SKUs. Require both at the same rate and
+            # report the in-use SKU deterministically instead of an arbitrary tie winner.
+            kinds = {_ipv4_usage_kind(usage_by_sku.get(candidate.sku, "")) for candidate in candidates}
+            if kinds != {"in-use", "idle"}:
+                return None
+            candidates = [
+                candidate for candidate in candidates
+                if _ipv4_usage_kind(usage_by_sku.get(candidate.sku, "")) == "in-use"
+            ]
         return max(candidates, key=lambda candidate: candidate.effective_date or "")

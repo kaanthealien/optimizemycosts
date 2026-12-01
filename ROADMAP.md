@@ -25,6 +25,8 @@
 - Offline provider-schema candidate discovery and regional usage-rule catalog audit ✅
 - Offline audit snapshot comparison for price and catalog-filter drift ✅
 - Evidence-bound root causes for usage-rule catalog audit mismatches ✅
+- Verified NAT Gateway (zonal hourly), EIP (public IPv4) and EBS (gp2/gp3 storage) models ✅
+- gp3 additional IOPS/throughput, io1/io2/st1/sc1, Regional NAT per-AZ hours and NAT data-processing usage scenarios
 - Known subtotal, unknown resources and completeness in every report format ✅
 - Offline provider resource coverage report with separate static and plan statuses ✅
 - Validated rule authoring and promotion of new candidate models

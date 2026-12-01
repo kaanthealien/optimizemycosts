@@ -57,6 +57,20 @@ jobs:
             > src/optimizemycosts/data/aws-price-catalog.json.gz.sha256
           uv run pytest
 
+      - name: Check model price evidence against the refreshed catalog
+        continue-on-error: true
+        run: |
+          uv run python - <<'PY'
+          from optimizemycosts.pricing.aws import PublicCatalogPricing
+          from optimizemycosts.pricing.model_validation import (
+              MODELS, load_price_evidence, price_evidence_mismatches,
+          )
+          pricing = PublicCatalogPricing(offline=True)
+          document = load_price_evidence()
+          for name, spec in MODELS.items():
+              for problem in price_evidence_mismatches(spec, document, pricing):
+                  print(f"::warning title=Stale price evidence ({name})::{problem}")
+          PY
       - name: Publish updated catalog
         run: |
           git add src/optimizemycosts/data/aws-price-catalog.json.gz
