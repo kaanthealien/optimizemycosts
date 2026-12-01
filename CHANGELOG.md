@@ -41,7 +41,16 @@
 - `cost_completeness` in `estimate` and `scan-plan` JSON separates the known subtotal from unknown resources; Markdown, CSV (`pricing_status`), SARIF and the PR comment show unknowns and state that cost gates evaluate known increases only.
 - Audit mismatches carry catalog diagnostics (version, location kind, families, usage types, same-suffix alternatives) and an evidence-bound `root_cause`; unexplained rows are `unclassified`.
 
+- `aws_nat_gateway`, `aws_eip` and `aws_ebs_volume` can be `verified` when documentation, schema-attribute review, the provider version and an independent raw-offer price reference all pass; usage-based and external components are listed as excluded.
+- `catalog resource-coverage --lock-file` reads the provider version from `.terraform.lock.hcl` and records its source.
+- Static `estimate` prices `aws_eip`; plan and static paths share the same price guards.
+- Athena PySpark engine version 3 usage is priced only in the documented regions.
 ### Fixed
+- Plan pricing ignored a resource-level `region` argument and priced those resources in the provider region.
+- NAT Gateway selection no longer merges Regional, Transit Gateway and Cloud WAN variants and reports the zonal SKU; Public IPv4 reports the in-use SKU and requires an equal idle rate.
+- Zonal NAT gateways in real plans were left unknown because the plan reports the unset computed `availability_mode` as unknown; the documented provider defaults now apply when the configuration provably omits the arguments.
+- EIP default-pool detection resolves count/for_each addresses and no longer defaults when the configuration record is missing.
+- EBS: gp3 baseline is applied only when the performance arguments are provably omitted; `outpost_arn`, `volume_initialization_rate`, Local Zone placement, non-integer sizes and case variants are unknown instead of priced.
 - `aws_iam_*` prefixes and `aws_autoscaling_group` are no longer treated as zero cost; only explicitly reviewed IAM types are no-direct-charge.
 - `estimate` no longer aborts when a usage rule has no matching catalog product; that resource is reported unknown.
 - VPC Flow Logs plan and static estimates no longer report usage-dependent log charges as zero.

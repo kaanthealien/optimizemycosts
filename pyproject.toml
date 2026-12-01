@@ -48,6 +48,7 @@ packages = ["src/optimizemycosts"]
 include = [
     "src/optimizemycosts/data/aws-price-catalog.json.gz",
     "src/optimizemycosts/data/aws-price-catalog.json.gz.sha256",
+    "src/optimizemycosts/data/price-evidence.json",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]

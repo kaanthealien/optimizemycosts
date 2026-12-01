@@ -612,12 +612,23 @@ uv run optimizemycosts catalog audit-models --resource aws_s3_bucket --all-regio
 uv run optimizemycosts catalog audit-models --all-resources --region eu-central-1
 ```
 
-`resource-coverage` is offline and requires no AWS index; the version is supplied
-by the caller and is not inferred or verified from Terraform schema JSON. It
+`resource-coverage` is offline and requires no AWS index. The version is supplied
+by the caller and is not inferred from the schema JSON; pass `--lock-file
+.terraform.lock.hcl` to read it from the lock file (the report records
+`provider_version_source`). It
 lists every AWS resource in that schema, separately reports static and plan
 support, and labels models partial, catalog-only, declared no-direct-charge
-without independent verification, or unsupported. No model is currently marked
-fully verified. Built-in specs are separately marked opt-in or disabled.
+without independent verification, or unsupported. `aws_nat_gateway`, `aws_eip`
+and `aws_ebs_volume` can be `verified`: every validation gate must pass at report
+time (cited AWS documentation, no unreviewed provider-schema attribute, catalog
+price and SKU matching an independent reference from raw AWS offer files, and the
+reviewed provider version). Verified does not mean a complete bill: usage-based
+and external components such as NAT data processing and EBS snapshots stay listed
+as excluded and are never zero, and unsupported configurations (regional or
+private NAT, BYOIP/IPAM addresses, gp3 above the included baseline, other volume
+types, Outposts) stay unknown. A new provider attribute or a stale price
+reference removes the label until reviewed. Built-in specs are separately marked
+opt-in or disabled.
 Coverage rows also report a conservative cost classification, evidence links
 and known component coverage for the initial priority resources. Resources with
 no independent classification evidence remain unknown, including legacy

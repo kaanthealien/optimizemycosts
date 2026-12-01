@@ -25,6 +25,7 @@ GATE_NOTICE = (
 def _summary(
     key: str, known: float, priced: int, no_direct: int, not_created: int,
     unknown: list[str], unsupported: int, known_increase: float | None = None,
+    excluded: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         key: round(known, 2),
@@ -36,6 +37,7 @@ def _summary(
             "unsupported_resource_changes": unsupported,
         },
         "unknown_resources": sorted(unknown),
+        "excluded_components": dict(sorted((excluded or {}).items())),
         "is_complete": not unknown and unsupported == 0,
         "notice": SUBTOTAL_NOTICE,
         "gate_notice": GATE_NOTICE,
@@ -49,6 +51,7 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
     known = 0.0
     priced = no_direct = not_created = 0
     unknown: list[str] = []
+    excluded: dict[str, list[str]] = {}
     for row in resources:
         status, amount = row.get("status"), row.get("monthly_usd")
         if status == "not-created":
@@ -60,7 +63,13 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
         else:
             priced += 1
             known += amount
-    return _summary("known_subtotal_monthly_usd", known, priced, no_direct, not_created, unknown, 0)
+            if row.get("excluded_components"):
+                excluded[str(row.get("resource_type") or str(row.get("address")).split(".")[0])] = [
+                    item["name"] for item in row["excluded_components"]
+                ]
+    return _summary(
+        "known_subtotal_monthly_usd", known, priced, no_direct, not_created, unknown, 0, excluded=excluded
+    )
 
 
 def finding_pricing_status(finding: Finding | dict) -> str | None:
@@ -82,6 +91,7 @@ def plan_completeness(findings: Iterable[Finding], unsupported_changes: int = 0)
     known = increase = 0.0
     priced = no_direct = 0
     unknown: list[str] = []
+    excluded: dict[str, list[str]] = {}
     for finding in findings:
         status = finding_pricing_status(finding)
         if status == "no-direct-charge":
@@ -90,10 +100,14 @@ def plan_completeness(findings: Iterable[Finding], unsupported_changes: int = 0)
             unknown.append(finding.resource_name or finding.title)
         elif status == "priced":
             priced += 1
+            if finding.meta.get("excluded_components"):
+                excluded[finding.resource_type] = [item["name"] for item in finding.meta["excluded_components"]]
             change = finding.estimated_monthly_change or 0.0
             known += change
             if change > 0 and finding.meta.get("pricing_support") != "manual-scenario":
                 increase += change
     # Unsupported changes already appear as unknown findings; never count fewer than reported.
     unsupported = max(unsupported_changes, 0)
-    return _summary("known_monthly_change_usd", known, priced, no_direct, 0, unknown, unsupported, increase)
+    return _summary(
+        "known_monthly_change_usd", known, priced, no_direct, 0, unknown, unsupported, increase, excluded
+    )

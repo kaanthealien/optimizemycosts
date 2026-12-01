@@ -392,8 +392,9 @@ def test_terragrunt_fixture_cli_uses_bundled_prices_without_network(monkeypatch)
     assert ec2 is not None and ebs is not None and nat is not None
     assert rows["module.ec2.aws_instance.this"]["optimized_monthly_cost"] == round(ec2.amount * 730, 2)
     assert rows["module.ec2.aws_instance.this.root_block_device[0]"]["optimized_monthly_cost"] == round(ebs.amount * 20, 2)
-    # The fixture's provider leaves availability_mode unknown in the plan.
-    assert rows["module.vpc.aws_nat_gateway.this"]["optimized_monthly_cost"] is None
+    # The plan reports the unset computed availability_mode as unknown; the configuration omits it,
+    # so the documented provider default (zonal) applies and the zonal hourly price is used.
+    assert rows["module.vpc.aws_nat_gateway.this"]["optimized_monthly_cost"] == round(nat.amount * 730, 2)
     assert rows["module.vpc.aws_cloudwatch_log_group.flow_logs"]["optimized_monthly_cost"] is None
 
 

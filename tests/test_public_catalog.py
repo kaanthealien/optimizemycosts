@@ -119,6 +119,20 @@ def _catalog_bytes(region="eu-central-1"):
                 "effective_date": "2026-11-17T00:00:00Z",
                 "description": "Public IPv4 address hourly charge",
             },
+            {
+                "kind": "public_ipv4",
+                "attributes": {
+                    "group": "VPCPublicIPv4Address",
+                    "regionCode": region,
+                    "usagetype": "EUC1-PublicIPv4:IdleAddress",
+                },
+                "sku": "public-ipv4-idle-sku",
+                "unit": "Hrs",
+                "amount": 0.005,
+                "currency": "USD",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "description": "Idle public IPv4 address hourly charge",
+            },
         ],
     }
     return gzip.compress(json.dumps(payload).encode())
@@ -473,12 +487,14 @@ def test_static_estimate_prices_rds_and_ebs_only_with_known_inputs(monkeypatch, 
         ("aws_db_instance.postgres", 1460),
         ("aws_ebs_volume.gp2", 100),
         ("aws_ebs_volume.gp3", 200),
+        # An omitted gp3 performance setting is the included baseline (3,000 IOPS, 125 MiB/s).
+        ("aws_ebs_volume.unknown_performance", 100),
     ):
         row = rows[address]
         assert row["status"] == "partial"
         assert row["catalog_pricing"]["quantity"] == quantity
         assert row["monthly_usd"] == round(row["catalog_pricing"]["unit_price"] * quantity, 2)
-    for address in ("aws_db_instance.unresolved", "aws_ebs_volume.unknown_performance",
+    for address in ("aws_db_instance.unresolved",
                     "aws_ebs_volume.extra_iops", "aws_ebs_volume.dynamic_size",
                     "aws_eks_cluster.outposts"):
         assert rows[address]["status"] == "unknown"

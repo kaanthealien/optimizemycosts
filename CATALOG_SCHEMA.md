@@ -95,6 +95,19 @@ resources. Its linked AWS pages establish possible service charges only: they
 do not verify the Terraform model or every configuration. A component's coverage
 describes current support, not completeness; component `inputs` are relevant
 configuration or scenario inputs, not an exhaustive list of requirements.
+A resource can be `verified` (`model_evidence: verified`) only while every gate in
+its `validation` block passes: `documents`, `attribute_review` (every provider
+schema attribute and block is classified as priced, guard or neutral; a new one
+fails the gate), `provider_version` and `price_evidence` (the bundled catalog's SKU
+and USD rate equal the independent reference in `data/price-evidence.json`). The
+block also lists `excluded_components`, `limitations` and the test names. The
+reference is produced by `python -m scripts.verify_price_evidence`, which streams
+the raw AWS offer files with its own selectors; re-run it, review the diff and
+re-run the tests after a price change. `nat_gateway` catalog rows carry
+`usagetype` and only zonal `NatGateway-Hours` products are kept; Regional NAT,
+Transit Gateway and Cloud WAN variants are different products. Rows from an older
+catalog without `usagetype` leave the NAT price unknown. Public IPv4 requires the
+in-use and idle rates to be equal and reports the in-use SKU.
 `model_evidence` distinguishes `service_pricing_reviewed` from `unassessed`;
 neither indicates that the model, a catalog SKU, or all lifecycle cases were
 independently verified. The VPC classification applies to the VPC itself,

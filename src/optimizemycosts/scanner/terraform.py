@@ -951,14 +951,33 @@ class TerraformPlanScanner:
                             },
                         )
                     )
-                if resource_type == "aws_eip" and after is not None:
-                    expressions = resource_expressions.get(address, {})
-                    pool_values_missing = not after.get(
-                        "public_ipv4_pool"
-                    ) and not after.get("customer_owned_ipv4_pool")
+                expressions = _expressions_for(resource_expressions, address)
+                # Provider v6 resources can override the provider region with their own `region` argument.
+                region_override: dict[str, str] = {}
+                region_unknown: dict[str, bool] = {}
+                for side, side_values in (("before", before), ("after", after)):
+                    if side_values is None:
+                        continue
+                    value = side_values.get("region")
+                    if isinstance(value, str) and _AWS_REGION.fullmatch(value):
+                        region_override[side] = value
+                    elif value not in (None, "") or (
+                        _mask_state(change_data, side, "region")
+                        and (expressions is None or "region" in expressions)
+                    ):
+                        region_unknown[side] = True
+                if "after" in region_override:
+                    resource_region = region_override["after"]
+                elif after is None and "before" in region_override:
+                    resource_region = region_override["before"]
+                if resource_type == "aws_eip" and after is not None and expressions is not None:
+                    # The default AWS-owned pool applies only when the configuration provably omits
+                    # both pool arguments; a missing configuration record is never treated as "omitted".
+                    pool_values_missing = not after.get("public_ipv4_pool") and not after.get(
+                        "customer_owned_ipv4_pool"
+                    )
                     pool_not_configured = not any(
-                        key in expressions
-                        for key in ("public_ipv4_pool", "customer_owned_ipv4_pool")
+                        key in expressions for key in ("public_ipv4_pool", "customer_owned_ipv4_pool")
                     )
                     if pool_values_missing and pool_not_configured:
                         after = dict(after)
@@ -989,6 +1008,61 @@ class TerraformPlanScanner:
                         else:
                             after = safe_values
 
+                if resource_type == "aws_eip":
+                    # Terraform reports an unset computed pool as unknown too, so an unknown or sensitive
+                    # value only makes the price unknown when the argument is actually configured.
+                    for side in ("before", "after"):
+                        values = before if side == "before" else after
+                        if values is None:
+                            continue
+                        safe_values = dict(values)
+                        for field in ("public_ipv4_pool", "customer_owned_ipv4_pool"):
+                            if _mask_state(change_data, side, field) and (
+                                expressions is None or field in expressions
+                            ):
+                                safe_values[field] = None
+                        if side == "before":
+                            before = safe_values
+                        else:
+                            after = safe_values
+
+                if resource_type in _PRICE_BLOCKERS:
+                    # An unmodeled price-affecting attribute that is set, unknown or sensitive blocks pricing.
+                    # An unset computed attribute is also reported unknown by Terraform, so an unknown
+                    # value only blocks when the attribute is configured (or configuration is unavailable).
+                    for side in ("before", "after"):
+                        values = before if side == "before" else after
+                        if values is None:
+                            continue
+                        safe_values = dict(values)
+                        for field in _PRICE_BLOCKERS[resource_type]:
+                            if _mask_state(change_data, side, field) and (
+                                expressions is None or field in expressions
+                            ):
+                                safe_values[field] = _UNKNOWN_VALUE
+                        if side == "before":
+                            before = safe_values
+                        else:
+                            after = safe_values
+
+                if resource_type == "aws_nat_gateway" and after is not None and expressions is not None:
+                    # Provider defaults (documented): availability_mode = zonal, connectivity_type = public.
+                    # A regional-only argument means the defaults cannot be assumed.
+                    regional_hint = any(key in expressions for key in ("vpc_id", "availability_zone_address"))
+                    after = dict(after)
+                    if after.get("availability_mode") is None and "availability_mode" not in expressions and not regional_hint:
+                        after["availability_mode"] = "zonal"
+                    if after.get("connectivity_type") is None and "connectivity_type" not in expressions:
+                        after["connectivity_type"] = "public"
+
+                if resource_type == "aws_ebs_volume" and after is not None and expressions is not None:
+                    # gp3 includes 3,000 IOPS and 125 MiB/s. An omitted argument means the baseline.
+                    if after.get("type") == "gp3":
+                        after = dict(after)
+                        for field, baseline in (("iops", 3000), ("throughput", 125)):
+                            if after.get(field) is None and field not in expressions:
+                                after[field] = baseline
+
                 if after is not None:
                     for finding in self.terraform_scanner._scan_resource(
                         resource_type, address, after, plan_location
@@ -1015,6 +1089,12 @@ class TerraformPlanScanner:
                 )
                 if cost_change is not None:
                     cost_change.region = resource_region
+                    cost_change.meta.update({
+                        "before_region": region_override.get("before"),
+                        "after_region": region_override.get("after"),
+                        "before_region_unknown": region_unknown.get("before", False),
+                        "after_region_unknown": region_unknown.get("after", False),
+                    })
                     if resource_type == "aws_ecs_service":
                         cost_change.meta["plan_source_id"] = plan_source_id
                         cost_change.meta["before_ecs_region"] = _ecs_region(
@@ -1525,6 +1605,11 @@ class TerraformPlanScanner:
         else:
             return None
 
+        blocker_fields = _PRICE_BLOCKERS.get(resource_type, ()) + _PRICE_CONTEXT.get(resource_type, ())
+        before_blockers = {field: before_values.get(field) for field in blocker_fields}
+        after_blockers = {field: after_values.get(field) for field in blocker_fields}
+        if blocker_fields and before_blockers != after_blockers:
+            changed = True
         if not changed:
             return None
 
@@ -1580,6 +1665,8 @@ class TerraformPlanScanner:
             "plan_change": True,
             "plan_address": address,
             "plan_actions": actions,
+            "before_blockers": before_blockers if before_exists else None,
+            "after_blockers": after_blockers if after_exists else None,
             "before_instance_type": before_type,
             "after_instance_type": after_type,
             "before_exists": before_exists,
@@ -1894,6 +1981,38 @@ def _ecs_desired_count(raw_value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return value if value >= 0 else None
+
+
+_INDEX_SEGMENT = re.compile(r'\[(?:[0-9]+|"(?:[^"\\]|\\.)*")\]')
+_UNKNOWN_VALUE = "__unknown__"
+_AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d+")
+# Attributes that can change a resource's price but are not modeled. A set or unknown value makes the
+# price unknown instead of being ignored.
+_PRICE_BLOCKERS = {
+    "aws_ebs_volume": ("outpost_arn", "volume_initialization_rate"),
+    "aws_eip": ("address", "ipam_pool_id", "domain", "network_border_group"),
+}
+# Known values are passed to the price check; an unknown value is not treated as a blocker.
+_PRICE_CONTEXT = {"aws_ebs_volume": ("availability_zone",)}
+
+
+def _expressions_for(expressions_by_address: dict[str, dict], address: str) -> dict | None:
+    """Configuration expressions for a plan address, ignoring count/for_each indexes.
+
+    Returns None when the resource is not in the configuration, so callers can tell
+    "attribute not configured" from "configuration unavailable".
+    """
+    found = expressions_by_address.get(_INDEX_SEGMENT.sub("", address))
+    return found if isinstance(found, dict) else None
+
+
+def _mask_state(change_data: dict, side: str, field: str) -> str | None:
+    """Return "unknown" or "sensitive" when Terraform marks this field that way, else None."""
+    for state in ("unknown", "sensitive"):
+        mask = change_data.get(f"{side}_{state}")
+        if mask is True or (isinstance(mask, dict) and _ecs_has_unknown(mask.get(field))):
+            return state
+    return None
 
 
 def _ecs_has_unknown(value: Any) -> bool:
