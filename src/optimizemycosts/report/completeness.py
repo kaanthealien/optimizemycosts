@@ -15,6 +15,10 @@ SUBTOTAL_NOTICE = (
     "Known values cover only the modeled components of priced resources. "
     "Unknown or unmodeled resources are not included and are not zero cost."
 )
+OPERATING_SYSTEM_EFFECT = (
+    "The AMI does not reveal the operating system. EC2 is priced as Linux; Windows, RHEL, SUSE and other "
+    "licensed images cost more. Use --assume-os none to leave EC2 instances unknown."
+)
 GATE_NOTICE = (
     "Cost gates evaluate known increases only. Unknown resources are not evaluated, so a passing "
     "gate does not guarantee that costs stay below the threshold. The threshold is not an "
@@ -22,10 +26,21 @@ GATE_NOTICE = (
 )
 
 
+def _group_assumptions(applied: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per assumption that was applied, with how many resources it affected."""
+    grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for item in applied:
+        key = (item["id"], str(item["value"]), str(item["source"]))
+        entry = grouped.setdefault(key, {**item, "applies_to_resources": 0})
+        entry["applies_to_resources"] += 1
+    return sorted(grouped.values(), key=lambda entry: (entry["id"], entry["value"]))
+
+
 def _summary(
     key: str, known: float, priced: int, no_direct: int, not_created: int,
     unknown: list[str], unsupported: int, known_increase: float | None = None,
     excluded: dict[str, list[str]] | None = None,
+    assumptions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         key: round(known, 2),
@@ -38,6 +53,7 @@ def _summary(
         },
         "unknown_resources": sorted(unknown),
         "excluded_components": dict(sorted((excluded or {}).items())),
+        "assumptions": _group_assumptions(assumptions or []),
         "is_complete": not unknown and unsupported == 0,
         "notice": SUBTOTAL_NOTICE,
         "gate_notice": GATE_NOTICE,
@@ -52,6 +68,7 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
     priced = no_direct = not_created = 0
     unknown: list[str] = []
     excluded: dict[str, list[str]] = {}
+    applied: list[dict[str, Any]] = []
     for row in resources:
         status, amount = row.get("status"), row.get("monthly_usd")
         if status == "not-created":
@@ -64,11 +81,11 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
             priced += 1
             known += amount
             if row.get("excluded_components"):
-                excluded[str(row.get("resource_type") or str(row.get("address")).split(".")[0])] = [
-                    item["name"] for item in row["excluded_components"]
-                ]
+                excluded[str(row["resource_type"])] = [item["name"] for item in row["excluded_components"]]
+            applied.extend(row.get("applied_assumptions") or [])
     return _summary(
-        "known_subtotal_monthly_usd", known, priced, no_direct, not_created, unknown, 0, excluded=excluded
+        "known_subtotal_monthly_usd", known, priced, no_direct, not_created, unknown, 0,
+        excluded=excluded, assumptions=applied,
     )
 
 
@@ -92,6 +109,7 @@ def plan_completeness(findings: Iterable[Finding], unsupported_changes: int = 0)
     priced = no_direct = 0
     unknown: list[str] = []
     excluded: dict[str, list[str]] = {}
+    applied: list[dict[str, Any]] = []
     for finding in findings:
         status = finding_pricing_status(finding)
         if status == "no-direct-charge":
@@ -102,6 +120,7 @@ def plan_completeness(findings: Iterable[Finding], unsupported_changes: int = 0)
             priced += 1
             if finding.meta.get("excluded_components"):
                 excluded[finding.resource_type] = [item["name"] for item in finding.meta["excluded_components"]]
+            applied.extend(finding.meta.get("applied_assumptions") or [])
             change = finding.estimated_monthly_change or 0.0
             known += change
             if change > 0 and finding.meta.get("pricing_support") != "manual-scenario":
@@ -109,5 +128,6 @@ def plan_completeness(findings: Iterable[Finding], unsupported_changes: int = 0)
     # Unsupported changes already appear as unknown findings; never count fewer than reported.
     unsupported = max(unsupported_changes, 0)
     return _summary(
-        "known_monthly_change_usd", known, priced, no_direct, 0, unknown, unsupported, increase, excluded
+        "known_monthly_change_usd", known, priced, no_direct, 0, unknown, unsupported, increase, excluded,
+        applied,
     )

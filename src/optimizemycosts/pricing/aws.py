@@ -91,6 +91,16 @@ class AWSPricing:
             tuple[datetime, Optional[CatalogPrice]],
         ] = {}
         self.pricing_errors: set[str] = set()
+        # The AMI does not reveal the operating system, so EC2 is priced under an explicit assumption
+        # that every report states. None leaves EC2 instances unknown.
+        self.assumed_operating_system: Optional[str] = "linux"
+        self.assumed_operating_system_source = "default"
+
+    def assume_operating_system(self, value: Optional[str]) -> None:
+        if value not in ("linux", None):
+            raise ValueError("Only linux can be assumed; use none to leave EC2 instances unknown.")
+        self.assumed_operating_system = value
+        self.assumed_operating_system_source = "--assume-os"
 
     def _mark_pricing_checked(self) -> None:
         self.pricing_checked_at = datetime.now(timezone.utc)
@@ -905,6 +915,36 @@ class PublicCatalogPricing(AWSPricing):
             return None
         return self._find_catalog_price(self._catalog, service_code, filters, units=units)
 
+    def catalog_rows(self, kind: str) -> list[dict]:
+        """Every bundled catalog row of one kind. Used to compare the catalog with independent evidence."""
+        if not self._load_catalog() or self._catalog is None:
+            return []
+        return [row for row in self._catalog["prices"] if isinstance(row, dict) and row.get("kind") == kind]
+
+    def _candidate_rows(self, catalog: dict, kind: str, filters: list[dict[str, str]]) -> list:
+        """Rows that can match the filters. The index only narrows the scan by region and instance
+        type; every attribute filter is still applied to each returned row."""
+        region = next((item["Value"] for item in filters if item["Field"] == "regionCode"), None)
+        instance_type = next((item["Value"] for item in filters if item["Field"] == "instanceType"), None)
+        if region is None:
+            return [row for row in catalog["prices"] if isinstance(row, dict) and row.get("kind") == kind]
+        cached = getattr(self, "_row_index", None)
+        if cached is None or cached[0] is not catalog:
+            index: dict[tuple[str, str], dict[str | None, list]] = {}
+            for row in catalog["prices"]:
+                if not isinstance(row, dict) or not isinstance(row.get("attributes"), dict):
+                    continue
+                attributes = row["attributes"]
+                index.setdefault((row.get("kind"), attributes.get("regionCode")), {}).setdefault(
+                    attributes.get("instanceType"), []
+                ).append(row)
+            cached = (catalog, index)
+            self._row_index = cached
+        by_type = cached[1].get((kind, region), {})
+        if instance_type is not None:
+            return by_type.get(instance_type, [])
+        return [row for rows in by_type.values() for row in rows]
+
     def _find_catalog_price(
         self,
         catalog: dict,
@@ -950,7 +990,7 @@ class PublicCatalogPricing(AWSPricing):
 
         candidates: list[CatalogPrice] = []
         usage_by_sku: dict[str, str] = {}
-        for row in catalog["prices"]:
+        for row in self._candidate_rows(catalog, expected_kind, filters):
             if not isinstance(row, dict) or row.get("kind") != expected_kind:
                 continue
             if row.get("unit") not in units or row.get("currency") != "USD":

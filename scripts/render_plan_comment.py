@@ -97,6 +97,11 @@ def render(payload: dict) -> str:
         lines.append(f"- Unknown cost, not zero: `{name}`")
     for resource_type, names in (completeness.get("excluded_components") or {}).items():
         lines.append(f"- Not included for `{resource_type}`: {', '.join(names)}")
+    for assumption in completeness.get("assumptions") or []:
+        lines.append(
+            f"- Assumption `{assumption['id']} = {assumption['value']}` ({assumption['source']}, "
+            f"{assumption['applies_to_resources']} resource(s)): {assumption['effect']}"
+        )
     if not is_complete:
         lines.extend([
             "",

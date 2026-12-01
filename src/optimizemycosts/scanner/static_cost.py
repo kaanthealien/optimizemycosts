@@ -16,9 +16,11 @@ from optimizemycosts.pricing.declarative import (
     validate_resource_configuration,
 )
 from optimizemycosts.pricing.service_availability import ATHENA_PYSPARK_V3_REGIONS, ATHENA_SPARK_DOC
-from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS
+from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS, MODELS
+from optimizemycosts.pricing.price_guards import guard_violation
+from optimizemycosts.pricing.provider_defaults import apply_defaults
 from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
-from optimizemycosts.report.completeness import static_completeness
+from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT, static_completeness
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import (
     CatalogProductAmbiguous, CatalogProductNotFound,
@@ -27,7 +29,9 @@ from optimizemycosts.pricing.usage import (
     estimate_catalog_selector, estimate_usage,
 )
 from optimizemycosts.scanner.static_modules import _instances, _resolve, _resource_region, resolve_static_project
-from optimizemycosts.scanner.terraform import TerraformPlanScanner, TerraformScanner, _iter_resources, _scalar
+from optimizemycosts.scanner.terraform import (
+    TerraformPlanScanner, TerraformScanner, _elasticache_node_count, _iter_resources, _scalar,
+)
 
 
 _INSTANCE_TYPE = re.compile(r"^[a-z0-9]+\.[a-z0-9]+$")
@@ -146,6 +150,122 @@ def _static_resources(document: dict):
             yield resource_type, name + suffix, resolved
 
 
+# Resource types whose static estimate follows the shared model: guard table, documented provider
+# defaults and the same price function the plan path uses.
+STATIC_MODELS = frozenset({
+    "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster", "aws_opensearch_domain",
+    "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
+})
+
+
+def operating_system_assumption(pricing: object) -> dict | None:
+    value = getattr(pricing, "assumed_operating_system", "linux")
+    if value is None:
+        return None
+    return {
+        "id": "operating_system", "value": value,
+        "source": getattr(pricing, "assumed_operating_system_source", "default"),
+        "effect": OPERATING_SYSTEM_EFFECT,
+    }
+
+
+def _static_values(resource_type: str, attributes: dict) -> dict:
+    """The argument values the plan path would see, from static configuration.
+
+    Only reviewed arguments (priced and guarded) are read. An unresolved expression stays a string
+    and is rejected by the guard table or the price function; documented defaults apply only to
+    arguments the configuration omits.
+    """
+    spec = MODELS[resource_type]
+    names = spec.priced_attributes | spec.guard_attributes
+    values = {name: _scalar(attributes[name]) for name in names if name in attributes}
+    return apply_defaults(resource_type, values, frozenset(attributes))
+
+
+def _fill_priced_row(row: dict, quote, quantity: int, count: int, reason: str) -> None:
+    row["status"] = "partial"
+    row["monthly_usd"] = round(quote.amount * quantity * count, 2)
+    row["reason"] = reason
+    row["catalog_pricing"] = {
+        "sku": quote.sku,
+        "unit": quote.unit,
+        "unit_price": quote.amount,
+        "effective_date": quote.effective_date,
+        "catalog_publication_date": quote.catalog_publication_date,
+        "quantity": quantity * count,
+    }
+
+
+_STATIC_SCOPE = {
+    "aws_instance": "Linux shared-tenancy On-Demand compute only; storage, networking and other charges are excluded.",
+    "aws_nat_gateway": "Fixed hourly charge only; data processing is excluded.",
+    "aws_db_instance": "On-Demand instance charge only; storage, backups, extended support and other charges are excluded.",
+    "aws_redshift_cluster": (
+        "Running single-AZ provisioned compute nodes only; managed storage, snapshots, concurrency scaling "
+        "and other charges are excluded."
+    ),
+    "aws_opensearch_domain": (
+        "On-Demand data and dedicated main node hours only; storage, extended support and other charges are excluded."
+    ),
+    "aws_ebs_volume": "Storage charge only; snapshots, additional performance, and other charges are excluded.",
+    "aws_eip": (
+        "Amazon-provided public IPv4 hourly charge only; in-use and idle addresses use the same rate. "
+        "Free-tier eligibility is not applied."
+    ),
+    "aws_lb": (
+        "Regional fixed hourly charge only; capacity units, public IPv4 addresses, traffic, and other "
+        "charges are excluded."
+    ),
+    "aws_elasticache_replication_group": (
+        "Provisioned node-hours only; backups, data transfer and other charges are excluded."
+    ),
+}
+
+
+def _price_static_model(
+    row: dict, resource_type: str, attributes: dict, pricing, region: str, count: int,
+) -> None:
+    if "dynamic" in attributes:
+        row["reason"] = "Dynamic blocks are not supported."
+        return
+    values = _static_values(resource_type, attributes)
+    violation = guard_violation(resource_type, values)
+    if violation is not None:
+        row["reason"] = f"Outside the reviewed model, so no price is derived: {violation}"
+        return
+    if resource_type == "aws_instance":
+        instance_type = values.get("instance_type")
+        if not (isinstance(instance_type, str) and _INSTANCE_TYPE.fullmatch(instance_type)):
+            row["reason"] = "Instance type cannot be resolved to a literal."
+            return
+        if operating_system_assumption(pricing) is None:
+            row["reason"] = "The operating system is not assumed (--assume-os none), so the EC2 price is unknown."
+            return
+    elif resource_type == "aws_elasticache_replication_group":
+        nodes, _ = _elasticache_node_count(values)
+        values = {"node_type": values.get("node_type"), "engine": values.get("engine"), "num_cache_clusters": nodes}
+        if nodes is None:
+            row["reason"] = "A literal node count (or shard and replica counts) is required."
+            return
+    price, quote, quantity = _monthly_plan_price(pricing, resource_type, values, region)
+    if resource_type == "aws_eip" and price == 0.0 and quote is None and values.get("customer_owned_ipv4_pool"):
+        row["status"] = "no-direct-charge"
+        row["monthly_usd"] = 0.0
+        row["reason"] = (
+            "Customer-owned IPv4 addresses are not charged for public IPv4 usage. "
+            "Related services and usage are separate."
+        )
+        row["documentation_url"] = "https://aws.amazon.com/vpc/pricing/"
+        return
+    if price is None or quote is None or quantity is None or quote.unit != "Hrs" and resource_type != "aws_ebs_volume":
+        row["reason"] = "A literal supported configuration and a matching catalog price are required."
+        return
+    _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type])
+    if resource_type == "aws_instance":
+        assumption = operating_system_assumption(pricing)
+        row["applied_assumptions"] = [assumption] if assumption else []
+
+
 def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
     usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
@@ -184,6 +304,7 @@ def estimate_root_module(
             seen_addresses.add(address)
             row = {
                 "address": address,
+                "resource_type": resource_type,
                 "file": path.name,
                 "region": resource_region,
                 "region_source": region_source,
@@ -388,250 +509,8 @@ def estimate_root_module(
                     "Usage quantities are unknown; provide supported fields in --usage-file: "
                     + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
                 )
-            elif resource_type == "aws_instance":
-                instance_type = _scalar(attributes.get("instance_type"))
-                tenancy = _scalar(attributes.get("tenancy", "default"))
-                if tenancy not in ("default",):
-                    row["reason"] = "Instance tenancy is not known to be shared."
-                elif "instance_market_options" in attributes:
-                    row["reason"] = "Instance market options are not supported."
-                elif isinstance(instance_type, str) and _INSTANCE_TYPE.fullmatch(instance_type):
-                    price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type, {"instance_type": instance_type}, resource_region
-                    )
-                    if price is not None and quote is not None and quote.unit == "Hrs" and quantity is not None:
-                        row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                        row["reason"] = (
-                            "Linux shared-tenancy On-Demand compute only; storage, "
-                            "networking and other charges are excluded."
-                        )
-                        row["catalog_pricing"] = {
-                            "sku": quote.sku,
-                            "unit": quote.unit,
-                            "unit_price": quote.amount,
-                            "effective_date": quote.effective_date,
-                            "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                        }
-                    else:
-                        row["reason"] = "No matching instance price is available."
-                else:
-                    row["reason"] = "Instance type cannot be resolved to a literal."
-            elif resource_type == "aws_nat_gateway":
-                price, quote, quantity = _monthly_plan_price(
-                    pricing, resource_type, {
-                        "connectivity_type": _scalar(attributes.get("connectivity_type", "public")),
-                        "availability_mode": _scalar(attributes.get("availability_mode", "zonal")),
-                    }, resource_region
-                )
-                if price is not None and quote is not None and quantity is not None:
-                    row["status"] = "partial"
-                    row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                    row["reason"] = "Fixed hourly charge only; data processing is excluded."
-                    row["catalog_pricing"] = {
-                        "sku": quote.sku,
-                        "unit": quote.unit,
-                        "unit_price": quote.amount,
-                        "effective_date": quote.effective_date,
-                        "catalog_publication_date": quote.catalog_publication_date,
-                        "quantity": quantity * count,
-                    }
-                else:
-                    row["reason"] = "Public zonal NAT configuration and a matching price are required; regional and unknown modes are not modeled."
-            elif resource_type == "aws_db_instance":
-                instance_class = _scalar(attributes.get("instance_class"))
-                engine = _scalar(attributes.get("engine"))
-                multi_az = _scalar(attributes.get("multi_az"))
-                if (
-                    not isinstance(instance_class, str)
-                    or not re.fullmatch(r"db\.[a-z0-9]+\.[a-z0-9]+", instance_class)
-                    or engine not in ("mysql", "postgres", "mariadb")
-                    or not isinstance(multi_az, bool)
-                ):
-                    row["reason"] = (
-                        "A literal supported engine, instance class, and multi_az are required."
-                    )
-                else:
-                    price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type,
-                        {"instance_class": instance_class, "engine": engine, "multi_az": multi_az},
-                        resource_region,
-                    )
-                    if price is not None and quote is not None and quantity is not None:
-                        row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                        row["reason"] = (
-                            "On-Demand instance charge only; storage, backups, "
-                            "extended support, and other charges are excluded."
-                        )
-                        row["catalog_pricing"] = {
-                            "sku": quote.sku,
-                            "unit": quote.unit,
-                            "unit_price": quote.amount,
-                            "effective_date": quote.effective_date,
-                            "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                        }
-                    else:
-                        row["reason"] = "No matching RDS instance price is available."
-            elif resource_type == "aws_redshift_cluster":
-                node_type = _scalar(attributes.get("node_type"))
-                values = {
-                    "node_type": node_type,
-                    "cluster_type": _scalar(attributes.get("cluster_type")),
-                    "number_of_nodes": _scalar(attributes.get("number_of_nodes")),
-                    "multi_az": _scalar(attributes.get("multi_az")),
-                }
-                if (
-                    not isinstance(node_type, str)
-                    or not _INSTANCE_TYPE.fullmatch(node_type)
-                    or "snapshot_identifier" in attributes
-                    or "snapshot_arn" in attributes
-                ):
-                    row["reason"] = "Node type must be literal; snapshot restore is not supported."
-                else:
-                    price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type, values, resource_region
-                    )
-                    if price is not None and quote is not None and quantity is not None:
-                        row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                        row["reason"] = (
-                            "Running single-AZ provisioned compute nodes only; managed storage, "
-                            "snapshots, concurrency scaling and other charges are excluded."
-                        )
-                        row["catalog_pricing"] = {
-                            "sku": quote.sku,
-                            "unit": quote.unit,
-                            "unit_price": quote.amount,
-                            "effective_date": quote.effective_date,
-                            "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                        }
-                    else:
-                        row["reason"] = (
-                            "A known single-AZ cluster type, node count and matching price are required."
-                        )
-            elif resource_type == "aws_opensearch_domain":
-                if "dynamic" in attributes:
-                    row["reason"] = "Dynamic blocks are not supported."
-                else:
-                    price, quote, quantity = _monthly_plan_price(pricing, resource_type, attributes, resource_region)
-                    if price is not None and quote is not None and quantity is not None:
-                        row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                        row["reason"] = (
-                            "On-Demand data-node hours only; dedicated main, warm and coordinator nodes, "
-                            "storage, extended support and other charges are excluded."
-                        )
-                        row["catalog_pricing"] = {
-                            "sku": quote.sku,
-                            "unit": quote.unit,
-                            "unit_price": quote.amount,
-                            "effective_date": quote.effective_date,
-                            "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                        }
-                    else:
-                        row["reason"] = "Literal data-node type and count and a matching price are required."
-            elif resource_type == "aws_ebs_volume":
-                # The provider default type is gp2; an omitted gp3 performance setting is the included baseline.
-                volume_type = _scalar(attributes.get("type", "gp2"))
-                size = _scalar(attributes.get("size"))
-                iops = _scalar(attributes.get("iops", 3000))
-                throughput = _scalar(attributes.get("throughput", 125))
-                unmodeled = [
-                    name for name in ("outpost_arn", "volume_initialization_rate") if name in attributes
-                ]
-                if unmodeled:
-                    row["reason"] = (
-                        "Price-affecting argument(s) are not modeled, so no price is derived: "
-                        + ", ".join(unmodeled) + "."
-                    )
-                elif (
-                    volume_type not in ("gp2", "gp3")
-                    or type(size) is not int
-                    or size <= 0
-                    or (volume_type == "gp3" and (
-                        type(iops) is not int or type(throughput) is not int
-                        or iops != 3000 or throughput != 125
-                    ))
-                ):
-                    row["reason"] = (
-                        "A literal gp2/gp3 size and known gp3 baseline IOPS and throughput are required."
-                    )
-                else:
-                    zone = _scalar(attributes.get("availability_zone"))
-                    price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type,
-                        {
-                            "type": volume_type, "size": size, "iops": iops, "throughput": throughput,
-                            "availability_zone": zone if isinstance(zone, str) else None,
-                        },
-                        resource_region,
-                    )
-                    if price is not None and quote is not None and quantity is not None:
-                        row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                        row["reason"] = (
-                            "Storage charge only; snapshots, additional performance, "
-                            "and other charges are excluded."
-                        )
-                        row["catalog_pricing"] = {
-                            "sku": quote.sku,
-                            "unit": quote.unit,
-                            "unit_price": quote.amount,
-                            "effective_date": quote.effective_date,
-                            "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                        }
-                    else:
-                        row["reason"] = "No matching EBS storage price is available."
-            elif resource_type == "aws_eip":
-                unmodeled = [
-                    name for name in ("address", "ipam_pool_id", "network_border_group") if name in attributes
-                ]
-                values = {
-                    "public_ipv4_pool": (
-                        _scalar(attributes["public_ipv4_pool"]) if "public_ipv4_pool" in attributes else "amazon"
-                    ),
-                    "customer_owned_ipv4_pool": _scalar(attributes.get("customer_owned_ipv4_pool")),
-                    "domain": _scalar(attributes.get("domain")),
-                    **{name: "__unknown__" for name in unmodeled},
-                }
-                price, quote, quantity = (
-                    _monthly_plan_price(pricing, resource_type, values, resource_region)
-                    if not unmodeled else (None, None, None)
-                )
-                if price is not None and quote is not None and quantity is not None:
-                    row["status"] = "partial"
-                    row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                    row["reason"] = (
-                        "Amazon-provided public IPv4 hourly charge only; in-use and idle addresses use the "
-                        "same rate. Free-tier eligibility is not applied."
-                    )
-                    row["catalog_pricing"] = {
-                        "sku": quote.sku,
-                        "unit": quote.unit,
-                        "unit_price": quote.amount,
-                        "effective_date": quote.effective_date,
-                        "catalog_publication_date": quote.catalog_publication_date,
-                        "quantity": quantity * count,
-                    }
-                elif price == 0.0 and quote is None and values["customer_owned_ipv4_pool"]:
-                    row["status"] = "no-direct-charge"
-                    row["monthly_usd"] = 0.0
-                    row["reason"] = (
-                        "Customer-owned IPv4 addresses are not charged for public IPv4 usage. "
-                        "Related services and usage are separate."
-                    )
-                    row["documentation_url"] = "https://aws.amazon.com/vpc/pricing/"
-                else:
-                    row["reason"] = (
-                        "Only Amazon-provided addresses are priced; BYOIP, IPAM, border-group and "
-                        "unresolved pool settings are unknown."
-                    )
+            elif resource_type in STATIC_MODELS:
+                _price_static_model(row, resource_type, attributes, pricing, resource_region, count)
             elif resource_type == "aws_eks_cluster":
                 if "outpost_config" in attributes:
                     row["reason"] = "Outposts cluster pricing is not supported."
@@ -654,41 +533,6 @@ def estimate_root_module(
                         }
                     else:
                         row["reason"] = "No matching EKS standard-support price is available."
-            elif resource_type == "aws_lb":
-                # The provider default type is application.
-                lb_type = _scalar(attributes.get("load_balancer_type", "application"))
-                unmodeled = [
-                    name for name in ("customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools")
-                    if name in attributes
-                ]
-                if lb_type not in ("application", "network"):
-                    row["reason"] = "Load balancer type must be a literal application or network."
-                elif unmodeled:
-                    row["reason"] = (
-                        "Price-affecting argument(s) are not modeled, so no price is derived: "
-                        + ", ".join(unmodeled) + "."
-                    )
-                else:
-                    price, quote, quantity = _monthly_plan_price(
-                        pricing, resource_type, {"load_balancer_type": lb_type}, resource_region
-                    )
-                    if price is not None and quote is not None and quantity is not None:
-                        row["status"] = "partial"
-                        row["monthly_usd"] = round(quote.amount * quantity * count, 2)
-                        row["reason"] = (
-                            "Regional fixed hourly charge only; capacity units, public IPv4 "
-                            "addresses, traffic, and other charges are excluded."
-                        )
-                        row["catalog_pricing"] = {
-                            "sku": quote.sku,
-                            "unit": quote.unit,
-                            "unit_price": quote.amount,
-                            "effective_date": quote.effective_date,
-                            "catalog_publication_date": quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                        }
-                    else:
-                        row["reason"] = "No matching load balancer price is available."
             if resource_type == "aws_instance" and row["status"] == "partial" and resource_region is not None:
                 findings = TerraformScanner(region=resource_region)._scan_resource(
                     resource_type, address, attributes, path.name

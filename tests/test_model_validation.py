@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
 from optimizemycosts.pricing.aws import PublicCatalogPricing
+from optimizemycosts.pricing.price_guards import guard_attributes
 from optimizemycosts.pricing.model_validation import (
     EXCLUDED_COMPONENTS,
     MODELS,
@@ -32,7 +33,10 @@ def full_attributes(name):
 
 
 def test_registry_entries_are_complete_and_their_tests_exist():
-    assert set(MODELS) == {"aws_nat_gateway", "aws_eip", "aws_ebs_volume", "aws_lb"}
+    assert set(MODELS) == {
+        "aws_nat_gateway", "aws_eip", "aws_ebs_volume", "aws_lb", "aws_instance", "aws_db_instance",
+        "aws_elasticache_replication_group", "aws_redshift_cluster", "aws_opensearch_domain",
+    }
     for name, spec in MODELS.items():
         assert spec.documents and all(
             d["source"].startswith("https://") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d["checked_at"]) and d["claim"]
@@ -41,12 +45,14 @@ def test_registry_entries_are_complete_and_their_tests_exist():
         assert any(c.kind == "priced" for c in spec.components)
         assert spec.limitations and spec.evidence_components and spec.tests
         # Attributes are classified once; a role overlap would hide a decision.
-        roles = [spec.priced_attributes, spec.guard_attributes, spec.neutral_attributes]
+        roles = [spec.priced_attributes, spec.guard_attributes, spec.neutral_attributes, spec.assumed_attributes]
         assert sum(len(role) for role in roles) == len(spec.classified())
         for reference in spec.tests:
             path, _, function = reference.partition("::")
             tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
             assert function in {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}, reference
+        # Guard attributes come from the table the plan and static paths read, so they cannot drift.
+        assert spec.guard_attributes == frozenset(guard_attributes(name)), name
         assert EXCLUDED_COMPONENTS[name] and all(
             c["kind"] in {"usage", "external", "unmodeled-configuration"} for c in EXCLUDED_COMPONENTS[name]
         )
@@ -55,7 +61,9 @@ def test_registry_entries_are_complete_and_their_tests_exist():
 def test_price_evidence_covers_every_bundled_region_with_unique_references():
     evidence = load_price_evidence()
     assert set(evidence["regions"]) == REGIONS == set(json.loads((ROOT / "data/aws-price-regions.json").read_text()))
-    needed = {c for spec in MODELS.values() for c in spec.evidence_components}
+    tables = {t for t in evidence["table_selectors"]}
+    needed = {c for spec in MODELS.values() for c in spec.evidence_components} - tables
+    assert {c for spec in MODELS.values() for c in spec.evidence_components} & tables == tables
     for region, offers in evidence["regions"].items():
         found = {name: entry for offer in offers for name, entry in offer["components"].items()}
         for name in needed:
@@ -94,7 +102,7 @@ def test_version_schema_and_catalog_gates_each_fail_independently():
     assert evaluate_model("aws_nat_gateway", None, REVIEWED_PROVIDER_VERSION, EvidencePricing(offline=True))[
         "gates"]["attribute_review"]["passed"] is False
     assert evaluate(pricing=None)["gates"]["price_evidence"]["passed"] is False
-    assert evaluate_model("aws_instance", set(), REVIEWED_PROVIDER_VERSION, None) is None
+    assert evaluate_model("aws_unregistered_type", set(), REVIEWED_PROVIDER_VERSION, None) is None
 
 
 class StalePricing(EvidencePricing):
@@ -198,14 +206,15 @@ def write_schema(path, attributes_by_resource):
 
 def test_coverage_marks_only_fully_reviewed_models_verified(tmp_path):
     schema = tmp_path / "schema.json"
-    resources = {name: full_attributes(name) for name in MODELS} | {"aws_instance": {"instance_type"}}
+    # A resource with no registered model stays unsupported even when it is in the schema.
+    resources = {name: full_attributes(name) for name in MODELS} | {"aws_eks_cluster": {"name"}}
     write_schema(schema, resources)
     specs = ROOT / "specs"
     report = resource_model_coverage(schema, specs, REVIEWED_PROVIDER_VERSION, pricing=EvidencePricing(offline=True))
     rows = {row["resource_type"]: row for row in report["resources"]}
     assert report["counts"]["verified"] == len(MODELS)
     assert {n for n, r in rows.items() if r["status"] == "verified"} == set(MODELS)
-    assert rows["aws_instance"]["status"] == "partial_model" and "validation" not in rows["aws_instance"]
+    assert rows["aws_eks_cluster"]["status"] == "partial_model" and "validation" not in rows["aws_eks_cluster"]
     assert rows["aws_ebs_volume"]["model_evidence"] == "verified"
     assert report["provider_version_source"] == "caller-supplied (unverified)"
 
@@ -245,3 +254,71 @@ def test_lock_file_verifies_the_provider_version(tmp_path):
         "catalog", "resource-coverage", str(schema), "--lock-file", str(lock), "--provider-version", "6.73.0",
     ])
     assert mismatch.exit_code == 2 and "does not match" in mismatch.output
+
+
+class CorruptedCatalog(PublicCatalogPricing):
+    """The bundled catalog with one deliberate defect, to prove the table gate notices it."""
+
+    def __init__(self, defect, **kwargs):
+        super().__init__(**kwargs)
+        self.defect = defect
+
+    def catalog_rows(self, kind):
+        rows = super().catalog_rows(kind)
+        if self.defect == "drop_multi_az" and kind == "rds_instance":
+            return [r for r in rows if r["attributes"]["deploymentOption"] != "Multi-AZ"]
+        if self.defect == "duplicate_outposts" and kind == "elasticache_instance":
+            extra = {**rows[0], "sku": "OUTPOSTS-SKU", "amount": rows[0]["amount"] * 2}
+            return [*rows, extra]
+        if self.defect == "wrong_price" and kind == "ec2_instance":
+            return [{**r, "amount": r["amount"] + 0.001} if i == 0 else r for i, r in enumerate(rows)]
+        if self.defect == "unreviewed_sku" and kind == "redshift_node":
+            return [{**r, "sku": "OTHER"} if i == 0 else r for i, r in enumerate(rows)]
+        return rows
+
+
+@pytest.mark.parametrize(("defect", "model", "fragment"), [
+    ("drop_multi_az", "aws_db_instance", "catalog is missing"),
+    ("duplicate_outposts", "aws_elasticache_replication_group", "differs from reference"),
+    ("wrong_price", "aws_instance", "differs from reference"),
+    ("unreviewed_sku", "aws_redshift_cluster", "differs from reference"),
+])
+def test_table_gate_catches_a_defective_catalog(defect, model, fragment):
+    healthy = evaluate_model(model, MODELS[model].classified(), REVIEWED_PROVIDER_VERSION,
+                             PublicCatalogPricing(offline=True))
+    assert healthy["verified"] is True
+    result = evaluate_model(model, MODELS[model].classified(), REVIEWED_PROVIDER_VERSION,
+                            CorruptedCatalog(defect, offline=True))
+    assert result["verified"] is False
+    assert any(fragment in problem for problem in result["gates"]["price_evidence"]["problems"]), defect
+
+
+def test_tampered_reference_table_fails_its_own_digest(monkeypatch):
+    from optimizemycosts.pricing import model_validation
+
+    tables = model_validation.load_evidence_tables()
+    tables["tables"]["us-east-1"]["rds_open_source"]["rows"][0][2] = "999"
+    monkeypatch.setattr(model_validation, "load_evidence_tables", lambda: tables)
+    result = evaluate_model("aws_db_instance", MODELS["aws_db_instance"].classified(),
+                            REVIEWED_PROVIDER_VERSION, PublicCatalogPricing(offline=True))
+    assert result["verified"] is False
+    assert any("digest" in problem for problem in result["gates"]["price_evidence"]["problems"])
+
+
+def test_table_evidence_matches_the_bundled_catalog_for_every_region_and_kind():
+    """The bundled catalog and the independently derived tables describe exactly the same rows."""
+    document, tables = load_price_evidence(), model_validation_tables()
+    pricing = PublicCatalogPricing(offline=True)
+    for name in document["table_selectors"]:
+        for region in REGIONS:
+            summary = document["tables"][region][name]
+            assert summary["ambiguous_keys"] == 0 and summary["count"] > 0
+            assert len(tables["tables"][region][name]["rows"]) == summary["count"]
+    for spec in MODELS.values():
+        assert price_evidence_mismatches(spec, document, pricing, tables) == [], spec.resource_type
+
+
+def model_validation_tables():
+    from optimizemycosts.pricing.model_validation import load_evidence_tables
+
+    return load_evidence_tables()

@@ -68,6 +68,7 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
                     "capacitystatus": "Used",
                     "preInstalledSw": "NA",
                     "operation": "RunInstances",
+                    "locationType": "AWS Region",
                 },
                 0.1,
                 "Hrs",
@@ -83,6 +84,7 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
                     "capacitystatus": "Used",
                     "preInstalledSw": "NA",
                     "operation": "RunInstances",
+                    "locationType": "AWS Region",
                 },
                 0.2,
                 "Hrs",
@@ -106,6 +108,8 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
                     "regionCode": region,
                     "databaseEngine": "MySQL",
                     "deploymentOption": "Single-AZ",
+                    "locationType": "AWS Region",
+                    "licenseModel": "No license required",
                     "usagetype": "EUC1-InstanceUsage:db.t3.medium",
                 },
                 0.08,
@@ -119,6 +123,8 @@ def test_builder_extracts_only_supported_regional_price_dimensions(tmp_path):
                     "regionCode": region,
                     "databaseEngine": "MySQL",
                     "deploymentOption": "Single-AZ",
+                    "locationType": "AWS Region",
+                    "licenseModel": "No license required",
                     "usagetype": "EUC1-UnusedBox:db.t3.medium",
                 },
                 0.08,
@@ -282,6 +288,7 @@ def test_builder_includes_standard_elasticache_node_prices_not_extended_support(
                     "regionCode": region,
                     "cacheEngine": "Redis",
                     "usagetype": "EUC1-NodeUsage:cache.t3.small",
+                    "locationType": "AWS Region",
                 },
                 0.038,
                 "Hrs",
@@ -294,6 +301,7 @@ def test_builder_includes_standard_elasticache_node_prices_not_extended_support(
                     "regionCode": region,
                     "cacheEngine": "Redis",
                     "usagetype": "EUC1-ExtendedSupportYr3-NodeUsage:cache.t3.small",
+                    "locationType": "AWS Region",
                 },
                 0.061,
                 "Hrs",
@@ -306,6 +314,7 @@ def test_builder_includes_standard_elasticache_node_prices_not_extended_support(
                     "regionCode": region,
                     "cacheEngine": "Valkey",
                     "usagetype": "EUC1-NodeUsage:cache.t3.small",
+                    "locationType": "AWS Region",
                 },
                 0.0304,
                 "Hrs",
@@ -537,3 +546,60 @@ def test_builder_does_not_publish_catalog_with_incomplete_region_coverage(tmp_pa
         )
 
     assert not output.exists()
+
+
+def _kind(product_family, attributes, region="eu-central-1"):
+    from optimizemycosts.pricing.catalog_builder import _product_kind
+
+    return _product_kind(
+        {"productFamily": product_family, "attributes": {"regionCode": region, "locationType": "AWS Region", **attributes}},
+        region,
+    )
+
+
+def test_builder_keeps_single_and_multi_az_rds_and_drops_other_deployment_products():
+    base = {"instanceType": "db.m6i.2xlarge", "databaseEngine": "PostgreSQL", "licenseModel": "No license required"}
+    keep = [
+        ("Single-AZ", "EUC1-InstanceUsage:db.m6i.2xl"),
+        ("Multi-AZ", "EUC1-Multi-AZUsage:db.m6i.2xl"),
+    ]
+    for deployment, usage in keep:
+        assert _kind("Database Instance", {**base, "deploymentOption": deployment, "usagetype": usage}) == "rds_instance"
+    drop = [
+        ("Single-AZ", "EUC1-UnusedBox:db.m6i.2xl"),
+        ("Multi-AZ (readable standbys)", "EUC1-Multi-AZClusterUsage:db.m6i.2xl"),
+        # The usage type must match the deployment option it is listed under.
+        ("Multi-AZ", "EUC1-InstanceUsage:db.m6i.2xl"),
+        ("Single-AZ", "EUC1-Multi-AZUsage:db.m6i.2xl"),
+    ]
+    for deployment, usage in drop:
+        assert _kind("Database Instance", {**base, "deploymentOption": deployment, "usagetype": usage}) is None, usage
+    assert _kind("Database Instance", {**base, "databaseEngine": "Aurora PostgreSQL",
+                                       "deploymentOption": "Single-AZ", "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
+    assert _kind("Database Instance", {**base, "licenseModel": "Bring your own license",
+                                       "deploymentOption": "Single-AZ", "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
+    assert _kind("Database Instance", {**base, "locationType": "AWS Outposts",
+                                       "deploymentOption": "Single-AZ", "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
+
+
+def test_builder_keeps_only_plain_elasticache_node_usage():
+    base = {"instanceType": "cache.m5.large", "cacheEngine": "Redis"}
+    assert _kind("Cache Instance", {**base, "usagetype": "EUC1-NodeUsage:cache.m5.large"}) == "elasticache_instance"
+    for usage in (
+        "EUC1-Outpost-NodeUsage:cache.m5.large",
+        "EUC1-SyncDurability-NodeUsage:cache.m5.large",
+        "EUC1-ExtendedSupportYr1_Yr2-NodeUsage:cache.m5.large",
+        "EUC1-ExtendedSupportYr3-NodeUsage:cache.m5.large",
+    ):
+        assert _kind("Cache Instance", {**base, "usagetype": usage}) is None, usage
+    assert _kind("Cache Instance", {**base, "locationType": "AWS Outposts",
+                                    "usagetype": "EUC1-NodeUsage:cache.m5.large"}) is None
+
+
+def test_builder_keeps_only_regional_on_demand_ec2_rows():
+    base = {"instanceType": "m5.large", "operatingSystem": "Linux", "tenancy": "Shared",
+            "capacitystatus": "Used", "preInstalledSw": "NA", "operation": "RunInstances"}
+    assert _kind("Compute Instance", base) == "ec2_instance"
+    assert _kind("Compute Instance", {**base, "locationType": "AWS Outposts"}) is None
+    assert _kind("Compute Instance", {**base, "operatingSystem": "Windows"}) is None
+    assert _kind("Compute Instance", {**base, "capacitystatus": "UnusedCapacityReservation"}) is None
