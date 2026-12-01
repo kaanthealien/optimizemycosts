@@ -17,10 +17,12 @@ class StubClient:
         return {"PriceList": self.price_list}
 
 
-def _product_with_dimensions(dimensions, *, sku="sku", effective_date="2026-01-01T00:00:00Z"):
+def _product_with_dimensions(
+    dimensions, *, sku="sku", effective_date="2026-01-01T00:00:00Z", attributes=None,
+):
     return json.dumps(
         {
-            "product": {"sku": sku},
+            "product": {"sku": sku, **({"attributes": attributes} if attributes else {})},
             "terms": {
                 "OnDemand": {
                     "term": {
@@ -313,7 +315,10 @@ def test_ebs_quotes_are_live_and_only_gp2_gp3_storage_is_supported(monkeypatch):
 
 def test_nat_gateway_quote_returns_fixed_hourly_component(monkeypatch):
     client = StubClient(
-        [_product_with_dimensions([{"unit": "Hrs", "pricePerUnit": {"USD": "0.05"}}])]
+        [_product_with_dimensions(
+            [{"unit": "Hrs", "pricePerUnit": {"USD": "0.05"}}],
+            attributes={"usagetype": "NatGateway-Hours"},
+        )]
     )
     pricing = AWSPricing(region="ap-southeast-5")
     monkeypatch.setattr(pricing, "_get_client", lambda: client)
@@ -322,6 +327,28 @@ def test_nat_gateway_quote_returns_fixed_hourly_component(monkeypatch):
     filters = {item["Field"]: item["Value"] for item in client.filters}
     assert filters["productFamily"] == "NAT Gateway"
     assert filters["regionCode"] == "ap-southeast-5"
+
+
+def test_nat_gateway_quote_ignores_regional_and_transit_variants(monkeypatch):
+    zonal = _product_with_dimensions(
+        [{"unit": "Hrs", "pricePerUnit": {"USD": "0.045"}}], sku="zonal",
+        attributes={"usagetype": "USE1-NatGateway-Hours"},
+    )
+    variants = [
+        _product_with_dimensions(
+            [{"unit": "Hrs", "pricePerUnit": {"USD": "0.099"}}], sku=f"variant-{name}",
+            attributes={"usagetype": usage},
+        )
+        for name, usage in (
+            ("regional", "USE1-RegionalNatGateway-Hours"),
+            ("bytes", "USE1-NatGateway-Bytes"),
+            ("other", "USE1-NatGateway-Hours-Extra"),
+        )
+    ]
+    pricing = AWSPricing(region="us-east-1")
+    monkeypatch.setattr(pricing, "_get_client", lambda: StubClient([zonal, *variants]))
+    quote = pricing.nat_gateway_hourly_quote()
+    assert quote is not None and quote.sku == "zonal" and quote.amount == 0.045
 
 
 def test_public_ipv4_quote_uses_region_and_public_address_group(monkeypatch):

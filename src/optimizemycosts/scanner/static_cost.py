@@ -15,6 +15,8 @@ from optimizemycosts.pricing.declarative import (
     evaluate_optimizations,
     validate_resource_configuration,
 )
+from optimizemycosts.pricing.service_availability import ATHENA_PYSPARK_V3_REGIONS, ATHENA_SPARK_DOC
+from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS
 from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
 from optimizemycosts.report.completeness import static_completeness
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
@@ -273,6 +275,17 @@ def estimate_root_module(
                         or len(selected_usage) != 1
                     ):
                         raise ValueError(f"{address}: one usage field matching explicit {expected} configuration is required.")
+                    if (
+                        "monthly_spark_billable_dpu_hours" in selected_usage
+                        and resource_region not in ATHENA_PYSPARK_V3_REGIONS
+                    ):
+                        # The configuration cannot exist here, so a catalog price would describe nothing.
+                        row["reason"] = (
+                            f"PySpark engine version 3 is not documented as available in {resource_region}; "
+                            f"no price is derived. Source: {ATHENA_SPARK_DOC}"
+                        )
+                        resources.append(row)
+                        continue
                 elif resource_type == "aws_kinesis_stream":
                     mode = _scalar(attributes.get("stream_mode_details"))
                     shard_count = _scalar(attributes.get("shard_count"))
@@ -523,11 +536,20 @@ def estimate_root_module(
                     else:
                         row["reason"] = "Literal data-node type and count and a matching price are required."
             elif resource_type == "aws_ebs_volume":
-                volume_type = _scalar(attributes.get("type"))
+                # The provider default type is gp2; an omitted gp3 performance setting is the included baseline.
+                volume_type = _scalar(attributes.get("type", "gp2"))
                 size = _scalar(attributes.get("size"))
-                iops = _scalar(attributes.get("iops"))
-                throughput = _scalar(attributes.get("throughput"))
-                if (
+                iops = _scalar(attributes.get("iops", 3000))
+                throughput = _scalar(attributes.get("throughput", 125))
+                unmodeled = [
+                    name for name in ("outpost_arn", "volume_initialization_rate") if name in attributes
+                ]
+                if unmodeled:
+                    row["reason"] = (
+                        "Price-affecting argument(s) are not modeled, so no price is derived: "
+                        + ", ".join(unmodeled) + "."
+                    )
+                elif (
                     volume_type not in ("gp2", "gp3")
                     or type(size) is not int
                     or size <= 0
@@ -540,9 +562,13 @@ def estimate_root_module(
                         "A literal gp2/gp3 size and known gp3 baseline IOPS and throughput are required."
                     )
                 else:
+                    zone = _scalar(attributes.get("availability_zone"))
                     price, quote, quantity = _monthly_plan_price(
                         pricing, resource_type,
-                        {"type": volume_type, "size": size, "iops": iops, "throughput": throughput},
+                        {
+                            "type": volume_type, "size": size, "iops": iops, "throughput": throughput,
+                            "availability_zone": zone if isinstance(zone, str) else None,
+                        },
                         resource_region,
                     )
                     if price is not None and quote is not None and quantity is not None:
@@ -562,6 +588,50 @@ def estimate_root_module(
                         }
                     else:
                         row["reason"] = "No matching EBS storage price is available."
+            elif resource_type == "aws_eip":
+                unmodeled = [
+                    name for name in ("address", "ipam_pool_id", "network_border_group") if name in attributes
+                ]
+                values = {
+                    "public_ipv4_pool": (
+                        _scalar(attributes["public_ipv4_pool"]) if "public_ipv4_pool" in attributes else "amazon"
+                    ),
+                    "customer_owned_ipv4_pool": _scalar(attributes.get("customer_owned_ipv4_pool")),
+                    "domain": _scalar(attributes.get("domain")),
+                    **{name: "__unknown__" for name in unmodeled},
+                }
+                price, quote, quantity = (
+                    _monthly_plan_price(pricing, resource_type, values, resource_region)
+                    if not unmodeled else (None, None, None)
+                )
+                if price is not None and quote is not None and quantity is not None:
+                    row["status"] = "partial"
+                    row["monthly_usd"] = round(quote.amount * quantity * count, 2)
+                    row["reason"] = (
+                        "Amazon-provided public IPv4 hourly charge only; in-use and idle addresses use the "
+                        "same rate. Free-tier eligibility is not applied."
+                    )
+                    row["catalog_pricing"] = {
+                        "sku": quote.sku,
+                        "unit": quote.unit,
+                        "unit_price": quote.amount,
+                        "effective_date": quote.effective_date,
+                        "catalog_publication_date": quote.catalog_publication_date,
+                        "quantity": quantity * count,
+                    }
+                elif price == 0.0 and quote is None and values["customer_owned_ipv4_pool"]:
+                    row["status"] = "no-direct-charge"
+                    row["monthly_usd"] = 0.0
+                    row["reason"] = (
+                        "Customer-owned IPv4 addresses are not charged for public IPv4 usage. "
+                        "Related services and usage are separate."
+                    )
+                    row["documentation_url"] = "https://aws.amazon.com/vpc/pricing/"
+                else:
+                    row["reason"] = (
+                        "Only Amazon-provided addresses are priced; BYOIP, IPAM, border-group and "
+                        "unresolved pool settings are unknown."
+                    )
             elif resource_type == "aws_eks_cluster":
                 if "outpost_config" in attributes:
                     row["reason"] = "Outposts cluster pricing is not supported."
@@ -673,6 +743,8 @@ def estimate_root_module(
                             "throughput, volume compatibility and additional performance charges."
                         ),
                     }]
+            if row["status"] == "partial" and resource_type in EXCLUDED_COMPONENTS:
+                row["excluded_components"] = EXCLUDED_COMPONENTS[resource_type]
             if compare_regions and row["monthly_usd"] is not None and row["status"] in {"partial", "scenario", "manual-scenario"}:
                 row["region_comparisons"] = _region_comparisons(
                     row, resource_type, attributes, count, compare_regions, pricing, specs, usage_catalog

@@ -35,7 +35,7 @@ ATTRIBUTES_BY_KIND = {
     "fargate_arm_vcpu": ("regionCode", "cpuArchitecture"),
     "fargate_arm_memory": ("regionCode", "cpuArchitecture"),
     "ebs_storage": ("regionCode", "volumeApiName"),
-    "nat_gateway": ("regionCode",),
+    "nat_gateway": ("regionCode", "usagetype"),
     "public_ipv4": ("regionCode", "group", "usagetype"),
     "alb_hourly": ("regionCode",),
     "nlb_hourly": ("regionCode",),
@@ -197,7 +197,12 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         )
     ):
         return "ebs_storage"
-    if family == "NAT Gateway":
+    if (
+        family == "NAT Gateway"
+        and attributes.get("operation") == "NatGateway"
+        # Regional, Transit Gateway and Cloud WAN variants share this family but are different products.
+        and re.fullmatch(r"(?:[A-Z0-9]+-)?NatGateway-Hours", str(attributes.get("usagetype", "")))
+    ):
         return "nat_gateway"
     return None
 

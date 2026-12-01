@@ -21,6 +21,14 @@ uv run optimizemycosts scan-plan examples/terraform-plan.json --pricing-source p
 5. Add a plan fixture and tests for create, update, and delete behavior.
 6. Update the README coverage table.
 
+## Verified models
+A model may be labeled `verified` only through `pricing/model_validation.py`.
+Add the registry entry with cited documentation, classify every provider schema
+attribute (priced, guard, neutral), list excluded components and add lifecycle,
+unknown and static tests. The price reference must come from raw AWS offer files
+via `python -m scripts.verify_price_evidence --out src/optimizemycosts/data/price-evidence.json`,
+not from the catalog builder. After a catalog refresh that changes a price, re-run
+the script, review the diff and re-run `catalog resource-coverage`.
 ## Plan regression fixtures
 
 `tests/fixtures/terraform/terragrunt-mock-plan.json` is a synthetic
