@@ -63,12 +63,12 @@ jobs:
           uv run python - <<'PY'
           from optimizemycosts.pricing.aws import PublicCatalogPricing
           from optimizemycosts.pricing.model_validation import (
-              MODELS, load_price_evidence, price_evidence_mismatches,
+              MODELS, load_evidence_tables, load_price_evidence, price_evidence_mismatches,
           )
           pricing = PublicCatalogPricing(offline=True)
-          document = load_price_evidence()
+          document, tables = load_price_evidence(), load_evidence_tables()
           for name, spec in MODELS.items():
-              for problem in price_evidence_mismatches(spec, document, pricing):
+              for problem in price_evidence_mismatches(spec, document, pricing, tables):
                   print(f"::warning title=Stale price evidence ({name})::{problem}")
           PY
       - name: Publish updated catalog

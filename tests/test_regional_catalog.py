@@ -38,6 +38,7 @@ def _offer(service="AmazonEC2", region="eu-central-1", price="0.1"):
                 "capacitystatus": "Used",
                 "preInstalledSw": "NA",
                 "operation": "RunInstances",
+                "locationType": "AWS Region",
             },
         },
         "other-region": {
@@ -51,6 +52,7 @@ def _offer(service="AmazonEC2", region="eu-central-1", price="0.1"):
                 "capacitystatus": "Used",
                 "preInstalledSw": "NA",
                 "operation": "RunInstances",
+                "locationType": "AWS Region",
             },
         },
     }
