@@ -486,6 +486,38 @@ def test_hcl_comments_in_locals_and_null_resource_region_follow_terraform(tmp_pa
     ]
 
 
+def test_dynamic_blocks_block_pricing_only_when_they_can_change_the_price(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        variable "spot" { default = false }
+        resource "aws_instance" "neutral" {
+          instance_type = "t3.micro"
+          dynamic "timeouts" {
+            for_each = [1]
+            content { create = "10m" }
+          }
+        }
+        resource "aws_instance" "empty" {
+          instance_type = "t3.micro"
+          dynamic "instance_market_options" {
+            for_each = var.spot ? [1] : []
+            content { market_type = "spot" }
+          }
+        }
+        resource "aws_instance" "priced" {
+          instance_type = "t3.micro"
+          dynamic "instance_market_options" {
+            for_each = [1]
+            content { market_type = "spot" }
+          }
+        }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.neutral"]["monthly_usd"] == 73.0
+    assert rows["aws_instance.empty"]["monthly_usd"] == 73.0
+    assert rows["aws_instance.priced"]["monthly_usd"] is None
+    assert "instance_market_options" in rows["aws_instance.priced"]["reason"]
+
+
 def test_free_resource_families_and_conditional_free_types(tmp_path):
     (tmp_path / "main.tf").write_text("""
         resource "aws_security_group_rule" "r" {}

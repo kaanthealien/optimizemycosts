@@ -8,6 +8,7 @@
 - The tool is now fully static and local: no AWS credentials or API calls
 
 ### Added
+- `scripts/corpus_coverage.py` measures static coverage over local example corpora
 - Static Fargate pricing for `aws_ecs_service` from a same-module task definition
 - `tostring()`/`tonumber()` of a resolved variable or local in static resolution
 - Terragrunt: `deep`/`no_merge` include strategies, `skip = true` units, `inputs = local.x`,
@@ -23,6 +24,8 @@
   CodeDeploy deployment groups are free only when the configuration proves it
 
 ### Fixed
+- Dynamic blocks no longer block verified models when their label was reviewed as price-neutral
+  (e.g. `timeouts`) or their `for_each` resolves to an empty collection
 - HCL comments inside `locals` no longer abort a scan (`Duplicate local definition: __comments__`)
 - `region = null` (AWS provider v6 modules) uses the provider region instead of being unknown
 - No-direct-charge resources are no longer unknown when their count, for_each or region is unresolved
