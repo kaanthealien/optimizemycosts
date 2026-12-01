@@ -464,6 +464,28 @@ def test_conditional_and_length_counts_resolve_only_with_literal_inputs(tmp_path
     assert rows["aws_instance.unknown"]["monthly_usd"] is None
 
 
+def test_hcl_comments_in_locals_and_null_resource_region_follow_terraform(tmp_path):
+    # terraform-aws-modules style: commented locals and provider v6 `region = var.region` (null).
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { region = "eu-west-1" }
+        variable "region" { default = null }
+        locals {
+          # a comment python-hcl2 reports as a key
+          create = true # inline comment
+          len    = max(length(["a", "b"]), 0)
+        }
+        resource "aws_instance" "this" {
+          count         = local.create ? local.len : 0
+          region        = var.region
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = estimate_root_module(tmp_path, FixturePricing())["resources"]
+    assert [(r["address"], r["region"], r["monthly_usd"]) for r in rows] == [
+        ("aws_instance.this", "eu-west-1", 146.0),
+    ]
+
+
 def test_free_resource_families_and_conditional_free_types(tmp_path):
     (tmp_path / "main.tf").write_text("""
         resource "aws_security_group_rule" "r" {}

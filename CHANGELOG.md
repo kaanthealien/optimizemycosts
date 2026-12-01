@@ -13,14 +13,18 @@
 - Terragrunt: `deep`/`no_merge` include strategies, `skip = true` units, `inputs = local.x`,
   `get_terragrunt_dir()` sources, `merge`/`yamldecode`/`jsondecode(file(...))` locals (YAML/JSON
   inside the scanned root only) and `before_hook` directory copies (`cp -r <dir> .`)
-- Static conditions: `?:`, `==`, `!=`, `<`/`>`, `&&`, `||`, `!` and `length()` over literal values;
-  mixed-type comparisons and unresolved references stay unknown
+- Static expression evaluator (`scanner/expressions.py`): conditions, arithmetic, negative numbers,
+  list literals, `{for k, v in X : k => v if COND}` filters and `length keys values max min contains
+  concat try tostring tonumber`; only the selected `?:` branch is evaluated, mixed-type comparisons and
+  unresolved references stay unknown
 - No-direct-charge families (VPC rules/ACLs, LB listeners/target groups, RDS/ElastiCache groups,
   Auto Scaling, CodeDeploy, KMS aliases, ECR policies, EFS mount targets/access points, SES
   identities), each with an AWS pricing page; Standard-tier SSM parameters and non-on-premises
   CodeDeploy deployment groups are free only when the configuration proves it
 
 ### Fixed
+- HCL comments inside `locals` no longer abort a scan (`Duplicate local definition: __comments__`)
+- `region = null` (AWS provider v6 modules) uses the provider region instead of being unknown
 - No-direct-charge resources are no longer unknown when their count, for_each or region is unresolved
 
 ## [1.0.0] - 2026-11-24
