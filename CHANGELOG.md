@@ -10,6 +10,9 @@
 ### Added
 - Static Fargate pricing for `aws_ecs_service` from a same-module task definition
 - `tostring()`/`tonumber()` of a resolved variable or local in static resolution
+- Terragrunt: `deep`/`no_merge` include strategies, `skip = true` units, `inputs = local.x`,
+  `get_terragrunt_dir()` sources, `merge`/`yamldecode`/`jsondecode(file(...))` locals (YAML/JSON
+  inside the scanned root only) and `before_hook` directory copies (`cp -r <dir> .`)
 
 ### Fixed
 - No-direct-charge resources are no longer unknown when their count, for_each or region is unresolved
