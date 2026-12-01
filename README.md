@@ -170,19 +170,34 @@ defaults may be overridden in a real run. A limited literal Terragrunt
 deep/no-merge includes, merging multiple inherited generate blocks, extra arguments, Terraform JSON and
 override files, unit-local Terraform files copied over a different source, and
 unsupported generation are not evaluated; affected results remain unknown.
+Literal expressions (conditions, `length`, `max`, `try`, identity `for` filters and similar
+pure functions), deep/no-merge includes, `skip`, YAML/JSON locals read inside the scanned
+root and `before_hook` directory copies are resolved; anything else stays unknown.
 Terragrunt dependency outputs are not resolved. Root Terraform
 and nested Terragrunt configurations, when both exist, are reported separately.
 
-Remote modules remain unknown unless explicitly mapped to local directories:
+Remote modules are read locally, never downloaded, in this order:
+
+1. **Terraform module cache.** After `terraform init` (or `terraform get`, which needs no
+   credentials or providers), `.terraform/modules/modules.json` maps each module call to its
+   installed copy. The recorded source must match the configuration, and an exact `version`
+   pin must match the installed version; otherwise the module stays unknown.
+2. **Terragrunt cache.** For units with a remote `terraform.source`, the downloaded working
+   directory under the unit's `.terragrunt-cache` is used when exactly one entry matches;
+   several entries are reported as ambiguous.
+3. **Explicit source map** (`--module-source-map path/to/map.json`, paths relative to the JSON
+   file). Keys are either an exact source or a repository/registry prefix; a `//subdirectory`
+   and `?ref=` are applied to a prefix:
 
 ```json
-{"git::https://example.com/vpc.git//module?ref=v1": "./vendor/vpc"}
+{
+  "git::https://github.com/acme/terraform-modules.git": "../terraform-modules",
+  "acme/eks/aws": "../terraform-aws-eks"
+}
 ```
 
-Save this JSON locally and pass `--module-source-map path/to/map.json`. Paths are
-relative to the JSON file; source strings must match exactly, including the ref.
-No remote code is fetched or executed. The mapping does **not** verify the local
-copy's identity or revision; versioned Terraform registry modules remain unknown.
+Caches reflect the last init and may be older than the configuration; mapped copies are not
+checked against the ref or version constraint. Reports say which source was used.
 
 It currently prices the EC2 Linux shared-tenancy On-Demand compute and public zonal NAT Gateway fixed-hour
 components, plus RDS instance, EBS storage, and regional ALB/NLB fixed-hour

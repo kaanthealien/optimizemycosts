@@ -8,6 +8,9 @@
 - The tool is now fully static and local: no AWS credentials or API calls
 
 ### Added
+- Remote modules from the `terraform init` cache (`.terraform/modules/modules.json`, source and
+  exact version checked), the Terragrunt cache (single matching `.terragrunt-cache` entry) and
+  prefix entries in `--module-source-map` with `//subdirectory` and `?ref=`
 - `scripts/corpus_coverage.py` measures static coverage over local example corpora
 - Static Fargate pricing for `aws_ecs_service` from a same-module task definition
 - `tostring()`/`tonumber()` of a resolved variable or local in static resolution
