@@ -455,6 +455,13 @@ def estimate(
     path: Path = typer.Argument(Path("."), help="Terraform root or local Terragrunt unit/directory."),
     region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="Assumed AWS region."),
     offline: bool = typer.Option(False, "--offline", help="Use the bundled or cached regional catalog without network access."),
+    assume_os: Optional[Literal["linux", "none"]] = typer.Option(
+        None, "--assume-os",
+        help=(
+            "Operating system assumed for EC2 instances; the AMI does not reveal it. 'linux' (the default) "
+            "prices them as Linux and every report states the assumption; 'none' leaves them unknown."
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON."),
     pricing_source: Literal["public", "aws-regional", "distributed"] = typer.Option(
         "public", "--pricing-source",
@@ -487,7 +494,7 @@ def estimate(
     if not path.is_dir():
         typer.secho(f"Directory not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
-    pricing = _create_pricing(pricing_source, region, None, offline, catalog_url)
+    pricing = _create_pricing(pricing_source, region, None, offline, catalog_url, assume_os)
     if pricing is None:
         raise RuntimeError("Pricing source selection returned no provider.")
     if not pricing.available():
@@ -580,6 +587,11 @@ def estimate(
     )
     for resource_type, names in completeness.get("excluded_components", {}).items():
         console.print(f"Not included for {resource_type}: {', '.join(names)}")
+    for assumption in completeness.get("assumptions", []):
+        console.print(
+            f"[yellow]Assumption ({assumption['id']} = {assumption['value']}, {assumption['source']}, "
+            f"{assumption['applies_to_resources']} resource(s)): {assumption['effect']}[/yellow]"
+        )
     if not completeness["is_complete"]:
         console.print(f"[yellow]{completeness['notice']}[/yellow]")
     for text in result["assumptions"] + result["warnings"]:
@@ -620,6 +632,20 @@ def _create_pricing(
     profile: Optional[str],
     offline: bool = False,
     catalog_url: Optional[str] = None,
+    assume_os: Optional[str] = None,
+) -> AWSPricing | PublicCatalogPricing | None:
+    pricing = _build_pricing(source, region, profile, offline, catalog_url)
+    if pricing is not None and assume_os is not None:
+        pricing.assume_operating_system(None if assume_os == "none" else assume_os)
+    return pricing
+
+
+def _build_pricing(
+    source: Literal["api", "public", "aws-regional", "distributed", "none"],
+    region: str,
+    profile: Optional[str],
+    offline: bool,
+    catalog_url: Optional[str],
 ) -> AWSPricing | PublicCatalogPricing | None:
     if source == "api":
         return AWSPricing(region=region, profile=profile)
@@ -722,6 +748,13 @@ def scan(
     offline: bool = typer.Option(
         False, "--offline", help="Use the bundled or cached regional catalog without network access."
     ),
+    assume_os: Optional[Literal["linux", "none"]] = typer.Option(
+        None, "--assume-os",
+        help=(
+            "Operating system assumed for EC2 instances; the AMI does not reveal it. 'linux' (the default) "
+            "prices them as Linux and every report states the assumption; 'none' leaves them unknown."
+        ),
+    ),
     output_format: Literal["terminal", "json", "markdown", "csv", "sarif"] = typer.Option(
         "terminal",
         "--format",
@@ -741,7 +774,7 @@ def scan(
         typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
         raise typer.Exit(code=2)
     distributed_pricing = (
-        _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
         if pricing_source == "distributed" and not skip_pricing else None
     )
 
@@ -770,7 +803,7 @@ def scan(
         or (f.category == Category.NETWORKING and f.resource_type == "aws_nat_gateway")
         for f in findings
     ):
-        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         pricing_used = enrich_findings(findings, aws_pricing)
@@ -862,6 +895,13 @@ def scan_plan(
     offline: bool = typer.Option(
         False, "--offline", help="Use the bundled or cached regional catalog without network access."
     ),
+    assume_os: Optional[Literal["linux", "none"]] = typer.Option(
+        None, "--assume-os",
+        help=(
+            "Operating system assumed for EC2 instances; the AMI does not reveal it. 'linux' (the default) "
+            "prices them as Linux and every report states the assumption; 'none' leaves them unknown."
+        ),
+    ),
     specs_file: Optional[Path] = typer.Option(
         None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
     ),
@@ -889,7 +929,7 @@ def scan_plan(
         typer.secho("--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.", fg="red", err=True)
         raise typer.Exit(code=2)
     plan_pricing = (
-        _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
         if not skip_pricing and (pricing_source == "distributed" or specs_file is not None or specs_dir is not None) else None
     )
     scanner = TerraformPlanScanner(region=region)
@@ -940,7 +980,7 @@ def scan_plan(
         )
         for f in findings
     ):
-        aws_pricing = plan_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url)
+        aws_pricing = plan_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         if aws_pricing.available():

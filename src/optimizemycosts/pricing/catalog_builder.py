@@ -143,6 +143,7 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         and attributes.get("capacitystatus") == "Used"
         and attributes.get("preInstalledSw") == "NA"
         and attributes.get("operation") == "RunInstances"
+        and attributes.get("locationType") == "AWS Region"
     ):
         return "ec2_instance"
     if (
@@ -150,7 +151,20 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         and attributes.get("instanceType")
         and attributes.get("databaseEngine", "").lower()
         in {"mysql", "postgresql", "mariadb"}
-        and "InstanceUsage:" in attributes.get("usagetype", "")
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("licenseModel") == "No license required"
+        # Single-AZ and Multi-AZ instances use different usage types. UnusedBox, readable-standby
+        # cluster and Aurora usage types are different products and stay out.
+        and (
+            (
+                attributes.get("deploymentOption") == "Single-AZ"
+                and re.fullmatch(r"(?:[A-Z0-9]+-)?InstanceUsage:db\.[a-z0-9]+\.[a-z0-9]+", str(attributes.get("usagetype", "")))
+            )
+            or (
+                attributes.get("deploymentOption") == "Multi-AZ"
+                and re.fullmatch(r"(?:[A-Z0-9]+-)?Multi-AZUsage:db\.[a-z0-9]+\.[a-z0-9]+", str(attributes.get("usagetype", "")))
+            )
+        )
     ):
         return "rds_instance"
     usage_type = str(attributes.get("usagetype", ""))
@@ -159,8 +173,10 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         and attributes.get("instanceType")
         and str(attributes.get("cacheEngine", "")).lower()
         in {"redis", "memcached", "valkey"}
-        and "nodeusage:" in usage_type.lower()
-        and "extendedsupport" not in usage_type.lower()
+        and attributes.get("locationType") == "AWS Region"
+        # Outposts, Extended Support and SyncDurability products share the NodeUsage stem but carry
+        # extra tokens in the usage type; only the plain on-demand node usage is a node-hour price.
+        and re.fullmatch(r"(?:[A-Z0-9]+-)?NodeUsage:cache\.[a-z0-9]+\.[a-z0-9]+", usage_type)
     ):
         return "elasticache_instance"
     usage_type = str(attributes.get("usagetype", "")).lower()

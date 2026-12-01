@@ -9,14 +9,11 @@ from __future__ import annotations
 import re
 
 from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS
+from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT
+from optimizemycosts.pricing.price_guards import GUARDS, guard_violation
 from optimizemycosts.models import Category, Currency, Finding
 from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
-from optimizemycosts.scanner.terraform import _opensearch_data_nodes, _redshift_node_count
-
-
-def _is_set(value: object) -> bool:
-    """True for a configured value; empty strings, empty blocks and None are unset."""
-    return value not in (None, "", [], {})
+from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_node_count
 
 
 def _monthly_plan_price(
@@ -25,9 +22,14 @@ def _monthly_plan_price(
     values: dict,
     region: str,
 ) -> tuple[float | None, CatalogPrice | None, int | None]:
+    if resource_type in GUARDS and guard_violation(resource_type, values) is not None:
+        return None, None, None
     if resource_type == "aws_instance":
         instance_type = values.get("instance_type")
         if not instance_type:
+            return None, None, None
+        # The AMI does not reveal the operating system, so the OS is an explicit, reported assumption.
+        if getattr(pricing, "assumed_operating_system", "linux") != "linux":
             return None, None, None
         quote_method = getattr(pricing, "on_demand_hourly_quote", None)
         if callable(quote_method):
@@ -43,7 +45,8 @@ def _monthly_plan_price(
         instance_class = values.get("instance_class")
         engine = values.get("engine")
         multi_az = values.get("multi_az")
-        if not instance_class or not engine or multi_az is None:
+        # A string such as an unresolved "${var.multi_az}" is truthy; only a real boolean is a deployment mode.
+        if not instance_class or not engine or not isinstance(multi_az, bool):
             return None, None, None
         quote_method = getattr(pricing, "rds_on_demand_hourly_quote", None)
         if callable(quote_method):
@@ -87,28 +90,35 @@ def _monthly_plan_price(
         )
 
     if resource_type == "aws_opensearch_domain":
-        node_type, node_count = _opensearch_data_nodes(values)
-        if node_type is None or node_count is None:
+        roles = values["node_roles"] if "node_roles" in values else _opensearch_node_roles(values)
+        if not roles:
             return None, None, None
-        quote = pricing.opensearch_node_hourly_quote(node_type, region)
-        quantity = 730 * node_count
-        return (
-            round(quote.amount * quantity, 2) if quote and quote.currency == "USD" else None,
-            quote,
-            quantity,
+        quotes = []
+        for node_type, node_count in roles:
+            quote = pricing.opensearch_node_hourly_quote(node_type, region)
+            if quote is None or quote.currency != "USD" or quote.unit != "Hrs":
+                return None, None, None
+            quotes.append((quote, node_count))
+        # Data and dedicated main nodes share one price table; combine them into a domain hourly rate.
+        hourly = sum(quote.amount * node_count for quote, node_count in quotes)
+        first = quotes[0][0]
+        combined = CatalogPrice(
+            amount=hourly, currency="USD", unit="Hrs",
+            effective_date=max((q.effective_date for q, _ in quotes if q.effective_date), default=None),
+            description="OpenSearch data and dedicated main nodes",
+            sku=",".join(dict.fromkeys(q.sku for q, _ in quotes)),
+            source=first.source, catalog_publication_date=first.catalog_publication_date,
         )
+        return round(hourly * 730, 2), combined, 730
 
     if resource_type == "aws_elasticache_replication_group":
         node_type = values.get("node_type")
         engine = values.get("engine")
         node_count = values.get("num_cache_clusters")
-        if not node_type or not engine:
+        # A replication group runs redis or valkey (provider docs); memcached belongs to aws_elasticache_cluster.
+        if not node_type or engine not in ("redis", "valkey"):
             return None, None, None
-        try:
-            node_count = int(node_count)
-        except (TypeError, ValueError):
-            return None, None, None
-        if node_count <= 0:
+        if isinstance(node_count, bool) or not isinstance(node_count, int) or node_count <= 0:
             return None, None, None
         quote_method = getattr(pricing, "elasticache_on_demand_hourly_quote", None)
         if not callable(quote_method):
@@ -148,15 +158,6 @@ def _monthly_plan_price(
             size = values.get("size")
             # Exact API names only; Terraform never normalizes case, and other types are not modeled.
             if volume_type not in ("gp2", "gp3"):
-                return None, None, None
-            # Outposts storage and volume initialization rate are charged differently or extra.
-            if any(_is_set(values.get(field)) for field in ("outpost_arn", "volume_initialization_rate")):
-                return None, None, None
-            zone = values.get("availability_zone")
-            if zone not in (None, "") and not (
-                isinstance(zone, str) and re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d[a-z]", zone)
-            ):
-                # Local Zone and Wavelength Zone volumes use a different price list location.
                 return None, None, None
             if (
                 isinstance(size, bool) or not isinstance(size, (int, float))
@@ -201,11 +202,6 @@ def _monthly_plan_price(
         quote_method = getattr(pricing, "load_balancer_hourly_quote", None)
         if lb_type not in ("application", "network") or not callable(quote_method):
             return None, None, None
-        if any(
-            _is_set(values.get(field))
-            for field in ("customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools")
-        ):
-            return None, None, None
         quote = quote_method(lb_type, region)
         return (
             round(quote.amount * 730, 2) if quote and quote.currency == "USD" else None,
@@ -214,11 +210,6 @@ def _monthly_plan_price(
         )
 
     if resource_type == "aws_eip":
-        # BYOIP addresses and IPAM pool allocations are not modeled; domain "standard" is retired EC2-Classic.
-        if any(_is_set(values.get(field)) for field in ("address", "ipam_pool_id", "network_border_group")):
-            return None, None, None
-        if values.get("domain") not in (None, "", "vpc"):
-            return None, None, None
         if values.get("customer_owned_ipv4_pool"):
             return 0.0, None, 730
         public_pool = values.get("public_ipv4_pool")
@@ -275,6 +266,15 @@ def _record_plan_pricing(
         for quote in (before_quote, after_quote)
         if quote is not None and quote.catalog_publication_date
     }
+    if finding.resource_type == "aws_instance" and (
+        before_price is not None or after_price is not None
+    ) and getattr(pricing, "assumed_operating_system", "linux") is not None:
+        finding.meta["applied_assumptions"] = [{
+            "id": "operating_system",
+            "value": getattr(pricing, "assumed_operating_system", "linux"),
+            "source": getattr(pricing, "assumed_operating_system_source", "default"),
+            "effect": OPERATING_SYSTEM_EFFECT,
+        }]
     if finding.resource_type in EXCLUDED_COMPONENTS:
         # Components that are not part of the price above, never zero.
         finding.meta["excluded_components"] = EXCLUDED_COMPONENTS[finding.resource_type]
@@ -424,7 +424,6 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "size": f.meta.get("before_size_gib"),
                             "iops": f.meta.get("before_iops"),
                             "throughput": f.meta.get("before_throughput"),
-                            **(f.meta.get("before_blockers") or {}),
                         }
                     )
                 if after_values is not None:
@@ -434,7 +433,6 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "size": f.meta.get("after_size_gib"),
                             "iops": f.meta.get("after_iops"),
                             "throughput": f.meta.get("after_throughput"),
-                            **(f.meta.get("after_blockers") or {}),
                         }
                     )
             elif f.resource_type == "aws_nat_gateway":
@@ -443,10 +441,8 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
             elif f.resource_type == "aws_lb":
                 if before_values is not None:
                     before_values["load_balancer_type"] = f.meta.get("before_lb_type")
-                    before_values.update(f.meta.get("before_blockers") or {})
                 if after_values is not None:
                     after_values["load_balancer_type"] = f.meta.get("after_lb_type")
-                    after_values.update(f.meta.get("after_blockers") or {})
             elif f.resource_type == "aws_elasticache_replication_group":
                 if before_values is not None:
                     before_values.update(
@@ -482,8 +478,10 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
             elif f.resource_type == "aws_opensearch_domain":
                 if before_values is not None:
                     before_values["cluster_config"] = f.meta["before_opensearch_config"]
+                    before_values["node_roles"] = f.meta.get("before_opensearch_roles")
                 if after_values is not None:
                     after_values["cluster_config"] = f.meta["after_opensearch_config"]
+                    after_values["node_roles"] = f.meta.get("after_opensearch_roles")
             elif f.resource_type == "aws_ecs_task_definition":
                 if before_values is not None:
                     before_values.update(
@@ -511,7 +509,6 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "customer_owned_ipv4_pool": f.meta.get(
                                 "before_customer_owned_ipv4_pool"
                             ),
-                            **(f.meta.get("before_blockers") or {}),
                         }
                     )
                 if after_values is not None:
@@ -523,7 +520,6 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                             "customer_owned_ipv4_pool": f.meta.get(
                                 "after_customer_owned_ipv4_pool"
                             ),
-                            **(f.meta.get("after_blockers") or {}),
                         }
                     )
                 if after_values is not None:
@@ -535,6 +531,12 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                         }
                     )
 
+            # Price-affecting arguments the plan scanner recorded for this resource type; the guard
+            # table decides whether they make the price unknown.
+            if before_values is not None:
+                before_values.update(f.meta.get("before_blockers") or {})
+            if after_values is not None:
+                after_values.update(f.meta.get("after_blockers") or {})
             before_region = f.meta.get("before_region") or region
             after_region = f.meta.get("after_region") or region
             # A configured but unknown resource region cannot be priced in the default region.

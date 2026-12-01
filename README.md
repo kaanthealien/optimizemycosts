@@ -619,15 +619,26 @@ by the caller and is not inferred from the schema JSON; pass `--lock-file
 lists every AWS resource in that schema, separately reports static and plan
 support, and labels models partial, catalog-only, declared no-direct-charge
 without independent verification, or unsupported. `aws_nat_gateway`, `aws_eip`,
-`aws_ebs_volume` and `aws_lb` (ALB/NLB hourly) can be `verified`: every validation gate must pass at report
+`aws_ebs_volume`, `aws_lb` (ALB/NLB hourly), `aws_instance`, `aws_db_instance` (MySQL, PostgreSQL and
+MariaDB), `aws_elasticache_replication_group`, `aws_redshift_cluster` and `aws_opensearch_domain` can be
+`verified`: every validation gate must pass at report
 time (cited AWS documentation, no unreviewed provider-schema attribute, catalog
 price and SKU matching an independent reference from raw AWS offer files, and the
 reviewed provider version). Verified does not mean a complete bill: usage-based
 and external components such as NAT data processing and EBS snapshots stay listed
 as excluded and are never zero, and unsupported configurations (regional or
 private NAT, BYOIP/IPAM addresses, gp3 above the included baseline, other volume
-types, Outposts) stay unknown. A new provider attribute or a stale price
-reference removes the label until reviewed. Built-in specs are separately marked
+types, Outposts, Spot or dedicated EC2, other RDS engines, warm OpenSearch nodes) stay unknown. For the
+instance-style models the reference is a full table of every row (EC2, RDS, ElastiCache, Redshift,
+OpenSearch) derived from the raw offer files, compared with the catalog in both directions and with what the
+product actually selects for each key. A new provider attribute or a stale price
+reference removes the label until reviewed.
+
+The AMI does not reveal the operating system, so EC2 is priced as Linux under an explicit assumption: every
+report (terminal, JSON, Markdown, PR comment, SARIF properties) lists it with its source and the number of
+resources it affects. `--assume-os linux` states it explicitly; `--assume-os none` leaves EC2 instances unknown.
+Documented provider defaults (for example RDS `multi_az` or ElastiCache `engine`) apply only when the
+configuration provably omits the argument. Built-in specs are separately marked
 opt-in or disabled.
 Coverage rows also report a conservative cost classification, evidence links
 and known component coverage for the initial priority resources. Resources with

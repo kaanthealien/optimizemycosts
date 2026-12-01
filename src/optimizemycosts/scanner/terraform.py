@@ -27,6 +27,8 @@ from optimizemycosts.config import (
 )
 from optimizemycosts.models import Category, Currency, Finding, Severity
 from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
+from optimizemycosts.pricing.price_guards import GUARDS, guard_attributes
+from optimizemycosts.pricing.provider_defaults import apply_defaults
 
 
 def _unquote(value: Any) -> Any:
@@ -820,7 +822,11 @@ class TerraformPlanScanner:
                         unknown_cluster is True
                         or isinstance(unknown_cluster, dict) and any(
                             unknown_cluster.get(key) is not None and unknown_cluster.get(key) is not False
-                            for key in ("instance_type", "instance_count")
+                            for key in (
+                                "instance_type", "instance_count", "dedicated_master_enabled",
+                                "dedicated_master_type", "dedicated_master_count", "warm_enabled",
+                                "warm_type", "warm_count",
+                            )
                         )
                         or unknown_cluster is not None and not isinstance(unknown_cluster, (bool, dict))
                     )
@@ -970,66 +976,27 @@ class TerraformPlanScanner:
                     resource_region = region_override["after"]
                 elif after is None and "before" in region_override:
                     resource_region = region_override["before"]
-                if resource_type == "aws_eip" and after is not None and expressions is not None:
-                    # The default AWS-owned pool applies only when the configuration provably omits
-                    # both pool arguments; a missing configuration record is never treated as "omitted".
-                    pool_values_missing = not after.get("public_ipv4_pool") and not after.get(
-                        "customer_owned_ipv4_pool"
-                    )
-                    pool_not_configured = not any(
-                        key in expressions for key in ("public_ipv4_pool", "customer_owned_ipv4_pool")
-                    )
-                    if pool_values_missing and pool_not_configured:
-                        after = dict(after)
-                        after["public_ipv4_pool"] = "amazon"
-
-                masked_fields = {
-                    "aws_nat_gateway": ("connectivity_type", "availability_mode"),
-                    "aws_ebs_volume": ("type", "volume_type", "size", "iops", "throughput"),
-                }.get(resource_type)
-                if masked_fields:
-                    for side in ("before", "after"):
-                        values = before if side == "before" else after
-                        if values is None:
-                            continue
-                        safe_values = dict(values)
-                        for field in masked_fields:
-                            if any(
-                                change_data.get(f"{side}_{mask}") is True
-                                or (
-                                    isinstance(change_data.get(f"{side}_{mask}"), dict)
-                                    and _ecs_has_unknown(change_data[f"{side}_{mask}"].get(field))
-                                )
-                                for mask in ("unknown", "sensitive")
-                            ):
-                                safe_values[field] = None
-                        if side == "before":
-                            before = safe_values
-                        else:
-                            after = safe_values
-
-                if resource_type == "aws_eip":
-                    # Terraform reports an unset computed pool as unknown too, so an unknown or sensitive
-                    # value only makes the price unknown when the argument is actually configured.
-                    for side in ("before", "after"):
-                        values = before if side == "before" else after
-                        if values is None:
-                            continue
-                        safe_values = dict(values)
-                        for field in ("public_ipv4_pool", "customer_owned_ipv4_pool"):
-                            if _mask_state(change_data, side, field) and (
-                                expressions is None or field in expressions
-                            ):
-                                safe_values[field] = None
-                        if side == "before":
-                            before = safe_values
-                        else:
-                            after = safe_values
-
+                configured = frozenset(expressions) if expressions is not None else None
+                # 1. Priced arguments that are unknown or sensitive are never used (or leaked).
+                for side in ("before", "after"):
+                    values = before if side == "before" else after
+                    if values is None:
+                        continue
+                    safe_values = dict(values)
+                    for field in _PRICED_ARGUMENTS.get(resource_type, ()):
+                        if _mask_state(change_data, side, field):
+                            safe_values[field] = None
+                    if side == "before":
+                        before = safe_values
+                    else:
+                        after = safe_values
+                # 2. Documented provider defaults, only where the configuration provably omits the argument.
+                if after is not None:
+                    after = apply_defaults(resource_type, after, configured)
+                # 3. Unmodeled price drivers that are set, unknown or sensitive make the price unknown.
+                #    An unset computed argument is also unknown in a plan, so unknown only blocks when
+                #    the argument is configured (or the configuration is unavailable).
                 if resource_type in _PRICE_BLOCKERS:
-                    # An unmodeled price-affecting attribute that is set, unknown or sensitive blocks pricing.
-                    # An unset computed attribute is also reported unknown by Terraform, so an unknown
-                    # value only blocks when the attribute is configured (or configuration is unavailable).
                     for side in ("before", "after"):
                         values = before if side == "before" else after
                         if values is None:
@@ -1037,37 +1004,13 @@ class TerraformPlanScanner:
                         safe_values = dict(values)
                         for field in _PRICE_BLOCKERS[resource_type]:
                             if _mask_state(change_data, side, field) and (
-                                expressions is None or field in expressions
+                                configured is None or field in configured
                             ):
                                 safe_values[field] = _UNKNOWN_VALUE
                         if side == "before":
                             before = safe_values
                         else:
                             after = safe_values
-
-                if resource_type == "aws_lb" and after is not None and expressions is not None:
-                    # Provider default (documented): load_balancer_type = application.
-                    if after.get("load_balancer_type") is None and "load_balancer_type" not in expressions:
-                        after = {**after, "load_balancer_type": "application"}
-
-                if resource_type == "aws_nat_gateway" and after is not None and expressions is not None:
-                    # Provider defaults (documented): availability_mode = zonal, connectivity_type = public.
-                    # A regional-only argument means the defaults cannot be assumed.
-                    regional_hint = any(key in expressions for key in ("vpc_id", "availability_zone_address"))
-                    after = dict(after)
-                    if after.get("availability_mode") is None and "availability_mode" not in expressions and not regional_hint:
-                        after["availability_mode"] = "zonal"
-                    if after.get("connectivity_type") is None and "connectivity_type" not in expressions:
-                        after["connectivity_type"] = "public"
-
-                if resource_type == "aws_ebs_volume" and after is not None and expressions is not None:
-                    # gp3 includes 3,000 IOPS and 125 MiB/s. An omitted argument means the baseline.
-                    if after.get("type") == "gp3":
-                        after = dict(after)
-                        for field, baseline in (("iops", 3000), ("throughput", 125)):
-                            if after.get(field) is None and field not in expressions:
-                                after[field] = baseline
-
                 if after is not None:
                     for finding in self.terraform_scanner._scan_resource(
                         resource_type, address, after, plan_location
@@ -1480,12 +1423,15 @@ class TerraformPlanScanner:
         elif resource_type == "aws_opensearch_domain":
             before_type, before_size = _opensearch_data_nodes(before_values)
             after_type, after_size = _opensearch_data_nodes(after_values)
+            before_roles = _opensearch_node_roles(before_values)
+            after_roles = _opensearch_node_roles(after_values)
             engine_before = engine_after = None
             multi_az_before = multi_az_after = None
             before_iops = after_iops = None
             before_throughput = after_throughput = None
             changed = (
                 before_type != after_type or before_size != after_size
+                or before_roles != after_roles
                 or before_exists != after_exists
                 or after_values.get("_opensearch_pricing_unknown") is True
             )
@@ -1812,6 +1758,8 @@ class TerraformPlanScanner:
         elif resource_type == "aws_opensearch_domain":
             meta["before_opensearch_config"] = {"instance_type": before_type, "instance_count": before_size}
             meta["after_opensearch_config"] = {"instance_type": after_type, "instance_count": after_size}
+            meta["before_opensearch_roles"] = before_roles
+            meta["after_opensearch_roles"] = after_roles
         evidence = f"{address}; actions={','.join(actions)}; {details}"
         if resource_type == "aws_ebs_volume":
             cost_scope = "EBS storage component only"
@@ -1908,60 +1856,103 @@ def _known_bool(value: Any) -> bool | None:
     return None
 
 
+_SEARCH_TYPE = re.compile(r"[a-z0-9]+\.[a-z0-9]+\.search")
+
+
 def _opensearch_data_nodes(values: dict) -> tuple[str | None, int | None]:
     block = _scalar(values.get("cluster_config"))
     if not isinstance(block, dict):
         return None, None
     node_type = _scalar(block.get("instance_type"))
     count = _scalar(block.get("instance_count"))
-    if (
-        not isinstance(node_type, str)
-        or not re.fullmatch(r"[a-z0-9]+\.[a-z0-9]+\.search", node_type)
-        or type(count) is not int or count < 1
-    ):
+    if not isinstance(node_type, str) or not _SEARCH_TYPE.fullmatch(node_type) or _whole_number(count, 1) is None:
         return None, None
-    return node_type, count
+    return node_type, int(count)
+
+
+def _opensearch_node_roles(values: dict) -> list[tuple[str, int]] | None:
+    """(instance type, count) for every billed node role, or None when a role cannot be priced.
+
+    Data nodes and dedicated main nodes use the same instance price table. UltraWarm and coordinator
+    nodes are separate products, so a configured warm or coordinator role makes the whole domain
+    unknown rather than silently dropping those nodes.
+    """
+    block = _scalar(values.get("cluster_config"))
+    if not isinstance(block, dict):
+        return None
+    data_type, data_count = _opensearch_data_nodes(values)
+    if data_type is None or data_count is None:
+        return None
+    roles = [(data_type, data_count)]
+    master_enabled = _scalar(block.get("dedicated_master_enabled"))
+    if master_enabled is True:
+        master_type = _scalar(block.get("dedicated_master_type"))
+        master_count = _whole_number(_scalar(block.get("dedicated_master_count")), 1)
+        if not isinstance(master_type, str) or not _SEARCH_TYPE.fullmatch(master_type) or master_count is None:
+            return None
+        roles.append((master_type, master_count))
+    elif master_enabled not in (None, False):
+        return None
+    warm = _scalar(block.get("warm_enabled"))
+    if warm not in (None, False):
+        return None
+    coordinator = _scalar(block.get("node_options"))
+    if coordinator not in (None, [], {}) and coordinator != "":
+        return None
+    return roles
+
+
+def _whole_number(value: Any, minimum: int) -> int | None:
+    """A literal whole number at or above ``minimum``; booleans, floats with a fraction and strings are not."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != int(value) or int(value) < minimum:
+        return None
+    return int(value)
 
 
 def _redshift_node_count(values: dict) -> int | None:
+    """Compute nodes of a provisioned cluster, following the provider.
+
+    The provider sends multi-node only when ``number_of_nodes`` is above 1 and single-node otherwise
+    (``cluster_type`` is derived, not an input), so the node count alone decides the price. A
+    declared ``cluster_type`` that contradicts the count is unknown rather than guessed.
+    """
     if values.get("multi_az") is not False:
         return None
+    count = _whole_number(values.get("number_of_nodes"), 1)
+    if count is None:
+        return None
     cluster_type = values.get("cluster_type")
-    count = values.get("number_of_nodes")
-    if cluster_type == "single-node" and (count is None or type(count) is int and count == 1):
-        return 1
-    if cluster_type == "multi-node" and type(count) is int and count >= 2:
-        return count
-    return None
+    if cluster_type is not None and cluster_type != ("multi-node" if count > 1 else "single-node"):
+        return None
+    return count
 
 
 def _elasticache_node_count(values: dict) -> tuple[int | None, bool]:
-    cluster_mode = values.get("cluster_mode")
-    if isinstance(cluster_mode, dict):
-        cluster_blocks = [cluster_mode]
-    elif isinstance(cluster_mode, list):
-        cluster_blocks = [block for block in cluster_mode if isinstance(block, dict)]
-    else:
-        cluster_blocks = []
-    cluster_mode_enabled = bool(cluster_blocks) or values.get("cluster_mode_enabled") is True
+    """Nodes of a replication group and whether it is configured with node groups (cluster mode).
 
-    if cluster_mode_enabled:
-        block = cluster_blocks[0] if cluster_blocks else {}
-        try:
-            node_groups = int(block["num_node_groups"])
-            replicas_per_group = int(block["replicas_per_node_group"])
-        except (KeyError, TypeError, ValueError):
+    Cluster mode counts ``num_node_groups * (replicas_per_node_group + 1)``; otherwise the count is
+    ``num_cache_clusters``. When the arguments disagree, or per-shard ``node_group_configuration``
+    blocks make the count depend on them, the count is unknown. The pre-6.0 ``cluster_mode`` block
+    shape is still read so older plans keep working.
+    """
+    legacy = values.get("cluster_mode")
+    blocks = [legacy] if isinstance(legacy, dict) else [b for b in legacy if isinstance(b, dict)] if isinstance(legacy, list) else []
+    groups_raw = values.get("num_node_groups", blocks[0].get("num_node_groups") if blocks else None)
+    replicas_raw = values.get("replicas_per_node_group", blocks[0].get("replicas_per_node_group") if blocks else None)
+    groups_set = groups_raw is not None or bool(blocks) or values.get("cluster_mode_enabled") is True
+    if values.get("node_group_configuration"):
+        return None, True
+    clusters = _whole_number(values.get("num_cache_clusters", values.get("number_cache_clusters")), 1)
+    if groups_set:
+        groups, replicas = _whole_number(groups_raw, 1), _whole_number(replicas_raw, 0)
+        if groups is None or replicas is None:
             return None, True
-        if node_groups <= 0 or replicas_per_group < 0:
-            return None, True
-        return node_groups * (replicas_per_group + 1), True
-
-    raw_count = values.get("number_cache_clusters", values.get("num_cache_clusters"))
-    try:
-        node_count = int(raw_count)
-    except (TypeError, ValueError):
-        return None, False
-    return (node_count, False) if node_count > 0 else (None, False)
+        total = groups * (replicas + 1)
+        # A non-null cluster count that disagrees is stale or inconsistent state: do not guess.
+        return (total if clusters in (None, total) else None), True
+    return clusters, False
 
 
 def _ecs_cpu_units(raw_value: Any) -> int | None:
@@ -1993,14 +1984,32 @@ _UNKNOWN_VALUE = "__unknown__"
 _AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d+")
 # Attributes that can change a resource's price but are not modeled. A set or unknown value makes the
 # price unknown instead of being ignored.
-_PRICE_BLOCKERS = {
-    "aws_ebs_volume": ("outpost_arn", "volume_initialization_rate"),
-    "aws_eip": ("address", "ipam_pool_id", "domain", "network_border_group"),
-    # Reserved capacity is billed per capacity unit; IPAM and customer-owned pools change IP pricing.
-    "aws_lb": ("customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools"),
+# Arguments that decide the price. An unknown or sensitive value is masked so it can neither be
+# priced nor leak into a report.
+_PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
+    "aws_nat_gateway": ("connectivity_type", "availability_mode"),
+    "aws_ebs_volume": ("type", "volume_type", "size", "iops", "throughput"),
+    "aws_eip": ("public_ipv4_pool", "customer_owned_ipv4_pool"),
+    "aws_lb": ("load_balancer_type",),
+    "aws_instance": ("instance_type",),
+    "aws_db_instance": ("instance_class", "engine", "multi_az"),
+    "aws_elasticache_replication_group": (
+        "node_type", "engine", "num_cache_clusters", "num_node_groups", "replicas_per_node_group",
+    ),
+    "aws_redshift_cluster": ("node_type", "number_of_nodes", "cluster_type", "multi_az"),
 }
-# Known values are passed to the price check; an unknown value is not treated as a blocker.
-_PRICE_CONTEXT = {"aws_ebs_volume": ("availability_zone",)}
+# Derived from the shared guard table so the plan and static paths cannot drift apart. The
+# availability zone is a context value: a known zone is checked, an unknown zone is not a blocker
+# because it is computed from the subnet and is unknown in almost every new plan.
+_CONTEXT_ATTRIBUTES = frozenset({"availability_zone"})
+_PRICE_BLOCKERS = {
+    resource_type: tuple(a for a in guard_attributes(resource_type) if a not in _CONTEXT_ATTRIBUTES)
+    for resource_type in GUARDS
+}
+_PRICE_CONTEXT = {
+    resource_type: tuple(a for a in guard_attributes(resource_type) if a in _CONTEXT_ATTRIBUTES)
+    for resource_type in GUARDS
+}
 
 
 def _expressions_for(expressions_by_address: dict[str, dict], address: str) -> dict | None:
