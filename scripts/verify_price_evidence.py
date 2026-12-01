@@ -43,8 +43,10 @@ DEFAULT_REGIONS = (
 )
 OFFERS = (
     "AmazonEC2", "AmazonVPC", "AWSELB", "AmazonRDS", "AmazonElastiCache", "AmazonRedshift", "AmazonES",
+    "awskms", "AWSSecretsManager", "AmazonCloudWatch",
 )
 P = "{P}"  # region usage-type prefix placeholder
+R = "{R}"  # full region code prefix placeholder ("eu-central-1-")
 
 # component -> (offer, productFamily, regex the whole usagetype must match, expected unit)
 SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
@@ -59,10 +61,19 @@ SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
     "public_ipv4_in_use": ("AmazonVPC", None, rf"^{P}PublicIPv4:InUseAddress$", "Hrs"),
     "public_ipv4_idle": ("AmazonVPC", None, rf"^{P}PublicIPv4:IdleAddress$", "Hrs"),
     "alb_hours": ("AWSELB", "Load Balancer-Application", rf"^{P}LoadBalancerUsage$", "Hrs"),
+    "vpc_interface_endpoint_hours": ("AmazonVPC", "VpcEndpoint", rf"^{P}VpcEndpoint-Hours$", "Hrs"),
+    # KMS usage types carry the full region code ("eu-central-1-KMS-Keys") instead of the short prefix.
+    "kms_key_month": ("awskms", "Encryption Key", rf"^{R}KMS-Keys$", "Keys"),
+    "secretsmanager_secret_month": ("AWSSecretsManager", "Secret", rf"^{P}AWSSecretsManager-Secrets?$", "Secrets"),
+    "cloudwatch_alarm_standard_month": ("AmazonCloudWatch", "Alarm", rf"^{P}CW:AlarmMonitorUsage$", "Alarms"),
+    "cloudwatch_alarm_high_resolution_month": (
+        "AmazonCloudWatch", "Alarm", rf"^{P}CW:HighResAlarmMonitorUsage$", "Alarms",
+    ),
     "nlb_hours": ("AWSELB", "Load Balancer-Network", rf"^{P}LoadBalancerUsage$", "Hrs"),
 }
 # Extra attribute equality required next to the usage type; keeps Outposts and other locations out.
 EXTRA_ATTRIBUTES: dict[str, dict[str, str]] = {
+    "vpc_interface_endpoint_hours": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
     "alb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Application"},
     "nlb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
 }
@@ -111,12 +122,15 @@ TABLES: dict[str, dict] = {
 # Families kept while streaming products; everything else is skipped early.
 RELEVANT_FAMILIES = {
     "AmazonEC2": {"NAT Gateway", "Storage", "System Operation", "Provisioned Throughput", "Compute Instance"},
-    "AmazonVPC": {None},
+    "AmazonVPC": {None, "VpcEndpoint"},
     "AWSELB": {"Load Balancer-Application", "Load Balancer-Network"},
     "AmazonRDS": {"Database Instance"},
     "AmazonElastiCache": {"Cache Instance"},
     "AmazonRedshift": {"Compute Instance"},
     "AmazonES": {"Amazon OpenSearch Service Instance"},
+    "awskms": {"Encryption Key"},
+    "AWSSecretsManager": {"Secret"},
+    "AmazonCloudWatch": {"Alarm"},
 }
 _VPC_GROUPS = {"VPCPublicIPv4Address", "VPCIPv4ContiguousBlocks"}
 _GP2 = re.compile(r"^(?P<prefix>(?:[A-Z0-9]+-)?)EBS:VolumeUsage\.gp2$")
@@ -158,7 +172,7 @@ def _usage_regex(spec: dict, stem: str, instance_type: str, prefixes: tuple[str,
     return re.compile(rf"^{prefix}{re.escape(stem)}{suffix}$")
 
 
-def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None) -> dict:
+def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region: str = "") -> dict:
     """One streaming pass over products, one over terms. ``prefixes`` is None for the EC2 offer,
     where it is derived from the data and returned."""
     with path.open("rb") as stream:
@@ -175,7 +189,7 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None) -> dic
             attributes = product.get("attributes", {})
             if family not in families:
                 continue
-            if offer == "AmazonVPC" and attributes.get("group") not in _VPC_GROUPS:
+            if offer == "AmazonVPC" and family is None and attributes.get("group") not in _VPC_GROUPS:
                 continue
             if family == "Compute Instance" and not any(
                 _table_candidate(spec, attributes) for spec in table_specs.values()
@@ -196,7 +210,11 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None) -> dic
             raise RuntimeError(f"Cannot derive a unique region usage-type prefix: {sorted(found)}")
         prefixes = (found.pop(),)
     # The VPC offer of us-east-1 prefixes its usage types with USE1- although EC2 and ELB do not.
-    effective = prefixes + (("USE1-",) if offer == "AmazonVPC" and prefixes == ("",) else ())
+    # The VPC, CloudWatch and Secrets Manager offers may do the same; adding the alternative only widens
+    # the match for those offers.
+    effective = prefixes + (
+        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager"} and prefixes == ("",) else ()
+    )
     prefix_regex = "(?:" + "|".join(re.escape(p) for p in effective) + ")"
 
     chosen: dict[str, list[str]] = {}
@@ -204,7 +222,7 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None) -> dic
         if sel_offer != offer:
             continue
         extra = EXTRA_ATTRIBUTES.get(name, {})
-        regex = re.compile(pattern.replace(P, prefix_regex))
+        regex = re.compile(pattern.replace(P, prefix_regex).replace(R, re.escape(f"{region}-")))
         chosen[name] = [
             sku for sku, p in products.items()
             if p["family"] == family and regex.fullmatch(p["attributes"].get("usagetype", ""))
@@ -293,7 +311,7 @@ def verify_region(region: str, workdir: str) -> dict:
         target = Path(workdir) / f"{offer}-{region}.json"
         _download(f"{BASE}/{offer}/current/{region}/index.json", target)
         try:
-            scanned = _scan_offer(target, offer, prefixes)
+            scanned = _scan_offer(target, offer, prefixes, region)
         finally:
             target.unlink(missing_ok=True)
         if prefixes is None:

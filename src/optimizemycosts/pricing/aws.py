@@ -22,6 +22,7 @@ from typing import Optional
 import httpx
 
 from optimizemycosts.config import DEFAULT_REGION
+from optimizemycosts.pricing.catalog_builder import FIXED_FEE_PRODUCTS
 
 RDS_ENGINE_NAMES = {
     "mysql": "MySQL",
@@ -42,6 +43,8 @@ PUBLIC_CATALOG_CACHE_TTL = timedelta(hours=24)
 PUBLIC_CATALOG_MAX_BYTES = 30 * 1024 * 1024
 
 
+# Pseudo filter selecting a catalog kind directly; it is not a product attribute.
+_KIND_FIELD = "__kind"
 _ZONAL_NAT_HOURS = re.compile(r"(?:[A-Z0-9]+-)?NatGateway-Hours")
 
 
@@ -332,6 +335,18 @@ class AWSPricing:
                 {"Field": "groupDescription", "Value": f"LoadBalancer hourly usage by {label} Load Balancer"},
             ],
             units=("Hrs",),
+        )
+
+    def fixed_fee_quote(self, kind: str, region: Optional[str] = None) -> Optional[CatalogPrice]:
+        """The single catalog price of a fixed-fee product (see ``FIXED_FEE_PRODUCTS``), or None."""
+        product = FIXED_FEE_PRODUCTS.get(kind)
+        if product is None:
+            return None
+        service_code, _family, _usage, unit = product
+        return self._catalog_price(
+            service_code,
+            [{"Field": "regionCode", "Value": region or self.region}, {"Field": _KIND_FIELD, "Value": kind}],
+            units=(unit,),
         )
 
     def public_ipv4_hourly_quote(
@@ -712,6 +727,10 @@ class PublicCatalogPricing(AWSPricing):
             expected_kind = "public_ipv4"
         if service_code == "AmazonRDS":
             expected_kind = "rds_instance"
+        kind_filter = next((item["Value"] for item in filters if item["Field"] == _KIND_FIELD), None)
+        if kind_filter is not None:
+            fixed = FIXED_FEE_PRODUCTS.get(kind_filter)
+            expected_kind = kind_filter if fixed is not None and fixed[0] == service_code else None
         if expected_kind is None:
             return None
 
@@ -726,7 +745,7 @@ class PublicCatalogPricing(AWSPricing):
             if not isinstance(attributes, dict) or any(
                 attributes.get(item["Field"]) != item["Value"]
                 for item in filters
-                if item["Field"] not in {"productFamily"}
+                if item["Field"] not in {"productFamily", _KIND_FIELD}
             ):
                 continue
             usage_type = str(attributes.get("usagetype", ""))
