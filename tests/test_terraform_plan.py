@@ -2117,46 +2117,6 @@ def test_scan_plan_cli_emits_json_scope_and_checked_time_fields(tmp_path):
     assert payload["findings"][0]["estimated_monthly_change"] is None
 
 
-def test_scan_plan_cli_reports_price_api_failures_without_raw_error_details(tmp_path, monkeypatch):
-    plan_path = _write_plan(
-        tmp_path,
-        [
-            _change(
-                "aws_instance",
-                "aws_instance.api",
-                ["update"],
-                {"instance_type": "t3.small"},
-                {"instance_type": "t3.medium"},
-            )
-        ],
-    )
-
-    class BrokenPricing:
-        def __init__(self, region, profile):
-            self.region = region
-            self.pricing_checked_at = None
-            self.pricing_errors = {"AmazonEC2"}
-
-        @staticmethod
-        def available():
-            return True
-
-        @staticmethod
-        def on_demand_hourly_quote(instance_type, region):
-            return None
-
-    monkeypatch.setattr("optimizemycosts.cli.AWSPricing", BrokenPricing)
-    result = CliRunner().invoke(
-        app,
-        ["scan-plan", str(plan_path), "--pricing-source", "api", "--json"],
-    )
-
-    assert result.exit_code == 0, result.output
-    payload = json.loads(result.output)
-    assert "Some AWS Price List queries failed (AmazonEC2)" in payload["pricing_note"]
-    assert "Unknown prices remain unset" in payload["pricing_note"]
-
-
 def test_public_catalog_warning_reports_bundled_snapshot_fallback():
     pricing = PublicCatalogPricing(region="eu-central-1")
     pricing.pricing_errors.add("PublicCatalogBundledFallback")

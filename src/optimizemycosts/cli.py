@@ -1,9 +1,8 @@
 """Typer CLI — the user-facing entry point.
 
     optimizemycosts scan .          # local scan + report
-    optimizemycosts scan . --region eu-central-1 --profile prod
+    optimizemycosts scan . --region eu-central-1
     optimizemycosts scan . --json   # CI-friendly output
-    optimizemycosts llm             # interactive LLM token savings simulation
 """
 
 from __future__ import annotations
@@ -15,8 +14,6 @@ from typing import Literal, NoReturn, Optional
 
 import typer
 from rich.console import Console
-from rich.panel import Panel
-from rich.prompt import IntPrompt
 from rich.table import Table
 from rich.text import Text
 
@@ -35,13 +32,6 @@ from optimizemycosts.pricing.model_audit import audit_usage_models, compare_audi
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
 from optimizemycosts.pricing.usage import estimate_catalog_scenario, load_usage
-from optimizemycosts.pricing.llm import (
-    DEFAULT_INPUT_TOKENS,
-    DEFAULT_OUTPUT_TOKENS,
-    MODEL_PRICING,
-    REFERENCE_PRICE_CHECKED_AT,
-    estimate_llm_monthly_cost,
-)
 from optimizemycosts.report.terminal import (
     render_report,
     render_csv,
@@ -49,7 +39,6 @@ from optimizemycosts.report.terminal import (
     render_sarif,
 )
 from optimizemycosts.scanner import (
-    CodeScanner,
     DockerScanner,
     TerraformPlanScanner,
     TerraformScanner,
@@ -80,7 +69,6 @@ app.add_typer(catalog_app, name="catalog")
 ALL_SCANNERS = {
     "terraform": TerraformScanner,
     "docker": DockerScanner,
-    "code": CodeScanner,
 }
 
 
@@ -494,7 +482,7 @@ def estimate(
     if not path.is_dir():
         typer.secho(f"Directory not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
-    pricing = _create_pricing(pricing_source, region, None, offline, catalog_url, assume_os)
+    pricing = _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
     if pricing is None:
         raise RuntimeError("Pricing source selection returned no provider.")
     if not pricing.available():
@@ -627,28 +615,24 @@ def _display_plan_path(path: Path) -> str:
 
 
 def _create_pricing(
-    source: Literal["api", "public", "aws-regional", "distributed", "none"],
+    source: Literal["public", "aws-regional", "distributed", "none"],
     region: str,
-    profile: Optional[str],
     offline: bool = False,
     catalog_url: Optional[str] = None,
     assume_os: Optional[str] = None,
 ) -> AWSPricing | PublicCatalogPricing | None:
-    pricing = _build_pricing(source, region, profile, offline, catalog_url)
+    pricing = _build_pricing(source, region, offline, catalog_url)
     if pricing is not None and assume_os is not None:
         pricing.assume_operating_system(None if assume_os == "none" else assume_os)
     return pricing
 
 
 def _build_pricing(
-    source: Literal["api", "public", "aws-regional", "distributed", "none"],
+    source: Literal["public", "aws-regional", "distributed", "none"],
     region: str,
-    profile: Optional[str],
     offline: bool,
     catalog_url: Optional[str],
 ) -> AWSPricing | PublicCatalogPricing | None:
-    if source == "api":
-        return AWSPricing(region=region, profile=profile)
     if source == "public":
         return PublicCatalogPricing(region=region, offline=offline)
     if source == "aws-regional":
@@ -727,7 +711,6 @@ def main(
 def scan(
     path: Path = typer.Argument(Path("."), help="Project directory to scan."),
     region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="AWS region for pricing."),
-    profile: Optional[str] = typer.Option(None, "--profile", "-p", help="AWS profile for live pricing."),
     scanners: Optional[str] = typer.Option(
         None,
         "--scanners",
@@ -736,7 +719,7 @@ def scan(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of a rich report."),
     skip_pricing: bool = typer.Option(False, "--skip-pricing", help="Alias for --pricing-source none."),
-    pricing_source: Literal["api", "public", "aws-regional", "distributed", "none"] = typer.Option(
+    pricing_source: Literal["public", "aws-regional", "distributed", "none"] = typer.Option(
         "public",
         "--pricing-source",
         help="Price source: AWS API, bundled catalog, AWS regional offers, distributed shards, or none.",
@@ -770,11 +753,8 @@ def scan(
     if not path.exists():
         typer.secho(f"Path not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
-    if offline and pricing_source == "api" and not skip_pricing:
-        typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
-        raise typer.Exit(code=2)
     distributed_pricing = (
-        _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
+        _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
         if pricing_source == "distributed" and not skip_pricing else None
     )
 
@@ -803,7 +783,7 @@ def scan(
         or (f.category == Category.NETWORKING and f.resource_type == "aws_nat_gateway")
         for f in findings
     ):
-        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
+        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         pricing_used = enrich_findings(findings, aws_pricing)
@@ -880,10 +860,9 @@ def scan_plan(
         help="Local plan JSON files or directories containing per-unit plan JSON files.",
     ),
     region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="AWS region for pricing."),
-    profile: Optional[str] = typer.Option(None, "--profile", "-p", help="AWS profile for live pricing."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of a rich report."),
     skip_pricing: bool = typer.Option(False, "--skip-pricing", help="Alias for --pricing-source none."),
-    pricing_source: Literal["api", "public", "aws-regional", "distributed", "none"] = typer.Option(
+    pricing_source: Literal["public", "aws-regional", "distributed", "none"] = typer.Option(
         "public",
         "--pricing-source",
         help="Price source: AWS API, bundled catalog, AWS regional offers, distributed shards, or none.",
@@ -920,16 +899,13 @@ def scan_plan(
     ),
 ) -> None:
     """Review local Terraform/Terragrunt plan JSON files without creating plans."""
-    if offline and pricing_source == "api" and not skip_pricing:
-        typer.secho("--offline cannot be used with --pricing-source api.", fg="red", err=True)
-        raise typer.Exit(code=2)
     if (specs_file is not None or specs_dir is not None) and (
         skip_pricing or pricing_source not in {"aws-regional", "distributed"}
     ):
         typer.secho("--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.", fg="red", err=True)
         raise typer.Exit(code=2)
     plan_pricing = (
-        _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
+        _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
         if not skip_pricing and (pricing_source == "distributed" or specs_file is not None or specs_dir is not None) else None
     )
     scanner = TerraformPlanScanner(region=region)
@@ -980,7 +956,7 @@ def scan_plan(
         )
         for f in findings
     ):
-        aws_pricing = plan_pricing or _create_pricing(pricing_source, region, profile, offline, catalog_url, assume_os)
+        aws_pricing = plan_pricing or _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         if aws_pricing.available():
@@ -1055,96 +1031,3 @@ def scan_plan(
         )
         if monthly_increase >= fail_on_cost_increase:
             raise typer.Exit(code=1)
-
-
-@app.command()
-def llm(
-    model: str = typer.Option("gpt-4o", "--model", "-m", help="LLM model in use."),
-    daily: Optional[int] = typer.Option(
-        None, "--daily", "-d", help="Estimated daily requests (skip the prompt)."
-    ),
-    input_tokens: int = typer.Option(DEFAULT_INPUT_TOKENS, "--input-tokens", help="Avg input tokens/request."),
-    output_tokens: int = typer.Option(DEFAULT_OUTPUT_TOKENS, "--output-tokens", help="Avg output tokens/request."),
-) -> None:
-    """Simulate monthly LLM API cost vs. a local quantized model."""
-    if model.lower() not in MODEL_PRICING:
-        pricing_url = _official_model_pricing_url(model)
-        guidance = (
-            f" Check official pricing: {pricing_url}"
-            if pricing_url
-            else " Check the model provider's official pricing page."
-        )
-        typer.secho(
-            f"Unknown model '{model}'. No estimate was produced.{guidance} "
-            f"Known models: {', '.join(sorted(MODEL_PRICING))}",
-            fg="red",
-            err=True,
-        )
-        raise typer.Exit(code=2)
-
-    if (daily is not None and daily < 0) or input_tokens < 0 or output_tokens < 0:
-        typer.secho(
-            "Daily requests and token counts must be non-negative.",
-            fg="red",
-            err=True,
-        )
-        raise typer.Exit(code=2)
-
-    if daily is None:
-        daily = IntPrompt.ask(
-            "[cyan]Estimated daily requests[/cyan]",
-            default=100,
-            console=console,
-        )
-        if daily < 0:
-            typer.secho(
-                "Daily requests must be non-negative.",
-                fg="red",
-                err=True,
-            )
-            raise typer.Exit(code=2)
-
-    est = estimate_llm_monthly_cost(model, daily, input_tokens, output_tokens)
-    if est is None:
-        typer.secho("Could not estimate cost for this model.", fg="red", err=True)
-        raise typer.Exit(code=2)
-
-    table = Table(title=f"LLM Cost Simulation — {est.model}", title_style="bold")
-    table.add_column("Scenario")
-    table.add_column("Monthly Cost", justify="right")
-    table.add_column("Note")
-    table.add_row(
-        f"Estimated API cost ({est.model})",
-        f"${est.monthly_api_cost:,.2f}",
-        "Based on bundled reference prices",
-    )
-    table.add_row(
-        "Local model API cost",
-        f"${est.local_monthly_cost:,.2f}",
-        "Hardware, energy, and operations excluded",
-    )
-    if est.alternative_model and est.alternative_monthly_cost is not None:
-        table.add_row(
-            f"Cheaper API ({est.alternative_model})",
-            f"${est.alternative_monthly_cost:,.2f}",
-            "Hosted API; review data handling and processing location",
-        )
-    table.add_row(
-        "[green]Estimated API cost difference[/green]",
-        f"[bold green]${est.monthly_savings:,.2f}[/bold green]",
-        "Local infrastructure cost is not deducted",
-    )
-    console.print(table)
-    console.print(
-        "[dim]Estimate uses request/token values and bundled reference prices. "
-        f"Reference prices checked at: {REFERENCE_PRICE_CHECKED_AT.isoformat()}. "
-        "Prices may change; local hardware and operations are excluded.[/dim]"
-    )
-    console.print(
-        Panel(
-            "A quantized local model (Phi-4-mini / Llama 4-bit GGUF) can keep prompts "
-            "on local infrastructure. Privacy and compliance obligations depend on "
-            "data, provider settings, and deployment; this estimate does not assess them.",
-            border_style="green",
-        )
-    )
