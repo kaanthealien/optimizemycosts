@@ -26,7 +26,7 @@ from optimizemycosts.config import (
     SUBOPTIMAL_EBS_TYPES,
 )
 from optimizemycosts.models import Category, Currency, Finding, Severity
-from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
+from optimizemycosts.pricing.no_direct_charge import FAMILY_NO_DIRECT_CHARGE_RESOURCES, is_iam_no_direct_charge
 from optimizemycosts.pricing.price_guards import GUARDS, guard_attributes
 from optimizemycosts.pricing.provider_defaults import apply_defaults
 
@@ -523,6 +523,7 @@ class TerraformPlanScanner:
             "https://aws.amazon.com/vpc/faqs/",
         ),
     }
+    NO_DIRECT_CHARGE_RESOURCES = {**FAMILY_NO_DIRECT_CHARGE_RESOURCES, **NO_DIRECT_CHARGE_RESOURCES}
     IAM_DOCUMENTATION_URL = "https://aws.amazon.com/iam/faqs/"
     CLOUDWATCH_PRICING_URL = "https://aws.amazon.com/cloudwatch/pricing/"
 
