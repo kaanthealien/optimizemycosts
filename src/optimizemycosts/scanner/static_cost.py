@@ -19,6 +19,7 @@ from optimizemycosts.pricing.service_availability import ATHENA_PYSPARK_V3_REGIO
 from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS, MODELS
 from optimizemycosts.pricing.price_guards import guard_violation
 from optimizemycosts.pricing.provider_defaults import apply_defaults
+from optimizemycosts.pricing.usage_based import usage_reason
 from optimizemycosts.pricing.no_direct_charge import CONDITIONAL_NO_DIRECT_CHARGE, is_iam_no_direct_charge
 from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT, static_completeness
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
@@ -429,7 +430,7 @@ def estimate_root_module(
                 "region_source": region_source,
                 "status": "unknown",
                 "monthly_usd": None,
-                "reason": "Resource type is not supported by static estimation.",
+                "reason": usage_reason(resource_type) or "Resource type is not supported by static estimation.",
                 "catalog_pricing": None,
             }
             count = _scalar(attributes.get("count", 1))
