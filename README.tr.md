@@ -617,8 +617,8 @@ ile kilit dosyasından okunabilir (rapor `provider_version_source` alanını
 kaydeder). Şemadaki her
 AWS kaynağının statik ve plan desteğini ayrı gösterir; modelleri kısmi, yalnızca
 katalog modeli, bağımsız doğrulaması olmayan doğrudan ücretsiz sınıflandırma
-veya desteklenmeyen olarak etiketler. `aws_nat_gateway`, `aws_eip` ve
-`aws_ebs_volume` `verified` olabilir; bunun için rapor anında tüm doğrulama
+veya desteklenmeyen olarak etiketler. `aws_nat_gateway`, `aws_eip`,
+`aws_ebs_volume` ve `aws_lb` (ALB/NLB saatlik) `verified` olabilir; bunun için rapor anında tüm doğrulama
 kapıları geçmelidir (alıntılanmış AWS dokümanı, gözden geçirilmemiş provider
 şeması özniteliği olmaması, katalog fiyatı ve SKU'sunun ham AWS offer
 dosyalarından türetilen bağımsız referansla eşleşmesi ve incelenen provider

@@ -32,7 +32,7 @@ def full_attributes(name):
 
 
 def test_registry_entries_are_complete_and_their_tests_exist():
-    assert set(MODELS) == {"aws_nat_gateway", "aws_eip", "aws_ebs_volume"}
+    assert set(MODELS) == {"aws_nat_gateway", "aws_eip", "aws_ebs_volume", "aws_lb"}
     for name, spec in MODELS.items():
         assert spec.documents and all(
             d["source"].startswith("https://") and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d["checked_at"]) and d["claim"]
@@ -60,7 +60,7 @@ def test_price_evidence_covers_every_bundled_region_with_unique_references():
         found = {name: entry for offer in offers for name, entry in offer["components"].items()}
         for name in needed:
             assert found[name]["unique"] and len(found[name]["candidates"]) == 1, (region, name)
-            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+)",
+            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+|LoadBalancerUsage)",
                                 found[name]["candidates"][0]["usage_type"]), (region, name)
 
 
@@ -203,7 +203,7 @@ def test_coverage_marks_only_fully_reviewed_models_verified(tmp_path):
     specs = ROOT / "specs"
     report = resource_model_coverage(schema, specs, REVIEWED_PROVIDER_VERSION, pricing=EvidencePricing(offline=True))
     rows = {row["resource_type"]: row for row in report["resources"]}
-    assert report["counts"]["verified"] == 3
+    assert report["counts"]["verified"] == len(MODELS)
     assert {n for n, r in rows.items() if r["status"] == "verified"} == set(MODELS)
     assert rows["aws_instance"]["status"] == "partial_model" and "validation" not in rows["aws_instance"]
     assert rows["aws_ebs_volume"]["model_evidence"] == "verified"
@@ -213,7 +213,7 @@ def test_coverage_marks_only_fully_reviewed_models_verified(tmp_path):
     write_schema(schema, resources)
     drifted = resource_model_coverage(schema, specs, REVIEWED_PROVIDER_VERSION, pricing=EvidencePricing(offline=True))
     rows = {row["resource_type"]: row for row in drifted["resources"]}
-    assert drifted["counts"]["verified"] == 2
+    assert drifted["counts"]["verified"] == len(MODELS) - 1
     assert rows["aws_ebs_volume"]["status"] == "partial_model"
     assert rows["aws_ebs_volume"]["validation"]["gates"]["attribute_review"]["unreviewed_attributes"] == ["new_arg"]
 

@@ -30,6 +30,12 @@ DOC_EBS_VOLUME = (
     "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
     "website/docs/r/ebs_volume.html.markdown"
 )
+PRICING_ELB = "https://aws.amazon.com/elasticloadbalancing/pricing/"
+BLOG_IPV4 = "https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/"
+DOC_LB = (
+    "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
+    "website/docs/r/lb.html.markdown"
+)
 DOC_EIP = (
     "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
     "website/docs/r/eip.html.markdown"
@@ -176,6 +182,50 @@ MODELS: dict[str, ModelSpec] = {
             "Local Zone and Wavelength Zone placement is detected only when availability_zone is a literal.",
         ),
     ),
+    "aws_lb": ModelSpec(
+        resource_type="aws_lb",
+        components=(
+            Component("application_or_network_load_balancer_hours", "priced", "730 hours per month"),
+            Component("lcu_nlcu_capacity_units", "usage", "billed per capacity unit; traffic is unknown"),
+            Component("public_ipv4_addresses", "usage", "billed per address; the node count varies with scale"),
+            Component("data_transfer", "external", "standard EC2 data transfer, including cross-zone traffic"),
+            Component("access_log_storage", "external", "log delivery storage is charged on the destination"),
+            Component("gateway_load_balancer", "unmodeled-configuration", "different pricing; unknown"),
+            Component("reserved_capacity", "unmodeled-configuration", "minimum_load_balancer_capacity -> unknown"),
+            Component("outposts_and_ipam_addresses", "unmodeled-configuration", "customer-owned or IPAM pool -> unknown"),
+        ),
+        priced_attributes=frozenset({"load_balancer_type"}),
+        guard_attributes=frozenset({"customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools"}),
+        neutral_attributes=frozenset({
+            "access_logs", "arn", "arn_suffix", "client_keep_alive", "connection_logs",
+            "desync_mitigation_mode", "dns_name", "dns_record_client_routing_policy",
+            "drop_invalid_header_fields", "enable_cross_zone_load_balancing", "enable_deletion_protection",
+            "enable_http2", "enable_prefix_for_ipv6_source_nat", "enable_tls_version_and_cipher_suite_headers",
+            "enable_waf_fail_open", "enable_xff_client_port", "enable_zonal_shift",
+            "enforce_security_group_inbound_rules_on_private_link_traffic", "health_check_logs", "id",
+            "idle_timeout", "internal", "ip_address_type", "name", "name_prefix", "preserve_host_header",
+            "region", "secondary_ips_auto_assigned_per_subnet", "security_groups", "subnet_mapping",
+            "subnets", "tags", "tags_all", "timeouts", "vpc_id", "xff_header_processing_mode", "zone_id",
+        }),
+        evidence_components=("alb_hours", "nlb_hours"),
+        documents=(
+            _doc(PRICING_ELB, "An Application Load Balancer is charged per hour or partial hour plus "
+                 "load balancer capacity units used per minute."),
+            _doc(BLOG_IPV4, "Public IPv4 addresses are charged hourly whether or not attached to a service, "
+                 "including those of load balancers."),
+            _doc(DOC_LB, "load_balancer_type defaults to application; minimum_load_balancer_capacity, ipam_pools "
+                 "and customer_owned_ipv4_pool change the capacity or address configuration."),
+        ),
+        tests=(
+            "tests/test_load_balancer_model.py::test_lb_lifecycle_prices_the_hourly_component_only",
+            "tests/test_load_balancer_model.py::test_lb_default_type_requires_proof_it_was_omitted",
+            "tests/test_load_balancer_model.py::test_lb_unmodeled_price_drivers_are_unknown",
+            "tests/test_load_balancer_model.py::test_lb_static_estimate",
+        ),
+        limitations=(
+            "Capacity-unit usage and the public IPv4 addresses of load balancer nodes are not priced.",
+        ),
+    ),
 }
 
 EXCLUDED_COMPONENTS: dict[str, list[dict[str, str]]] = {
@@ -209,6 +259,8 @@ def price_evidence_mismatches(
         "ebs_gp2_storage": lambda region: pricing.ebs_storage_quote("gp2", region),
         "ebs_gp3_storage": lambda region: pricing.ebs_storage_quote("gp3", region),
         "public_ipv4_in_use": lambda region: pricing.public_ipv4_hourly_quote(region),
+        "alb_hours": lambda region: pricing.load_balancer_hourly_quote("application", region),
+        "nlb_hours": lambda region: pricing.load_balancer_hourly_quote("network", region),
     }
     for region in sorted(document["regions"]):
         for name in spec.evidence_components:

@@ -1045,6 +1045,11 @@ class TerraformPlanScanner:
                         else:
                             after = safe_values
 
+                if resource_type == "aws_lb" and after is not None and expressions is not None:
+                    # Provider default (documented): load_balancer_type = application.
+                    if after.get("load_balancer_type") is None and "load_balancer_type" not in expressions:
+                        after = {**after, "load_balancer_type": "application"}
+
                 if resource_type == "aws_nat_gateway" and after is not None and expressions is not None:
                     # Provider defaults (documented): availability_mode = zonal, connectivity_type = public.
                     # A regional-only argument means the defaults cannot be assumed.
@@ -1991,6 +1996,8 @@ _AWS_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d+")
 _PRICE_BLOCKERS = {
     "aws_ebs_volume": ("outpost_arn", "volume_initialization_rate"),
     "aws_eip": ("address", "ipam_pool_id", "domain", "network_border_group"),
+    # Reserved capacity is billed per capacity unit; IPAM and customer-owned pools change IP pricing.
+    "aws_lb": ("customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools"),
 }
 # Known values are passed to the price check; an unknown value is not treated as a blocker.
 _PRICE_CONTEXT = {"aws_ebs_volume": ("availability_zone",)}

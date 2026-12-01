@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T20:17:16Z",
+  "generated_at": "2026-12-01T20:41:57Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -136,6 +136,45 @@
         "offer": "AmazonVPC",
         "offer_version": "20261130182728",
         "publication_date": "2026-11-30T18:27:28Z"
+      },
+      {
+        "components": {
+          "alb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0243 per Application LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "98ZU8QNDMR4AS8FJ",
+                "unit": "Hrs",
+                "usage_type": "APN1-LoadBalancerUsage",
+                "usd": "0.0243000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "nlb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0243 per Network LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "F3FRDKGR8M9SKAQS",
+                "unit": "Hrs",
+                "usage_type": "APN1-LoadBalancerUsage",
+                "usd": "0.0243000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AWSELB",
+        "offer_version": "20261125185832",
+        "publication_date": "2026-11-25T18:58:32Z"
       }
     ],
     "ap-southeast-1": [
@@ -270,6 +309,45 @@
         "offer": "AmazonVPC",
         "offer_version": "20261130182728",
         "publication_date": "2026-11-30T18:27:28Z"
+      },
+      {
+        "components": {
+          "alb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0252 per Application LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "UXD3JNG6UAM79CW6",
+                "unit": "Hrs",
+                "usage_type": "APS1-LoadBalancerUsage",
+                "usd": "0.0252000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "nlb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0252 per Network LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "WUD77WXSFRU628UM",
+                "unit": "Hrs",
+                "usage_type": "APS1-LoadBalancerUsage",
+                "usd": "0.0252000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AWSELB",
+        "offer_version": "20261125185832",
+        "publication_date": "2026-11-25T18:58:32Z"
       }
     ],
     "eu-central-1": [
@@ -404,6 +482,45 @@
         "offer": "AmazonVPC",
         "offer_version": "20261130182728",
         "publication_date": "2026-11-30T18:27:28Z"
+      },
+      {
+        "components": {
+          "alb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.027 per Application LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "UZQQFKE5Z4MCF9D5",
+                "unit": "Hrs",
+                "usage_type": "EUC1-LoadBalancerUsage",
+                "usd": "0.0270000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "nlb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0270 per Network LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "86N8GXZDBHR7M87T",
+                "unit": "Hrs",
+                "usage_type": "EUC1-LoadBalancerUsage",
+                "usd": "0.0270000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AWSELB",
+        "offer_version": "20261125185832",
+        "publication_date": "2026-11-25T18:58:32Z"
       }
     ],
     "eu-west-1": [
@@ -540,6 +657,45 @@
         "offer": "AmazonVPC",
         "offer_version": "20261130182728",
         "publication_date": "2026-11-30T18:27:28Z"
+      },
+      {
+        "components": {
+          "alb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0252 per Application LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "T29JAP5UEZ7HXAM7",
+                "unit": "Hrs",
+                "usage_type": "EU-LoadBalancerUsage",
+                "usd": "0.0252000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "nlb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0252 per Network LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "ZEBJ6Q6SEUWPQG9R",
+                "unit": "Hrs",
+                "usage_type": "EU-LoadBalancerUsage",
+                "usd": "0.0252000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AWSELB",
+        "offer_version": "20261125185832",
+        "publication_date": "2026-11-25T18:58:32Z"
       }
     ],
     "us-east-1": [
@@ -676,6 +832,45 @@
         "offer": "AmazonVPC",
         "offer_version": "20261130182728",
         "publication_date": "2026-11-30T18:27:28Z"
+      },
+      {
+        "components": {
+          "alb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0225 per Application LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "37CUWUT8GSNQEPUV",
+                "unit": "Hrs",
+                "usage_type": "LoadBalancerUsage",
+                "usd": "0.0225000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "nlb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0225 per Network LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "YKBGGP5EBGDU9T5W",
+                "unit": "Hrs",
+                "usage_type": "LoadBalancerUsage",
+                "usd": "0.0225000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AWSELB",
+        "offer_version": "20261125185832",
+        "publication_date": "2026-11-25T18:58:32Z"
       }
     ],
     "us-west-2": [
@@ -812,52 +1007,111 @@
         "offer": "AmazonVPC",
         "offer_version": "20261130182728",
         "publication_date": "2026-11-30T18:27:28Z"
+      },
+      {
+        "components": {
+          "alb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0225 per Application LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "7AKU6NT3G9ZEJTB5",
+                "unit": "Hrs",
+                "usage_type": "USW2-LoadBalancerUsage",
+                "usd": "0.0225000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "nlb_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.0225 per Network LoadBalancer-hour (or partial hour)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "SCYRS8C539B49TTY",
+                "unit": "Hrs",
+                "usage_type": "USW2-LoadBalancerUsage",
+                "usd": "0.0225000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AWSELB",
+        "offer_version": "20261125185832",
+        "publication_date": "2026-11-25T18:58:32Z"
       }
     ]
   },
   "schema_version": 1,
   "selectors": {
+    "alb_hours": {
+      "attributes": {
+        "locationType": "AWS Region",
+        "operation": "LoadBalancing:Application"
+      },
+      "offer": "AWSELB",
+      "product_family": "Load Balancer-Application",
+      "unit": "Hrs",
+      "usage_type_regex": "^{P}LoadBalancerUsage$"
+    },
     "ebs_gp2_storage": {
       "offer": "AmazonEC2",
       "product_family": "Storage",
       "unit": "GB-Mo",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeUsage\\.gp2$"
+      "usage_type_regex": "^{P}EBS:VolumeUsage\\.gp2$"
     },
     "ebs_gp3_extra_iops": {
       "offer": "AmazonEC2",
       "product_family": "System Operation",
       "unit": "IOPS-Mo",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeP-IOPS\\.gp3$"
+      "usage_type_regex": "^{P}EBS:VolumeP-IOPS\\.gp3$"
     },
     "ebs_gp3_extra_throughput": {
       "offer": "AmazonEC2",
       "product_family": "Provisioned Throughput",
       "unit": "GiBps-mo",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeP-Throughput\\.gp3$"
+      "usage_type_regex": "^{P}EBS:VolumeP-Throughput\\.gp3$"
     },
     "ebs_gp3_storage": {
       "offer": "AmazonEC2",
       "product_family": "Storage",
       "unit": "GB-Mo",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?EBS:VolumeUsage\\.gp3$"
+      "usage_type_regex": "^{P}EBS:VolumeUsage\\.gp3$"
     },
     "nat_gateway_hours": {
       "offer": "AmazonEC2",
       "product_family": "NAT Gateway",
       "unit": "Hrs",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?NatGateway-Hours$"
+      "usage_type_regex": "^{P}NatGateway-Hours$"
+    },
+    "nlb_hours": {
+      "attributes": {
+        "locationType": "AWS Region",
+        "operation": "LoadBalancing:Network"
+      },
+      "offer": "AWSELB",
+      "product_family": "Load Balancer-Network",
+      "unit": "Hrs",
+      "usage_type_regex": "^{P}LoadBalancerUsage$"
     },
     "public_ipv4_idle": {
       "offer": "AmazonVPC",
       "product_family": null,
       "unit": "Hrs",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?PublicIPv4:IdleAddress$"
+      "usage_type_regex": "^{P}PublicIPv4:IdleAddress$"
     },
     "public_ipv4_in_use": {
       "offer": "AmazonVPC",
       "product_family": null,
       "unit": "Hrs",
-      "usage_type_regex": "^(?:[A-Z0-9]+-)?PublicIPv4:InUseAddress$"
+      "usage_type_regex": "^{P}PublicIPv4:InUseAddress$"
     }
   }
 }

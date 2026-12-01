@@ -14,6 +14,11 @@ from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
 from optimizemycosts.scanner.terraform import _opensearch_data_nodes, _redshift_node_count
 
 
+def _is_set(value: object) -> bool:
+    """True for a configured value; empty strings, empty blocks and None are unset."""
+    return value not in (None, "", [], {})
+
+
 def _monthly_plan_price(
     pricing: AWSPricing,
     resource_type: str,
@@ -145,7 +150,7 @@ def _monthly_plan_price(
             if volume_type not in ("gp2", "gp3"):
                 return None, None, None
             # Outposts storage and volume initialization rate are charged differently or extra.
-            if any(values.get(field) not in (None, "") for field in ("outpost_arn", "volume_initialization_rate")):
+            if any(_is_set(values.get(field)) for field in ("outpost_arn", "volume_initialization_rate")):
                 return None, None, None
             zone = values.get("availability_zone")
             if zone not in (None, "") and not (
@@ -196,6 +201,11 @@ def _monthly_plan_price(
         quote_method = getattr(pricing, "load_balancer_hourly_quote", None)
         if lb_type not in ("application", "network") or not callable(quote_method):
             return None, None, None
+        if any(
+            _is_set(values.get(field))
+            for field in ("customer_owned_ipv4_pool", "minimum_load_balancer_capacity", "ipam_pools")
+        ):
+            return None, None, None
         quote = quote_method(lb_type, region)
         return (
             round(quote.amount * 730, 2) if quote and quote.currency == "USD" else None,
@@ -205,10 +215,7 @@ def _monthly_plan_price(
 
     if resource_type == "aws_eip":
         # BYOIP addresses and IPAM pool allocations are not modeled; domain "standard" is retired EC2-Classic.
-        if any(
-            values.get(field) not in (None, "")
-            for field in ("address", "ipam_pool_id", "network_border_group")
-        ):
+        if any(_is_set(values.get(field)) for field in ("address", "ipam_pool_id", "network_border_group")):
             return None, None, None
         if values.get("domain") not in (None, "", "vpc"):
             return None, None, None
@@ -436,8 +443,10 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
             elif f.resource_type == "aws_lb":
                 if before_values is not None:
                     before_values["load_balancer_type"] = f.meta.get("before_lb_type")
+                    before_values.update(f.meta.get("before_blockers") or {})
                 if after_values is not None:
                     after_values["load_balancer_type"] = f.meta.get("after_lb_type")
+                    after_values.update(f.meta.get("after_blockers") or {})
             elif f.resource_type == "aws_elasticache_replication_group":
                 if before_values is not None:
                     before_values.update(
