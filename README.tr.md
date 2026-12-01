@@ -824,7 +824,8 @@ değil, parçanın indeksle tutarlılığını doğrular.
 İsteğe bağlı [OCI katalog yayın workflow'u](.github/workflows/publish-oci-catalog.yml)
 tüm yayınlanmış konumları hazırlar, ayrı GHCR paketine aday sürümü yükler,
 kök digest'i doğrular ve ancak sonra `latest` etiketini günceller. Üretim yayını
-GitHub'da henüz çalıştırılmamıştır. Haftalık zamanlama, repo değişkeni
+GitHub'da henüz çalıştırılmamıştır. Haftalık zamanlama salı 01.37 UTC
+(Türkiye saatiyle 04.37) olup repo değişkeni
 `OMC_CATALOG_PUBLISH_ENABLED` değeri `true` yapılmadıkça kapalıdır; elle
 tam yayın için `publish` onayı gerekir. Elle seçilen `verify` ise iki
 QuickSight bölgesini ayrı bir `-aws-catalog-smoke` paketine yükler, geri indirip
@@ -941,7 +942,8 @@ private depodaki dosyaya anonim erişilemez. Gerekirse
 veya paketli katalog için `--offline` kullanın.
 
 [Katalog workflow’u](./.github/workflows/update-aws-price-catalog.yml)
-desteklenen bölgesel fiyatları haftalık yeniler, kataloğu ve testleri doğrular,
+desteklenen bölgesel fiyatları pazartesi 23.17 UTC'de (Türkiye saatiyle salı
+02.17) yeniler, kataloğu ve testleri doğrular,
 ardından Docker yayın workflow’unu başlatır. Başlatılan derleme ayrı çalışır;
 yayın hataları için o çalışmanın sonucunu kontrol edin. Offline kullanımda yeni
 katalog için güncel imajın çekilmesi gerekir.
