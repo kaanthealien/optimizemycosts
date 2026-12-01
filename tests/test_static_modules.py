@@ -427,6 +427,53 @@ def test_static_nat_prices_only_known_public_zonal_gateways(tmp_path):
         assert rows[f"aws_nat_gateway.{name}"]["monthly_usd"] is None
 
 
+def test_static_ecs_fargate_service_uses_task_size_through_tostring_and_rejects_unknowns(tmp_path):
+    calls = []
+
+    class Pricing(FixturePricing):
+        def fargate_hourly_quote(self, cpu_units, memory_mib, architecture="X86_64", region=None):
+            calls.append((cpu_units, memory_mib, architecture, region))
+            return CatalogPrice(0.014195, "USD", "Hrs", "2026-11-01", "Fargate", "fargate-sku")
+
+    (tmp_path / "main.tf").write_text("""
+        variable "cpu" { default = 256 }
+        variable "memory" { default = 512 }
+        variable "tasks" { default = 2 }
+        resource "aws_ecs_task_definition" "app" {
+          family = "app"
+          cpu    = tostring(var.cpu)
+          memory = tostring(var.memory)
+          requires_compatibilities = ["FARGATE"]
+        }
+        resource "aws_ecs_service" "app" {
+          launch_type     = "FARGATE"
+          desired_count   = var.tasks
+          task_definition = aws_ecs_task_definition.app.arn
+        }
+        resource "aws_ecs_service" "ec2" {
+          launch_type     = "EC2"
+          desired_count   = 1
+          task_definition = aws_ecs_task_definition.app.arn
+        }
+        resource "aws_ecs_service" "unresolved" {
+          launch_type     = "FARGATE"
+          desired_count   = var.missing
+          task_definition = aws_ecs_task_definition.app.arn
+        }
+        resource "aws_ecs_service" "external" {
+          launch_type     = "FARGATE"
+          desired_count   = 1
+          task_definition = var.task_arn
+        }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, Pricing())["resources"]}
+    assert rows["aws_ecs_service.app"]["monthly_usd"] == 20.72
+    assert rows["aws_ecs_service.app"]["status"] == "partial"
+    assert calls == [(256, 512, "X86_64", "eu-central-1")]
+    for name in ("ec2", "unresolved", "external"):
+        assert rows[f"aws_ecs_service.{name}"]["monthly_usd"] is None
+
+
 def test_static_ebs_uses_aws_example_rate_and_rejects_unmodeled_performance(tmp_path):
     class Pricing(PublicCatalogPricing):
         def ebs_storage_quote(self, volume_type, region=None):
@@ -462,12 +509,13 @@ def test_terragrunt_example_regression_and_generated_directories_are_skipped(tmp
         network = rows[f"{unit}::aws_vpc.network"]
         assert network["status"] == "no-direct-charge" and network["monthly_usd"] == 0
         subnet = rows[f"{unit}::aws_subnet.dynamic"]
-        assert subnet["status"] == "unknown" and subnet["monthly_usd"] is None
-        assert "for_each" in subnet["reason"]
+        # A free resource costs nothing for any for_each, so an unresolved one is not unknown.
+        assert subnet["status"] == "no-direct-charge" and subnet["monthly_usd"] == 0
         logs = rows[f"{unit}::aws_cloudwatch_log_group.logs"]
         assert logs["status"] == "unknown" and "Usage quantities are unknown" in logs["reason"]
         ecs = rows[f"{unit}::aws_ecs_service.app"]
-        assert ecs["status"] == "unknown" and "not supported" in ecs["reason"]
+        assert ecs["status"] == "unknown" and ecs["monthly_usd"] is None
+        assert "FARGATE" in ecs["reason"]
 
 
 def test_unresolved_module_input_and_remote_source_are_never_guessed(tmp_path):
