@@ -48,3 +48,26 @@ account data out of fixtures.
 - Do not include AWS credentials, plan values, secrets, or personal data in
   fixtures.
 - Add documentation for user-visible behavior.
+- Classify no-direct-charge resources in `pricing/no_direct_charge.py` with the AWS pricing page
+  that lists the service's billed dimensions; usage-only types go to `pricing/usage_based.py`.
+  Without evidence a type stays unknown.
+- Measure coverage changes with `python -m scripts.corpus_coverage <corpus>` on a local corpus
+  (for example shallow clones of the terraform-aws-modules repositories after `terraform get`).
+
+## Commit messages
+
+Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<optional scope>): <summary>`
+in the imperative mood, at most 72 characters.
+
+| Type | Use for |
+|---|---|
+| `feat` | New user-visible capability (a priced model, a resolver feature) |
+| `fix` | A wrong result or a crash |
+| `docs` | Documentation only |
+| `test` | Tests only |
+| `refactor` | Code change without behaviour change |
+| `chore` | Build, dependencies, catalog refreshes, tooling |
+| `ci` | GitHub Actions workflows |
+
+Examples: `feat(static): read remote modules from the terraform init cache`,
+`fix(static): treat region = null as the provider region`.
