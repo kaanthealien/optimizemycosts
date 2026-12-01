@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T20:58:04Z",
+  "generated_at": "2026-12-01T23:31:58Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -95,11 +95,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201180056",
+        "offer_version": "20261201195509",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-01T18:00:56Z"
+        "publication_date": "2026-12-01T19:55:09Z"
       },
       {
         "components": {
@@ -130,6 +130,22 @@
                 "unit": "Hrs",
                 "usage_type": "APN1-PublicIPv4:InUseAddress",
                 "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpc_interface_endpoint_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.014 per VPC Endpoint Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "W5KUR855UCRX4QZ8",
+                "unit": "Hrs",
+                "usage_type": "APN1-VpcEndpoint-Hours",
+                "usd": "0.0140000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -188,11 +204,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201192902",
+        "offer_version": "20261201210018",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-01T19:29:02Z"
+        "publication_date": "2026-12-01T21:00:18Z"
       },
       {
         "components": {},
@@ -220,6 +236,100 @@
           "APN1-"
         ],
         "publication_date": "2026-11-25T15:02:46Z"
+      },
+      {
+        "components": {
+          "kms_key_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$1 per customer managed KMS key version in Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "VJNSHSJEC3XAPATF",
+                "unit": "Keys",
+                "usage_type": "ap-northeast-1-KMS-Keys",
+                "usd": "1.0000000000"
+              }
+            ],
+            "expected_unit": "Keys",
+            "unique": true
+          }
+        },
+        "offer": "awskms",
+        "offer_version": "20261125150214",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-11-25T15:02:14Z"
+      },
+      {
+        "components": {
+          "secretsmanager_secret_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.40 per Secret",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "GVA2ZKT9KD5RYX6P",
+                "unit": "Secrets",
+                "usage_type": "APN1-AWSSecretsManager-Secrets",
+                "usd": "0.4000000000"
+              }
+            ],
+            "expected_unit": "Secrets",
+            "unique": true
+          }
+        },
+        "offer": "AWSSecretsManager",
+        "offer_version": "20261125150145",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-11-25T15:01:45Z"
+      },
+      {
+        "components": {
+          "cloudwatch_alarm_high_resolution_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.30 per alarm metric month (high resolution) - Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "J453MPB3GUPUVTSC",
+                "unit": "Alarms",
+                "usage_type": "APN1-CW:HighResAlarmMonitorUsage",
+                "usd": "0.3000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          },
+          "cloudwatch_alarm_standard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per alarm metric month (standard resolution) - Asia Pacific (Tokyo)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "FBMB6TVC844YGZ3J",
+                "unit": "Alarms",
+                "usage_type": "APN1-CW:AlarmMonitorUsage",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatch",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
       }
     ],
     "ap-southeast-1": [
@@ -313,11 +423,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201180056",
+        "offer_version": "20261201195509",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-01T18:00:56Z"
+        "publication_date": "2026-12-01T19:55:09Z"
       },
       {
         "components": {
@@ -348,6 +458,22 @@
                 "unit": "Hrs",
                 "usage_type": "APS1-PublicIPv4:InUseAddress",
                 "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpc_interface_endpoint_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.013 per VPC Endpoint Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "ZW3HVQKP8FYZ6Y6K",
+                "unit": "Hrs",
+                "usage_type": "APS1-VpcEndpoint-Hours",
+                "usd": "0.0130000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -406,11 +532,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201192902",
+        "offer_version": "20261201210018",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-01T19:29:02Z"
+        "publication_date": "2026-12-01T21:00:18Z"
       },
       {
         "components": {},
@@ -438,6 +564,100 @@
           "APS1-"
         ],
         "publication_date": "2026-11-25T15:02:46Z"
+      },
+      {
+        "components": {
+          "kms_key_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$1 per customer managed KMS key version in Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "R8AEZWXXE7G5EHRZ",
+                "unit": "Keys",
+                "usage_type": "ap-southeast-1-KMS-Keys",
+                "usd": "1.0000000000"
+              }
+            ],
+            "expected_unit": "Keys",
+            "unique": true
+          }
+        },
+        "offer": "awskms",
+        "offer_version": "20261125150214",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-11-25T15:02:14Z"
+      },
+      {
+        "components": {
+          "secretsmanager_secret_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.40 per Secret",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "J5PMSXRJZ3HNHFEV",
+                "unit": "Secrets",
+                "usage_type": "APS1-AWSSecretsManager-Secret",
+                "usd": "0.4000000000"
+              }
+            ],
+            "expected_unit": "Secrets",
+            "unique": true
+          }
+        },
+        "offer": "AWSSecretsManager",
+        "offer_version": "20261125150145",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-11-25T15:01:45Z"
+      },
+      {
+        "components": {
+          "cloudwatch_alarm_high_resolution_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.30 per alarm metric month (high resolution) - Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "CGH689TTJCDHUDSM",
+                "unit": "Alarms",
+                "usage_type": "APS1-CW:HighResAlarmMonitorUsage",
+                "usd": "0.3000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          },
+          "cloudwatch_alarm_standard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per alarm metric month (standard resolution) - Asia Pacific (Singapore)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "ERS2PGV5BX4XH4WQ",
+                "unit": "Alarms",
+                "usage_type": "APS1-CW:AlarmMonitorUsage",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatch",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
       }
     ],
     "eu-central-1": [
@@ -531,11 +751,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201180056",
+        "offer_version": "20261201195509",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-01T18:00:56Z"
+        "publication_date": "2026-12-01T19:55:09Z"
       },
       {
         "components": {
@@ -566,6 +786,22 @@
                 "unit": "Hrs",
                 "usage_type": "EUC1-PublicIPv4:InUseAddress",
                 "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpc_interface_endpoint_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.012 per VPC Endpoint Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "DZS88SBJ6FBS328N",
+                "unit": "Hrs",
+                "usage_type": "EUC1-VpcEndpoint-Hours",
+                "usd": "0.0120000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -624,11 +860,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201192902",
+        "offer_version": "20261201210018",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-01T19:29:02Z"
+        "publication_date": "2026-12-01T21:00:18Z"
       },
       {
         "components": {},
@@ -656,6 +892,100 @@
           "EUC1-"
         ],
         "publication_date": "2026-11-25T15:02:46Z"
+      },
+      {
+        "components": {
+          "kms_key_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$1 per customer managed KMS key version in EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "PK7D6SUW8TP3XWZU",
+                "unit": "Keys",
+                "usage_type": "eu-central-1-KMS-Keys",
+                "usd": "1.0000000000"
+              }
+            ],
+            "expected_unit": "Keys",
+            "unique": true
+          }
+        },
+        "offer": "awskms",
+        "offer_version": "20261125150214",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-11-25T15:02:14Z"
+      },
+      {
+        "components": {
+          "secretsmanager_secret_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.40 per Secret",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "N7A3USAT9EUMXNZ4",
+                "unit": "Secrets",
+                "usage_type": "EUC1-AWSSecretsManager-Secrets",
+                "usd": "0.4000000000"
+              }
+            ],
+            "expected_unit": "Secrets",
+            "unique": true
+          }
+        },
+        "offer": "AWSSecretsManager",
+        "offer_version": "20261125150145",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-11-25T15:01:45Z"
+      },
+      {
+        "components": {
+          "cloudwatch_alarm_high_resolution_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.30 per alarm metric month (high resolution) - EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "8C26KWSF67UY2336",
+                "unit": "Alarms",
+                "usage_type": "EUC1-CW:HighResAlarmMonitorUsage",
+                "usd": "0.3000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          },
+          "cloudwatch_alarm_standard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per alarm metric month (standard resolution) - EU (Frankfurt)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "VJ934U28PCG8EKRA",
+                "unit": "Alarms",
+                "usage_type": "EUC1-CW:AlarmMonitorUsage",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatch",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
       }
     ],
     "eu-west-1": [
@@ -751,11 +1081,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201180056",
+        "offer_version": "20261201195509",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-01T18:00:56Z"
+        "publication_date": "2026-12-01T19:55:09Z"
       },
       {
         "components": {
@@ -786,6 +1116,22 @@
                 "unit": "Hrs",
                 "usage_type": "EU-PublicIPv4:InUseAddress",
                 "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpc_interface_endpoint_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.011 per VPC Endpoint Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "H37WJ97MHYGDXG2A",
+                "unit": "Hrs",
+                "usage_type": "EU-VpcEndpoint-Hours",
+                "usd": "0.0110000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -844,11 +1190,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201192902",
+        "offer_version": "20261201210018",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-01T19:29:02Z"
+        "publication_date": "2026-12-01T21:00:18Z"
       },
       {
         "components": {},
@@ -876,6 +1222,100 @@
           "EU-"
         ],
         "publication_date": "2026-11-25T15:02:46Z"
+      },
+      {
+        "components": {
+          "kms_key_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$1 per customer managed KMS key version in EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "GD24Q3NRUQ5AFYNR",
+                "unit": "Keys",
+                "usage_type": "eu-west-1-KMS-Keys",
+                "usd": "1.0000000000"
+              }
+            ],
+            "expected_unit": "Keys",
+            "unique": true
+          }
+        },
+        "offer": "awskms",
+        "offer_version": "20261125150214",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-11-25T15:02:14Z"
+      },
+      {
+        "components": {
+          "secretsmanager_secret_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.40 per Secret",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "7XGGDB26HD68ED7A",
+                "unit": "Secrets",
+                "usage_type": "EU-AWSSecretsManager-Secrets",
+                "usd": "0.4000000000"
+              }
+            ],
+            "expected_unit": "Secrets",
+            "unique": true
+          }
+        },
+        "offer": "AWSSecretsManager",
+        "offer_version": "20261125150145",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-11-25T15:01:45Z"
+      },
+      {
+        "components": {
+          "cloudwatch_alarm_high_resolution_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.30 per alarm metric month (high resolution) - EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "NMPYB5JQS73AVJ2X",
+                "unit": "Alarms",
+                "usage_type": "EU-CW:HighResAlarmMonitorUsage",
+                "usd": "0.3000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          },
+          "cloudwatch_alarm_standard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per alarm metric month (standard resolution) - EU (Ireland)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "GDMKAEDCSYJAKBZQ",
+                "unit": "Alarms",
+                "usage_type": "EU-CW:AlarmMonitorUsage",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatch",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
       }
     ],
     "us-east-1": [
@@ -972,11 +1412,11 @@
           "USE1-RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201180056",
+        "offer_version": "20261201195509",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-01T18:00:56Z"
+        "publication_date": "2026-12-01T19:55:09Z"
       },
       {
         "components": {
@@ -1007,6 +1447,22 @@
                 "unit": "Hrs",
                 "usage_type": "USE1-PublicIPv4:InUseAddress",
                 "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpc_interface_endpoint_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.01 per VPC Endpoint Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "EN2N5TATXE673A3B",
+                "unit": "Hrs",
+                "usage_type": "USE1-VpcEndpoint-Hours",
+                "usd": "0.0100000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -1066,11 +1522,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201192902",
+        "offer_version": "20261201210018",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-01T19:29:02Z"
+        "publication_date": "2026-12-01T21:00:18Z"
       },
       {
         "components": {},
@@ -1098,6 +1554,102 @@
           ""
         ],
         "publication_date": "2026-11-25T15:02:46Z"
+      },
+      {
+        "components": {
+          "kms_key_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$1 per customer managed KMS key version in US East (N. Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "U553K98XGDXCYHWS",
+                "unit": "Keys",
+                "usage_type": "us-east-1-KMS-Keys",
+                "usd": "1.0000000000"
+              }
+            ],
+            "expected_unit": "Keys",
+            "unique": true
+          }
+        },
+        "offer": "awskms",
+        "offer_version": "20261125150214",
+        "prefixes": [
+          ""
+        ],
+        "publication_date": "2026-11-25T15:02:14Z"
+      },
+      {
+        "components": {
+          "secretsmanager_secret_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.40 per Secret",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "BJ3PQ9BYGU6P632F",
+                "unit": "Secrets",
+                "usage_type": "USE1-AWSSecretsManager-Secrets",
+                "usd": "0.4000000000"
+              }
+            ],
+            "expected_unit": "Secrets",
+            "unique": true
+          }
+        },
+        "offer": "AWSSecretsManager",
+        "offer_version": "20261125150145",
+        "prefixes": [
+          "",
+          "USE1-"
+        ],
+        "publication_date": "2026-11-25T15:01:45Z"
+      },
+      {
+        "components": {
+          "cloudwatch_alarm_high_resolution_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.30 per alarm metric month (high resolution) - US East (Northern Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "7BK9TRWG8E43D4AJ",
+                "unit": "Alarms",
+                "usage_type": "CW:HighResAlarmMonitorUsage",
+                "usd": "0.3000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          },
+          "cloudwatch_alarm_standard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per alarm metric month (standard resolution) - US East (Northern Virginia)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "EVETVUGEN3MUTMXM",
+                "unit": "Alarms",
+                "usage_type": "CW:AlarmMonitorUsage",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatch",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "",
+          "USE1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
       }
     ],
     "us-west-2": [
@@ -1193,11 +1745,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201180056",
+        "offer_version": "20261201195509",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-01T18:00:56Z"
+        "publication_date": "2026-12-01T19:55:09Z"
       },
       {
         "components": {
@@ -1228,6 +1780,22 @@
                 "unit": "Hrs",
                 "usage_type": "USW2-PublicIPv4:InUseAddress",
                 "usd": "0.0050000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpc_interface_endpoint_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.01 per VPC Endpoint Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "3CXT4SN26EPSKK5A",
+                "unit": "Hrs",
+                "usage_type": "USW2-VpcEndpoint-Hours",
+                "usd": "0.0100000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -1286,11 +1854,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201192902",
+        "offer_version": "20261201210018",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-01T19:29:02Z"
+        "publication_date": "2026-12-01T21:00:18Z"
       },
       {
         "components": {},
@@ -1318,6 +1886,100 @@
           "USW2-"
         ],
         "publication_date": "2026-11-25T15:02:46Z"
+      },
+      {
+        "components": {
+          "kms_key_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$1 per customer managed KMS key version in US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "S8HBXBVJKWKDP9AS",
+                "unit": "Keys",
+                "usage_type": "us-west-2-KMS-Keys",
+                "usd": "1.0000000000"
+              }
+            ],
+            "expected_unit": "Keys",
+            "unique": true
+          }
+        },
+        "offer": "awskms",
+        "offer_version": "20261125150214",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-11-25T15:02:14Z"
+      },
+      {
+        "components": {
+          "secretsmanager_secret_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.40 per Secret",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DWJP9S4V3HP98UNC",
+                "unit": "Secrets",
+                "usage_type": "USW2-AWSSecretsManager-Secrets",
+                "usd": "0.4000000000"
+              }
+            ],
+            "expected_unit": "Secrets",
+            "unique": true
+          }
+        },
+        "offer": "AWSSecretsManager",
+        "offer_version": "20261125150145",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-11-25T15:01:45Z"
+      },
+      {
+        "components": {
+          "cloudwatch_alarm_high_resolution_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.30 per alarm metric month (high resolution) - US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "JQ7VDDDHEZA9XV78",
+                "unit": "Alarms",
+                "usage_type": "USW2-CW:HighResAlarmMonitorUsage",
+                "usd": "0.3000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          },
+          "cloudwatch_alarm_standard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.10 per alarm metric month (standard resolution) - US West (Oregon)",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "SJTFAZNHSW2WVZB2",
+                "unit": "Alarms",
+                "usage_type": "USW2-CW:AlarmMonitorUsage",
+                "usd": "0.1000000000"
+              }
+            ],
+            "expected_unit": "Alarms",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatch",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
       }
     ]
   },
@@ -1332,6 +1994,18 @@
       "product_family": "Load Balancer-Application",
       "unit": "Hrs",
       "usage_type_regex": "^{P}LoadBalancerUsage$"
+    },
+    "cloudwatch_alarm_high_resolution_month": {
+      "offer": "AmazonCloudWatch",
+      "product_family": "Alarm",
+      "unit": "Alarms",
+      "usage_type_regex": "^{P}CW:HighResAlarmMonitorUsage$"
+    },
+    "cloudwatch_alarm_standard_month": {
+      "offer": "AmazonCloudWatch",
+      "product_family": "Alarm",
+      "unit": "Alarms",
+      "usage_type_regex": "^{P}CW:AlarmMonitorUsage$"
     },
     "ebs_gp2_storage": {
       "offer": "AmazonEC2",
@@ -1356,6 +2030,12 @@
       "product_family": "Storage",
       "unit": "GB-Mo",
       "usage_type_regex": "^{P}EBS:VolumeUsage\\.gp3$"
+    },
+    "kms_key_month": {
+      "offer": "awskms",
+      "product_family": "Encryption Key",
+      "unit": "Keys",
+      "usage_type_regex": "^{R}KMS-Keys$"
     },
     "nat_gateway_hours": {
       "offer": "AmazonEC2",
@@ -1384,6 +2064,22 @@
       "product_family": null,
       "unit": "Hrs",
       "usage_type_regex": "^{P}PublicIPv4:InUseAddress$"
+    },
+    "secretsmanager_secret_month": {
+      "offer": "AWSSecretsManager",
+      "product_family": "Secret",
+      "unit": "Secrets",
+      "usage_type_regex": "^{P}AWSSecretsManager-Secrets?$"
+    },
+    "vpc_interface_endpoint_hours": {
+      "attributes": {
+        "endpointType": "PrivateLink",
+        "operation": "VpcEndpoint"
+      },
+      "offer": "AmazonVPC",
+      "product_family": "VpcEndpoint",
+      "unit": "Hrs",
+      "usage_type_regex": "^{P}VpcEndpoint-Hours$"
     }
   },
   "table_selectors": {
@@ -1598,8 +2294,8 @@
     "us-east-1": {
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
-        "count": 1278,
-        "digest": "85e77ec610c313d98b332313825729a2f1c38bcbafab688c4fed84b6197dc1d1"
+        "count": 1287,
+        "digest": "0561c26e13f0fae3a6c7de39cd4ff6dac0aef69ea5611a9d66cb6a60e38c61b9"
       },
       "elasticache_node": {
         "ambiguous_keys": 0,
@@ -1625,8 +2321,8 @@
     "us-west-2": {
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
-        "count": 1283,
-        "digest": "aacb558d1dbafdcb465777ef8e56d701310bca4773b0f03919b3b897fdcadbc2"
+        "count": 1292,
+        "digest": "367891729d6a55a6a27af4bc451529a730da7630f0cca6903a944b434bac1526"
       },
       "elasticache_node": {
         "ambiguous_keys": 0,

@@ -157,6 +157,7 @@ def _static_resources(document: dict):
 STATIC_MODELS = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster", "aws_opensearch_domain",
     "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
+    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
 })
 
 
@@ -220,6 +221,14 @@ _STATIC_SCOPE = {
     ),
     "aws_elasticache_replication_group": (
         "Provisioned node-hours only; backups, data transfer and other charges are excluded."
+    ),
+    "aws_kms_key": (
+        "Key storage for one key version only; rotation adds up to two key-months later, and requests are excluded."
+    ),
+    "aws_secretsmanager_secret": "Secret storage only; API calls are excluded and the free trial is not applied.",
+    "aws_cloudwatch_metric_alarm": "Single-metric alarm charge only; the account-wide free tier is not applied.",
+    "aws_vpc_endpoint": (
+        "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
     ),
 }
 
@@ -286,7 +295,9 @@ def _price_static_model(
         )
         row["documentation_url"] = "https://aws.amazon.com/vpc/pricing/"
         return
-    if price is None or quote is None or quantity is None or quote.unit != "Hrs" and resource_type != "aws_ebs_volume":
+    expected_unit = {"aws_ebs_volume": "GB-Mo", "aws_kms_key": "Keys", "aws_secretsmanager_secret": "Secrets",
+                     "aws_cloudwatch_metric_alarm": "Alarms"}.get(resource_type, "Hrs")
+    if price is None or quote is None or quantity is None or quote.unit != expected_unit:
         row["reason"] = "A literal supported configuration and a matching catalog price are required."
         return
     _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type])
@@ -314,7 +325,14 @@ def _free_reason(
         return description, url, False
     if resource_type in CONDITIONAL_NO_DIRECT_CHARGE and attributes is not None:
         description, url, is_free = CONDITIONAL_NO_DIRECT_CHARGE[resource_type]
-        if "dynamic" not in attributes and is_free({key: _scalar(value) for key, value in attributes.items()}):
+        values = {key: _scalar(value) for key, value in attributes.items() if key != "dynamic"}
+        if "dynamic" in attributes:
+            labels = _dynamic_labels(attributes["dynamic"])
+            if labels is None:
+                return None
+            # A dynamic block may generate its block, so the predicate sees it as configured.
+            values.update({label: [{}] for label in labels if label not in values})
+        if is_free(values):
             return description, url, False
     return None
 
@@ -608,7 +626,9 @@ def estimate_root_module(
                         )
                         if recs:
                             row["recommendations"] = recs
-            elif resource_type in _USAGE_FIELDS:
+            elif resource_type in _USAGE_FIELDS and resource_type not in STATIC_MODELS:
+                # A fixed-fee model (KMS keys, secrets) prices the configured part without usage;
+                # an explicit --usage-file entry above still takes precedence.
                 row["reason"] = (
                     "Usage quantities are unknown; provide supported fields in --usage-file: "
                     + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
@@ -617,6 +637,11 @@ def estimate_root_module(
                 _price_ecs_service(row, attributes, siblings, prefix, pricing, resource_region, count)
             elif resource_type in STATIC_MODELS:
                 _price_static_model(row, resource_type, attributes, pricing, resource_region, count)
+                if row["monthly_usd"] is None and resource_type in _USAGE_FIELDS:
+                    row["reason"] += (
+                        " Usage quantities are unknown; provide supported fields in --usage-file: "
+                        + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
+                    )
             elif resource_type == "aws_eks_cluster":
                 if "outpost_config" in attributes:
                     row["reason"] = "Outposts cluster pricing is not supported."

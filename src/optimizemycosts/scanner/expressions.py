@@ -3,7 +3,7 @@
 Only what is needed to resolve counts, conditions and identity filters statically:
 literals, references, ``! - * / % + == != < > <= >= && || ?:``, parentheses, list literals,
 empty maps, ``{for k, v in X : k => v if COND}`` identity filters and the pure functions
-``length keys values max min contains concat try tostring tonumber``.
+``length keys values max min contains concat lookup distinct try tostring tonumber``.
 
 Anything else raises :class:`Unresolved`, so the caller keeps the original text. A reference
 that cannot be resolved also raises ``Unresolved``; only the selected branch of ``?:`` is
@@ -213,7 +213,14 @@ def _evaluate(node: Node, lookup: Callable[[str], Any], scope: dict[str, Any]) -
         path = _reference_path(node)
         if path is not None and path.split(".", 1)[0] in _ROOTS:
             # Root references are resolved by the caller's scopes (var, local, each, count).
-            return _known_tree(lookup(path))
+            value = lookup(path)
+            if isinstance(value, str) and "${" in value and "." in path.split(".", 1)[1]:
+                # A missing attribute of a resolved object is a Terraform error (try() falls back),
+                # unlike an unresolved object, which stays unknown.
+                parent = lookup(path.rsplit(".", 1)[0])
+                if isinstance(parent, dict) and node[2] not in parent:
+                    raise _EvaluationError
+            return _known_tree(value)
         base = _evaluate(node[1], lookup, scope)
         if not isinstance(base, dict):
             raise Unresolved
@@ -334,6 +341,18 @@ def _call(name: str, arguments: list[Node], lookup, scope) -> Any:
         return needle in values[0]
     elif name == "concat" and all(isinstance(value, list) for value in values):
         return [item for value in values for item in value]
+    elif name == "lookup" and len(values) in (2, 3) and isinstance(values[0], dict):
+        key = _known(values[1])
+        if isinstance(key, str):
+            if key in values[0]:
+                return values[0][key]
+            if len(values) == 3:
+                return values[2]
+    elif name == "distinct" and len(values) == 1 and isinstance(values[0], list):
+        items = values[0]
+        if any(isinstance(item, (dict, list)) or (isinstance(item, str) and "${" in item) for item in items):
+            raise Unresolved
+        return list(dict.fromkeys(items))
     elif name == "tostring" and len(values) == 1:
         value = _known(values[0])
         if isinstance(value, str):

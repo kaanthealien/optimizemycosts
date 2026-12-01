@@ -12,6 +12,7 @@ VALUES = {
     "var.text": "true",
     "var.unknown": "${data.aws_availability_zones.x.names}",
     "local.n": 5,
+    "each.value": {"service": "s3", "subnet_ids": ["a", "a", "b"]},
 }
 
 
@@ -35,6 +36,10 @@ def lookup(path):
     ("concat(var.azs, [\"d\"])", ["a", "b", "c", "d"]),
     ("var.rules[\"http\"].port", 80),
     ("tonumber(\"256\")", 256),
+    # A missing attribute of a resolved object is an error, so try() falls back.
+    ("try(each.value.service_type, \"Interface\")", "Interface"),
+    ("lookup(each.value, \"missing\", [])", []),
+    ("distinct(concat(var.empty, lookup(each.value, \"subnet_ids\", [])))", ["a", "b"]),
 ])
 def test_literal_expressions_follow_terraform_semantics(source, expected):
     assert evaluate(source, lookup) == expected
