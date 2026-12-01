@@ -369,6 +369,86 @@ def test_terragrunt_units_resolve_local_sources_inherited_inputs_and_locals(tmp_
     assert all(row["region"] == "us-east-1" for row in rows.values())
 
 
+def test_terragrunt_real_world_layout_deep_merge_yaml_inputs_skip_and_hook_copy(tmp_path):
+    # Mirrors a production layout: skipped root, env.hcl reading YAML, deep includes,
+    # get_terragrunt_dir() source and a before_hook that copies shared modules.
+    (tmp_path / ".git").mkdir()
+    shared = tmp_path / "modules" / "worker"
+    shared.mkdir(parents=True)
+    (shared / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        variable "tags" { type = map(string) }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    layer = tmp_path / "terraform" / "layer1"
+    layer.mkdir(parents=True)
+    (layer / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        variable "tags" { type = map(string) }
+        provider "aws" { region = "us-east-1" }
+        module "worker" {
+          source        = "./modules/worker"
+          instance_type = var.instance_type
+          tags          = var.tags
+        }
+    """)
+    env = tmp_path / "live" / "us-east-1"
+    unit = env / "app"
+    unit.mkdir(parents=True)
+    (env / "terragrunt.hcl").write_text('skip = true\nlocals { bucket = get_env("BUCKET") }')
+    (env / "region.yaml").write_text("tags:\n  region: us-east-1\n")
+    (env / "env.yaml").write_text("instance_type: t3.small\ntags:\n  env: prod\n")
+    (env / "env.hcl").write_text("""
+        locals {
+          values = merge(yamldecode(file(find_in_parent_folders("region.yaml"))), yamldecode(file("env.yaml")))
+        }
+        inputs = local.values
+    """)
+    (unit / "terragrunt.hcl").write_text("""
+        include "root" {
+          path           = find_in_parent_folders()
+          merge_strategy = "deep"
+        }
+        include "env" {
+          path           = find_in_parent_folders("env.hcl")
+          merge_strategy = "deep"
+        }
+        terraform {
+          source = "${get_terragrunt_dir()}/../../../terraform//layer1"
+          before_hook "copy" {
+            commands = ["init", "plan"]
+            execute  = ["cp", "-rf", "${get_repo_root()}/modules", "."]
+          }
+        }
+        inputs = { instance_type = "t3.micro" }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    # The skipped root is not a unit; the child input overrides the YAML value.
+    assert set(rows) == {"live/us-east-1/app::module.worker.aws_instance.worker"}
+    assert rows["live/us-east-1/app::module.worker.aws_instance.worker"]["monthly_usd"] == 73.0
+
+
+def test_terragrunt_function_evaluator_never_reads_outside_the_scanned_root(tmp_path):
+    from optimizemycosts.scanner.static_modules import _Unresolved, _deep_merge, _evaluate_terragrunt_expression
+
+    outside = tmp_path / "secret.yaml"
+    outside.write_text("token: sentinel-secret-value\n")
+    root = tmp_path / "repo"
+    root.mkdir()
+    with pytest.raises(_Unresolved):
+        _evaluate_terragrunt_expression('${yamldecode(file("../secret.yaml"))}', root, root, root)
+    with pytest.raises(_Unresolved):
+        _evaluate_terragrunt_expression('${yamldecode(file("${local.x}"))}', root, root, root)
+    with pytest.raises(_Unresolved):
+        _evaluate_terragrunt_expression('${get_env("HOME")}', root, root, root)
+    (root / "data.txt").write_text("a: 1")
+    with pytest.raises(_Unresolved):
+        _evaluate_terragrunt_expression('${yamldecode(file("data.txt"))}', root, root, root)
+    assert _deep_merge({"a": {"x": 1}, "l": [1]}, {"a": {"y": 2}, "l": [2], "s": 3}) == {
+        "a": {"x": 1, "y": 2}, "l": [1, 2], "s": 3,
+    }
+
+
 def test_terragrunt_multiple_shallow_includes_apply_order_and_child_overrides(tmp_path):
     module = tmp_path / "module"
     module.mkdir()
@@ -403,7 +483,7 @@ def test_terragrunt_multiple_shallow_includes_apply_order_and_child_overrides(tm
     assert row["monthly_usd"] is None and "labels are ambiguous" in row["reason"]
     unit_file.write_text("""
         include "first" { path = "../first.hcl" }
-        include "second" { path = "../second.hcl" merge_strategy = "deep" }
+        include "second" { path = "../second.hcl" merge_strategy = "unknown_strategy" }
         terraform { source = "../module" }
     """)
     row = estimate_root_module(unit, FixturePricing())["resources"][0]
