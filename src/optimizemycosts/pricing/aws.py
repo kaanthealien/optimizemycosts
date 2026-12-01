@@ -19,11 +19,9 @@ from math import isfinite
 from pathlib import Path
 from typing import Optional
 
-import boto3
 import httpx
 
-from optimizemycosts.config import DEFAULT_REGION, PRICING_REGION
-from optimizemycosts.pricing.catalog_builder import _product_kind
+from optimizemycosts.config import DEFAULT_REGION
 
 RDS_ENGINE_NAMES = {
     "mysql": "MySQL",
@@ -36,8 +34,6 @@ ELASTICACHE_ENGINE_NAMES = {
     "valkey": "Valkey",
 }
 
-PRICE_CACHE_TTL = timedelta(hours=1)
-PRICE_CACHE_MAX_ENTRIES = 512
 PUBLIC_CATALOG_URL = (
     "https://raw.githubusercontent.com/kaanthealien/optimizemycosts/main/"
     "src/optimizemycosts/data/aws-price-catalog.json.gz"
@@ -72,24 +68,13 @@ class CatalogPrice:
 
 
 class AWSPricing:
-    """AWS Price List Query API client with bounded, short-lived caching."""
+    """Base for offline price sources; quotes come from the bundled or regional catalogs, never a live API."""
 
-    def __init__(
-        self,
-        region: str = DEFAULT_REGION,
-        profile: Optional[str] = None,
-    ) -> None:
+    def __init__(self, region: str = DEFAULT_REGION) -> None:
         self.region = region
-        self.profile = profile
-        self._client = None
-        self._available: Optional[bool] = None
         self.pricing_checked_at: Optional[datetime] = None
         self.catalog_published_at: Optional[str] = None
         self.source_name = "AWS Price List Query API"
-        self._price_cache: dict[
-            tuple[str, tuple[tuple[str, str], ...], tuple[str, ...]],
-            tuple[datetime, Optional[CatalogPrice]],
-        ] = {}
         self.pricing_errors: set[str] = set()
         # The AMI does not reveal the operating system, so EC2 is priced under an explicit assumption
         # that every report states. None leaves EC2 instances unknown.
@@ -105,30 +90,9 @@ class AWSPricing:
     def _mark_pricing_checked(self) -> None:
         self.pricing_checked_at = datetime.now(timezone.utc)
 
-    def clear_cache(self) -> None:
-        """Discard cached catalog results, for callers that require a refresh."""
-        self._price_cache.clear()
-
-    def _get_client(self):
-        if self._client is None:
-            session = (
-                boto3.Session(profile_name=self.profile)
-                if self.profile
-                else boto3.Session()
-            )
-            self._client = session.client("pricing", region_name=PRICING_REGION)
-        return self._client
-
     def available(self) -> bool:
-        """True if we can actually reach the pricing service with credentials."""
-        if self._available is not None:
-            return self._available
-        try:
-            self._get_client().describe_services(MaxResults=1)
-            self._available = True
-        except Exception:
-            self._available = False
-        return self._available
+        """True when this pricing source can answer quotes. Concrete sources override this."""
+        return False
 
     def _catalog_price(
         self,
@@ -137,116 +101,8 @@ class AWSPricing:
         *,
         units: tuple[str, ...],
     ) -> Optional[CatalogPrice]:
-        cache_key = (
-            service_code,
-            tuple(sorted((f["Field"], f["Value"]) for f in filters)),
-            units,
-        )
-        cached = self._price_cache.get(cache_key)
-        now = datetime.now(timezone.utc)
-        if cached and now - cached[0] < PRICE_CACHE_TTL:
-            return cached[1]
-
-        candidates: list[CatalogPrice] = []
-        try:
-            request = {
-                "ServiceCode": service_code,
-                "Filters": [
-                    {"Type": "TERM_MATCH", "Field": item["Field"], "Value": item["Value"]}
-                    for item in filters
-                ],
-                "MaxResults": 100,
-            }
-            while True:
-                resp = self._get_client().get_products(**request)
-                self._mark_pricing_checked()
-                for entry in resp.get("PriceList", []):
-                    try:
-                        product = json.loads(entry)
-                    except (TypeError, json.JSONDecodeError):
-                        continue
-                    product_attributes = product.get("product", {}).get(
-                        "attributes", {}
-                    )
-                    if service_code in {"AmazonRedshift", "AmazonES"}:
-                        requested_region = next(
-                            (item["Value"] for item in filters if item["Field"] == "regionCode"),
-                            self.region,
-                        )
-                        expected_kind = "redshift_node" if service_code == "AmazonRedshift" else "opensearch_node"
-                        if _product_kind(product.get("product", {}), requested_region) != expected_kind:
-                            continue
-                    if (
-                        service_code == "AmazonEC2"
-                        and any(
-                            item["Field"] == "productFamily" and item["Value"] == "NAT Gateway"
-                            for item in filters
-                        )
-                        and not _ZONAL_NAT_HOURS.fullmatch(str(product_attributes.get("usagetype", "")))
-                    ):
-                        continue
-                    if (
-                        service_code == "AmazonElastiCache"
-                        and "extendedsupport"
-                        in str(product_attributes.get("usagetype", "")).lower()
-                    ):
-                        continue
-                    product_sku = product.get("product", {}).get("sku", "")
-                    terms = product.get("terms", {}).get("OnDemand", {})
-                    for term in terms.values():
-                        effective_date = term.get("effectiveDate")
-                        for dimension in term.get("priceDimensions", {}).values():
-                            unit = dimension.get("unit")
-                            if unit not in units:
-                                continue
-                            if dimension.get("beginRange", "0") != "0":
-                                continue
-                            if service_code in {"AmazonRedshift", "AmazonES"} and dimension.get("endRange") != "Inf":
-                                continue
-                            description = str(dimension.get("description", ""))
-                            if "unused capacity reservation" in description.lower():
-                                continue
-                            prices = dimension.get("pricePerUnit", {})
-                            for currency, raw_price in prices.items():
-                                try:
-                                    amount = float(raw_price)
-                                except (TypeError, ValueError):
-                                    continue
-                                if not isfinite(amount) or amount < 0:
-                                    continue
-                                candidates.append(
-                                    CatalogPrice(
-                                        amount=amount,
-                                        currency=currency,
-                                        unit=unit,
-                                        effective_date=effective_date,
-                                        description=description,
-                                        sku=str(product_sku),
-                                    )
-                                )
-                next_token = resp.get("NextToken")
-                if not next_token:
-                    break
-                request["NextToken"] = next_token
-        except Exception:
-            self.pricing_errors.add(service_code)
-            return None
-
-        quote: Optional[CatalogPrice] = None
-        if candidates:
-            usd_candidates = [candidate for candidate in candidates if candidate.currency == "USD"]
-            distinct_prices = {candidate.amount for candidate in usd_candidates}
-            if len(distinct_prices) == 1:
-                quote = max(
-                    usd_candidates,
-                    key=lambda candidate: candidate.effective_date or "",
-                )
-
-        if len(self._price_cache) >= PRICE_CACHE_MAX_ENTRIES:
-            oldest_key = min(self._price_cache, key=lambda key: self._price_cache[key][0])
-            del self._price_cache[oldest_key]
-        self._price_cache[cache_key] = (now, quote)
-        return quote
+        """Concrete sources read an offline catalog; the base class has no price source."""
+        return None
 
     def on_demand_hourly_quote(
         self, instance_type: str, region: Optional[str] = None
@@ -369,135 +225,6 @@ class AWSPricing:
         if hourly is None:
             return None
         return round(hourly * 730, 2)
-
-    def fargate_hourly_quote(
-        self,
-        cpu_units: int,
-        memory_mib: int,
-        architecture: str = "X86_64",
-        region: Optional[str] = None,
-    ) -> Optional[CatalogPrice]:
-        """Return a Linux Fargate task's combined CPU and memory hourly quote."""
-        if cpu_units <= 0 or memory_mib <= 0:
-            return None
-        normalized_architecture = architecture.upper()
-        if normalized_architecture not in {"X86_64", "ARM64"}:
-            return None
-        region = region or self.region
-        cpu_quote = None
-        memory_quote = None
-        try:
-            request = {
-                "ServiceCode": "AmazonECS",
-                "Filters": [
-                    {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region},
-                    {"Type": "TERM_MATCH", "Field": "productFamily", "Value": "Compute"},
-                ],
-                "MaxResults": 100,
-            }
-            candidates = []
-            while True:
-                resp = self._get_client().get_products(**request)
-                self._mark_pricing_checked()
-                candidates.extend(resp.get("PriceList", []))
-                next_token = resp.get("NextToken")
-                if not next_token:
-                    break
-                request["NextToken"] = next_token
-            cpu_prices = []
-            memory_prices = []
-            cpu_skus = []
-            memory_skus = []
-            effective_dates = []
-            for entry in candidates:
-                try:
-                    product = json.loads(entry)
-                except (TypeError, json.JSONDecodeError):
-                    continue
-                attributes = product.get("product", {}).get("attributes", {})
-                usage_type = str(attributes.get("usagetype", "")).lower()
-                if normalized_architecture == "ARM64":
-                    cpu_match = "fargate-arm-vcpu" in usage_type
-                    memory_match = "fargate-arm-gb-hours" in usage_type
-                else:
-                    cpu_match = (
-                        "fargate-vcpu-hours" in usage_type
-                        and "arm" not in usage_type
-                        and "windows" not in usage_type
-                    )
-                    memory_match = (
-                        "fargate-gb-hours" in usage_type
-                        and "arm" not in usage_type
-                        and "windows" not in usage_type
-                    )
-                if not cpu_match and not memory_match:
-                    continue
-                sku = str(product.get("product", {}).get("sku", ""))
-                terms = product.get("terms", {}).get("OnDemand", {})
-                for term in terms.values():
-                    effective_dates.append(term.get("effectiveDate"))
-                    for dimension in term.get("priceDimensions", {}).values():
-                        if dimension.get("unit") not in {"Hrs", "hours"}:
-                            continue
-                        if dimension.get("beginRange", "0") != "0":
-                            continue
-                        try:
-                            amount = float(
-                                dimension.get("pricePerUnit", {}).get("USD")
-                            )
-                        except (TypeError, ValueError):
-                            continue
-                        if not isfinite(amount) or amount < 0:
-                            continue
-                        if cpu_match:
-                            cpu_prices.append(amount)
-                            cpu_skus.append(sku)
-                        if memory_match:
-                            memory_prices.append(amount)
-                            memory_skus.append(sku)
-            if len(set(cpu_prices)) == 1:
-                cpu_quote = CatalogPrice(
-                    amount=cpu_prices[0],
-                    currency="USD",
-                    unit="Hrs",
-                    effective_date=max(effective_dates, default=None),
-                    description="Fargate vCPU hourly",
-                    sku=cpu_skus[0],
-                )
-            if len(set(memory_prices)) == 1:
-                memory_quote = CatalogPrice(
-                    amount=memory_prices[0],
-                    currency="USD",
-                    unit="Hrs",
-                    effective_date=max(effective_dates, default=None),
-                    description="Fargate memory hourly",
-                    sku=memory_skus[0],
-                )
-        except Exception:
-            self.pricing_errors.add("AmazonECS")
-            return None
-        if cpu_quote is None or memory_quote is None:
-            return None
-        vcpu = cpu_units / 1024
-        memory_gib = memory_mib / 1024
-        amount = (cpu_quote.amount * vcpu) + (memory_quote.amount * memory_gib)
-        return CatalogPrice(
-            amount=amount,
-            currency="USD",
-            unit="Hrs",
-            effective_date=max(
-                (
-                    quote.effective_date
-                    for quote in (cpu_quote, memory_quote)
-                    if quote.effective_date
-                ),
-                default=None,
-            ),
-            description=f"Fargate {normalized_architecture} CPU and memory",
-            sku=f"{cpu_quote.sku},{memory_quote.sku}",
-            source=cpu_quote.source,
-            catalog_publication_date=self.catalog_published_at,
-        )
 
     def elasticache_on_demand_hourly_quote(
         self,

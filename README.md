@@ -494,22 +494,12 @@ Scan a project for supported Terraform, Docker, and application-code findings:
 
 ```bash
 uv run optimizemycosts scan . \
-  --scanners terraform,docker,code \
+  --scanners terraform,docker \
   --pricing-source public
 ```
 
-The code scanner checks selected model choices, hardcoded credentials, and
-external LLM usage. It cannot determine runtime prompt contents, provider
-processing locations, or legal compliance; review findings in the context of
-your application and provider configuration.
-
-For a simple token-usage cost simulation:
-
-```bash
-uv run optimizemycosts llm --model gpt-4o --daily 100
-```
-
-This is a reference-price estimate, not a connection to an LLM provider.
+All scanning is static and local: no AWS credentials, no AWS API calls and no
+LLM calls are made.
 
 ## AWS pricing coverage
 
@@ -945,9 +935,6 @@ complete catalog is not prepackaged in the image.
 - `--offline` makes no pricing network requests: `public` uses the bundled
   snapshot, while `aws-regional` uses only previously downloaded regional cache
   entries. An absent regional cache is reported as unknown, not as zero.
-- `--pricing-source api` queries the authenticated AWS Price List API.
-- To use an AWS profile, select `--pricing-source api --profile <name>`.
-- `--offline` cannot be combined with `--pricing-source api`.
 - `--pricing-source none` performs a structural scan without prices.
 
 For example:

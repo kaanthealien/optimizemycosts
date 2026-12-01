@@ -11,7 +11,6 @@ from __future__ import annotations
 DEFAULT_REGION = "eu-central-1"
 
 # AWS Pricing service operates from us-east-1 / ap-south-1; queries are global.
-PRICING_REGION = "us-east-1"
 
 # GPU / accelerator families that may warrant a utilization review.
 EXPENSIVE_INSTANCE_FAMILIES = {

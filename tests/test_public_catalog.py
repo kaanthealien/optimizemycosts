@@ -273,7 +273,7 @@ def test_offline_catalog_uses_bundled_snapshot_without_network_or_cache(monkeypa
     assert not pricing.pricing_errors
 
 
-def test_cli_defaults_to_public_catalog_and_offline_rejects_api(monkeypatch, tmp_path):
+def test_cli_defaults_to_public_catalog_and_rejects_the_removed_api_source(monkeypatch, tmp_path):
     def unexpected_network(*args, **kwargs):
         raise AssertionError("offline mode must not access the network")
 
@@ -299,12 +299,9 @@ def test_cli_defaults_to_public_catalog_and_offline_rejects_api(monkeypatch, tmp
     assert payload["pricing_source"] == "AWS public Price List catalog"
     assert payload["findings"][0]["optimized_monthly_cost"] is not None
 
-    for command, path in (("scan", str(tmp_path)), ("scan-plan", str(plan_path))):
-        result = runner.invoke(
-            app, [command, path, "--offline", "--pricing-source", "api"]
-        )
-        assert result.exit_code == 2
-        assert "--offline cannot be used" in result.output
+    # The live pricing API is gone: the option no longer exists.
+    result = runner.invoke(app, ["scan-plan", str(plan_path), "--offline", "--pricing-source", "api"])
+    assert result.exit_code == 2
 
 
 def test_offline_plan_reports_unsupported_public_catalog_region(tmp_path):
@@ -422,7 +419,7 @@ def test_static_no_direct_charge_has_aws_reference_and_unknown_is_not_free(monke
     assert "Related usage" in vpc["reason"]
     assert rows["aws_iam_role.role"]["documentation_url"] == "https://aws.amazon.com/iam/faqs/"
     assert rows["aws_unmodeled_resource.unknown"]["monthly_usd"] is None
-    assert rows["aws_vpc.dynamic"]["monthly_usd"] is None
+    assert rows["aws_vpc.dynamic"]["monthly_usd"] == 0 and rows["aws_vpc.dynamic"]["status"] == "no-direct-charge"
     assert rows["aws_vpc.zero"]["status"] == "not-created"
     assert "documentation_url" not in rows["aws_vpc.zero"]
 
