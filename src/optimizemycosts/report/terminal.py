@@ -204,6 +204,11 @@ def _render_completeness(console: Console, completeness: dict) -> None:
     )
     for resource_type, names in completeness.get("excluded_components", {}).items():
         console.print(f"[dim]Not included for {resource_type}: {', '.join(names)}[/dim]")
+    for assumption in completeness.get("assumptions", []):
+        console.print(
+            f"[yellow]Assumption ({assumption['id']} = {assumption['value']}, {assumption['source']}, "
+            f"{assumption['applies_to_resources']} resource(s)): {assumption['effect']}[/yellow]"
+        )
     if not completeness["is_complete"]:
         console.print(f"[yellow]{completeness['notice']}[/yellow]")
         console.print(f"[yellow]{completeness['gate_notice']}[/yellow]")
@@ -400,6 +405,11 @@ def render_markdown(payload: dict) -> str:
             lines.append(f"  - unknown: `{name}`")
         for resource_type, names in completeness.get("excluded_components", {}).items():
             lines.append(f"- Not included for `{resource_type}`: {', '.join(names)}")
+        for assumption in completeness.get("assumptions", []):
+            lines.append(
+                f"- Assumption `{assumption['id']} = {assumption['value']}` ({assumption['source']}, "
+                f"{assumption['applies_to_resources']} resource(s)): {assumption['effect']}"
+            )
         lines.extend(["", f"> {completeness.get('notice', '')}", f"> {completeness.get('gate_notice', '')}"])
     lines.extend([
         "",

@@ -15,11 +15,15 @@ complete bill: usage-based and external components stay listed as excluded and a
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 from dataclasses import dataclass
 from decimal import Decimal
 from importlib.resources import files
 from typing import Any
+
+from optimizemycosts.pricing.price_guards import guard_attributes
 
 REVIEWED_PROVIDER_VERSION = "6.74.0"
 CHECKED_AT = "2026-12-01"
@@ -29,6 +33,24 @@ PRICING_EBS = "https://aws.amazon.com/ebs/pricing/"
 DOC_EBS_VOLUME = (
     "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
     "website/docs/r/ebs_volume.html.markdown"
+)
+PRICING_ELB = "https://aws.amazon.com/elasticloadbalancing/pricing/"
+PRICING_EC2 = "https://aws.amazon.com/ec2/pricing/on-demand/"
+PRICING_RDS = "https://aws.amazon.com/rds/pricing/"
+PRICING_ELASTICACHE = "https://aws.amazon.com/elasticache/pricing/"
+PRICING_REDSHIFT = "https://aws.amazon.com/redshift/pricing/"
+PRICING_OPENSEARCH = "https://aws.amazon.com/opensearch-service/pricing/"
+_TF = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
+DOC_INSTANCE = _TF + "website/docs/r/instance.html.markdown"
+DOC_DB_INSTANCE = _TF + "website/docs/r/db_instance.html.markdown"
+DOC_ELASTICACHE_RG = _TF + "website/docs/r/elasticache_replication_group.html.markdown"
+DOC_REDSHIFT = _TF + "website/docs/r/redshift_cluster.html.markdown"
+DOC_REDSHIFT_SRC = _TF + "internal/service/redshift/cluster.go"
+DOC_OPENSEARCH = _TF + "website/docs/r/opensearch_domain.html.markdown"
+BLOG_IPV4 = "https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/"
+DOC_LB = (
+    "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
+    "website/docs/r/lb.html.markdown"
 )
 DOC_EIP = (
     "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
@@ -55,9 +77,13 @@ class ModelSpec:
     documents: tuple[dict[str, str], ...]
     tests: tuple[str, ...]
     limitations: tuple[str, ...]
+    # Arguments whose effect is covered by an explicit, reported assumption (for example the AMI and the OS).
+    assumed_attributes: frozenset[str] = frozenset()
 
     def classified(self) -> frozenset[str]:
-        return self.priced_attributes | self.guard_attributes | self.neutral_attributes
+        return (
+            self.priced_attributes | self.guard_attributes | self.neutral_attributes | self.assumed_attributes
+        )
 
     def excluded_components(self) -> list[dict[str, str]]:
         return [
@@ -117,7 +143,7 @@ MODELS: dict[str, ModelSpec] = {
             Component("free_tier_allowance", "external", "account eligibility is unknown; not applied"),
         ),
         priced_attributes=frozenset({"public_ipv4_pool", "customer_owned_ipv4_pool"}),
-        guard_attributes=frozenset({"address", "ipam_pool_id", "domain", "network_border_group"}),
+        guard_attributes=frozenset(guard_attributes("aws_eip")),
         neutral_attributes=frozenset({
             "allocation_id", "arn", "associate_with_private_ip", "association_id", "carrier_ip",
             "customer_owned_ip", "id", "instance", "network_interface", "private_dns", "private_ip",
@@ -154,7 +180,7 @@ MODELS: dict[str, ModelSpec] = {
             Component("outposts_storage", "unmodeled-configuration", "outpost_arn set -> unknown"),
         ),
         priced_attributes=frozenset({"type", "size", "iops", "throughput"}),
-        guard_attributes=frozenset({"outpost_arn", "volume_initialization_rate", "availability_zone"}),
+        guard_attributes=frozenset(guard_attributes("aws_ebs_volume")),
         neutral_attributes=frozenset({
             "arn", "create_time", "encrypted", "final_snapshot", "id", "kms_key_id",
             "multi_attach_enabled", "snapshot_id", "tags", "tags_all", "timeouts", "region",
@@ -176,6 +202,266 @@ MODELS: dict[str, ModelSpec] = {
             "Local Zone and Wavelength Zone placement is detected only when availability_zone is a literal.",
         ),
     ),
+    "aws_lb": ModelSpec(
+        resource_type="aws_lb",
+        components=(
+            Component("application_or_network_load_balancer_hours", "priced", "730 hours per month"),
+            Component("lcu_nlcu_capacity_units", "usage", "billed per capacity unit; traffic is unknown"),
+            Component("public_ipv4_addresses", "usage", "billed per address; the node count varies with scale"),
+            Component("data_transfer", "external", "standard EC2 data transfer, including cross-zone traffic"),
+            Component("access_log_storage", "external", "log delivery storage is charged on the destination"),
+            Component("gateway_load_balancer", "unmodeled-configuration", "different pricing; unknown"),
+            Component("reserved_capacity", "unmodeled-configuration", "minimum_load_balancer_capacity -> unknown"),
+            Component("outposts_and_ipam_addresses", "unmodeled-configuration", "customer-owned or IPAM pool -> unknown"),
+        ),
+        priced_attributes=frozenset({"load_balancer_type"}),
+        guard_attributes=frozenset(guard_attributes("aws_lb")),
+        neutral_attributes=frozenset({
+            "access_logs", "arn", "arn_suffix", "client_keep_alive", "connection_logs",
+            "desync_mitigation_mode", "dns_name", "dns_record_client_routing_policy",
+            "drop_invalid_header_fields", "enable_cross_zone_load_balancing", "enable_deletion_protection",
+            "enable_http2", "enable_prefix_for_ipv6_source_nat", "enable_tls_version_and_cipher_suite_headers",
+            "enable_waf_fail_open", "enable_xff_client_port", "enable_zonal_shift",
+            "enforce_security_group_inbound_rules_on_private_link_traffic", "health_check_logs", "id",
+            "idle_timeout", "internal", "ip_address_type", "name", "name_prefix", "preserve_host_header",
+            "region", "secondary_ips_auto_assigned_per_subnet", "security_groups", "subnet_mapping",
+            "subnets", "tags", "tags_all", "timeouts", "vpc_id", "xff_header_processing_mode", "zone_id",
+        }),
+        evidence_components=("alb_hours", "nlb_hours"),
+        documents=(
+            _doc(PRICING_ELB, "An Application Load Balancer is charged per hour or partial hour plus "
+                 "load balancer capacity units used per minute."),
+            _doc(BLOG_IPV4, "Public IPv4 addresses are charged hourly whether or not attached to a service, "
+                 "including those of load balancers."),
+            _doc(DOC_LB, "load_balancer_type defaults to application; minimum_load_balancer_capacity, ipam_pools "
+                 "and customer_owned_ipv4_pool change the capacity or address configuration."),
+        ),
+        tests=(
+            "tests/test_load_balancer_model.py::test_lb_lifecycle_prices_the_hourly_component_only",
+            "tests/test_load_balancer_model.py::test_lb_default_type_requires_proof_it_was_omitted",
+            "tests/test_load_balancer_model.py::test_lb_unmodeled_price_drivers_are_unknown",
+            "tests/test_load_balancer_model.py::test_lb_static_estimate",
+        ),
+        limitations=(
+            "Capacity-unit usage and the public IPv4 addresses of load balancer nodes are not priced.",
+        ),
+    ),
+    "aws_instance": ModelSpec(
+        resource_type="aws_instance",
+        components=(
+            Component("linux_shared_on_demand_instance_hours", "priced", "730 hours per month; the OS is an assumption"),
+            Component("ebs_volumes", "external", "priced on aws_ebs_volume and inline block devices"),
+            Component("public_ipv4_addresses", "external", "billed per address when assigned"),
+            Component("data_transfer", "external", "standard EC2 data transfer"),
+            Component("detailed_monitoring", "external", "CloudWatch charges when monitoring is enabled"),
+            Component("unlimited_cpu_credits", "usage", "surplus credit charges for burstable types"),
+            Component("operating_system_licenses", "unmodeled-configuration", "Windows, RHEL, SUSE; assumed Linux"),
+            Component("spot_dedicated_and_reserved", "unmodeled-configuration", "market options, tenancy and discounts"),
+        ),
+        priced_attributes=frozenset({"instance_type"}),
+        assumed_attributes=frozenset({"ami"}),
+        guard_attributes=frozenset(guard_attributes("aws_instance")),
+        neutral_attributes=frozenset({
+            "arn", "associate_public_ip_address", "disable_api_stop", "disable_api_termination", "ebs_optimized",
+            "enable_primary_ipv6", "force_destroy", "hibernation", "iam_instance_profile", "id",
+            "instance_initiated_shutdown_behavior", "instance_lifecycle", "instance_state", "ipv6_address_count",
+            "ipv6_addresses", "key_name", "monitoring", "password_data", "placement_group", "placement_group_id",
+            "placement_partition_number", "primary_network_interface_id", "private_dns", "private_ip", "public_dns",
+            "public_ip", "region", "secondary_private_ips", "security_groups", "source_dest_check",
+            "spot_instance_request_id", "subnet_id", "tags", "tags_all", "user_data", "user_data_base64",
+            "user_data_replace_on_change", "volume_tags", "vpc_security_group_ids",
+            "cpu_options", "credit_specification", "ebs_block_device", "enclave_options", "ephemeral_block_device",
+            "maintenance_options", "metadata_options", "network_interface", "primary_network_interface",
+            "private_dns_name_options", "root_block_device", "secondary_network_interface", "timeouts",
+        }),
+        evidence_components=("ec2_linux_shared",),
+        documents=(
+            _doc(PRICING_EC2, "On-Demand instances are billed per hour or second with no long-term commitment; "
+                 "the price depends on the instance type, operating system and tenancy."),
+            _doc(DOC_INSTANCE, "tenancy, instance_market_options, host_id, launch_template and "
+                 "capacity_reservation_specification change how the instance is billed; get_password_data applies "
+                 "to Windows AMIs."),
+        ),
+        tests=(
+            "tests/test_compute_models.py::test_instance_lifecycle_and_operating_system_assumption",
+            "tests/test_compute_models.py::test_instance_unmodeled_price_drivers_are_unknown",
+            "tests/test_compute_models.py::test_instance_static_estimate",
+        ),
+        limitations=(
+            "The operating system cannot be read from the AMI and is an explicit, reported assumption.",
+            "Local and Wavelength Zones are detected only when availability_zone is a literal.",
+        ),
+    ),
+    "aws_db_instance": ModelSpec(
+        resource_type="aws_db_instance",
+        components=(
+            Component("mysql_postgres_mariadb_instance_hours", "priced", "Single-AZ or Multi-AZ, 730 hours per month"),
+            Component("database_storage_and_iops", "external", "allocated_storage, storage_type, iops, throughput"),
+            Component("backup_storage", "external", "automated backups beyond the free allocation, snapshots"),
+            Component("extended_support", "usage", "per-vCPU-hour fee for engine versions past standard support"),
+            Component("performance_and_database_insights", "usage", "retention beyond the free tier, advanced mode"),
+            Component("enhanced_monitoring_and_log_exports", "usage", "CloudWatch charges"),
+            Component("public_ipv4_addresses", "external", "billed when publicly_accessible"),
+            Component("managed_master_user_secret", "external", "Secrets Manager charges"),
+            Component("other_engines_and_licenses", "unmodeled-configuration", "Oracle, SQL Server, Db2, Aurora, Custom"),
+            Component("rds_on_outposts", "unmodeled-configuration", "backup_target outposts -> unknown"),
+        ),
+        priced_attributes=frozenset({"instance_class", "engine", "multi_az"}),
+        guard_attributes=frozenset(guard_attributes("aws_db_instance")),
+        neutral_attributes=frozenset({
+            "address", "allocated_storage", "allow_major_version_upgrade", "apply_immediately", "arn",
+            "auto_minor_version_upgrade", "backup_retention_period", "backup_window", "ca_cert_identifier",
+            "character_set_name", "copy_tags_to_snapshot", "custom_iam_instance_profile", "database_insights_mode",
+            "db_name", "db_subnet_group_name", "dedicated_log_volume", "delete_automated_backups",
+            "deletion_protection", "domain", "domain_auth_secret_arn", "domain_dns_ips", "domain_fqdn",
+            "domain_iam_role_name", "domain_ou", "enabled_cloudwatch_logs_exports", "endpoint",
+            "engine_lifecycle_support", "engine_version", "engine_version_actual", "final_snapshot_identifier",
+            "hosted_zone_id", "iam_database_authentication_enabled", "id", "identifier", "identifier_prefix", "iops",
+            "kms_key_id", "latest_restorable_time", "license_model", "listener_endpoint", "maintenance_window",
+            "manage_master_user_password", "master_user_secret", "master_user_secret_kms_key_id",
+            "max_allocated_storage", "monitoring_interval", "monitoring_role_arn", "multi_tenant",
+            "nchar_character_set_name", "network_type", "option_group_name", "parameter_group_name", "password",
+            "password_wo", "password_wo_version", "performance_insights_enabled", "performance_insights_kms_key_id",
+            "performance_insights_retention_period", "port", "publicly_accessible", "region", "replica_mode",
+            "replicas", "replicate_source_db", "replicate_source_db_cluster", "resource_id", "skip_final_snapshot",
+            "snapshot_identifier", "status", "storage_encrypted", "storage_throughput", "storage_type", "tags",
+            "tags_all", "timezone", "upgrade_rollout_order", "upgrade_storage_config", "username",
+            "vpc_security_group_ids", "warning_event_categories",
+            "blue_green_update", "restore_to_point_in_time", "s3_import", "timeouts",
+        }),
+        evidence_components=("rds_open_source",),
+        documents=(
+            _doc(PRICING_RDS, "On-Demand DB instances are billed per hour; Multi-AZ deployments are billed at "
+                 "a separate, higher instance rate; storage, backup and I/O are billed separately."),
+            _doc(DOC_DB_INSTANCE, "engine_lifecycle_support defaults to open-source-rds-extended-support; "
+                 "backup_target and customer_owned_ip_enabled apply to RDS on Outposts."),
+        ),
+        tests=(
+            "tests/test_compute_models.py::test_db_instance_lifecycle_prices_single_and_multi_az",
+            "tests/test_compute_models.py::test_db_instance_unmodeled_engines_and_values_are_unknown",
+            "tests/test_compute_models.py::test_db_instance_static_estimate",
+        ),
+        limitations=("Only MySQL, PostgreSQL and MariaDB with no license model are priced.",),
+    ),
+    "aws_elasticache_replication_group": ModelSpec(
+        resource_type="aws_elasticache_replication_group",
+        components=(
+            Component("redis_valkey_node_hours", "priced", "nodes x 730 hours per month"),
+            Component("backup_storage", "external", "snapshots beyond the free allocation"),
+            Component("data_transfer", "external", "cross-AZ and cross-region transfer"),
+            Component("global_datastore_replication", "external", "cross-region replication traffic"),
+            Component("extended_support", "usage", "per-node-hour fee for engine versions past standard support"),
+            Component("sync_durability_and_outposts", "unmodeled-configuration", "separate products -> unknown"),
+            Component("per_shard_replica_counts", "unmodeled-configuration", "node_group_configuration -> unknown"),
+        ),
+        priced_attributes=frozenset({
+            "node_type", "engine", "num_cache_clusters", "num_node_groups", "replicas_per_node_group", "cluster_mode",
+        }),
+        guard_attributes=frozenset(guard_attributes("aws_elasticache_replication_group")),
+        neutral_attributes=frozenset({
+            "apply_immediately", "arn", "at_rest_encryption_enabled", "auth_token", "auth_token_update_strategy",
+            "auth_token_wo", "auth_token_wo_version", "auto_minor_version_upgrade", "automatic_failover_enabled",
+            "cluster_enabled", "configuration_endpoint_address", "description", "engine_version",
+            "engine_version_actual", "final_snapshot_identifier", "id", "ip_discovery", "kms_key_id",
+            "maintenance_window", "member_clusters", "multi_az_enabled", "network_type", "notification_topic_arn",
+            "parameter_group_name", "port", "preferred_cache_cluster_azs", "primary_endpoint_address",
+            "reader_endpoint_address", "region", "replication_group_id", "security_group_ids",
+            "security_group_names", "snapshot_arns", "snapshot_name", "snapshot_retention_limit", "snapshot_window",
+            "subnet_group_name", "tags", "tags_all", "transit_encryption_enabled", "transit_encryption_mode",
+            "user_group_ids", "log_delivery_configuration", "timeouts",
+        }),
+        evidence_components=("elasticache_node",),
+        documents=(
+            _doc(PRICING_ELASTICACHE, "On-Demand nodes are billed per hour at a rate that depends on the node "
+                 "type and engine; backup storage and data transfer are billed separately."),
+            _doc(DOC_ELASTICACHE_RG, "Cluster mode counts num_node_groups x (replicas_per_node_group + 1); "
+                 "num_cache_clusters defaults to 1 and conflicts with num_node_groups; engine defaults to redis."),
+        ),
+        tests=(
+            "tests/test_compute_models.py::test_elasticache_lifecycle_counts_nodes_and_applies_documented_defaults",
+            "tests/test_compute_models.py::test_elasticache_inconsistent_or_unmodeled_configuration_is_unknown",
+            "tests/test_compute_models.py::test_elasticache_static_estimate",
+        ),
+        limitations=("Engine versions past standard support add an extended-support fee that is not priced.",),
+    ),
+    "aws_redshift_cluster": ModelSpec(
+        resource_type="aws_redshift_cluster",
+        components=(
+            Component("provisioned_compute_node_hours", "priced", "nodes x 730 hours per month"),
+            Component("managed_storage", "usage", "ra3 managed storage is billed per GB-month"),
+            Component("snapshots_and_backups", "external", "storage beyond the free allocation"),
+            Component("concurrency_scaling", "usage", "billed per second beyond the free credits"),
+            Component("spectrum_and_data_transfer", "usage", "billed per terabyte scanned and transferred"),
+            Component("public_ipv4_addresses", "external", "billed when publicly_accessible"),
+            Component("multi_az_clusters", "unmodeled-configuration", "multi_az -> unknown"),
+            Component("restored_clusters", "unmodeled-configuration", "snapshot restore -> unknown"),
+        ),
+        priced_attributes=frozenset({"node_type", "number_of_nodes", "cluster_type", "multi_az"}),
+        guard_attributes=frozenset(guard_attributes("aws_redshift_cluster")),
+        neutral_attributes=frozenset({
+            "allow_version_upgrade", "apply_immediately", "aqua_configuration_status", "arn",
+            "automated_snapshot_retention_period", "availability_zone", "availability_zone_relocation_enabled",
+            "cluster_identifier", "cluster_namespace_arn", "cluster_nodes", "cluster_parameter_group_name",
+            "cluster_public_key", "cluster_revision_number", "cluster_subnet_group_name", "cluster_version",
+            "database_name", "default_iam_role_arn", "dns_name", "elastic_ip", "encrypted", "endpoint",
+            "enhanced_vpc_routing", "final_snapshot_identifier", "iam_roles", "id", "kms_key_id",
+            "maintenance_track_name", "manage_master_password", "manual_snapshot_retention_period",
+            "master_password", "master_password_secret_arn", "master_password_secret_kms_key_id",
+            "master_password_wo", "master_password_wo_version", "master_username", "owner_account", "port",
+            "preferred_maintenance_window", "publicly_accessible", "region", "skip_final_snapshot", "tags",
+            "tags_all", "vpc_security_group_ids", "timeouts",
+        }),
+        evidence_components=("redshift_node",),
+        documents=(
+            _doc(PRICING_REDSHIFT, "On-Demand provisioned clusters are billed per node-hour; managed storage, "
+                 "concurrency scaling and snapshots are billed separately."),
+            _doc(DOC_REDSHIFT, "number_of_nodes defaults to 1 and multi_az is optional."),
+            _doc(DOC_REDSHIFT_SRC, "The provider sends multi-node only when number_of_nodes is above 1 and "
+                 "single-node otherwise, so the node count alone decides the compute price."),
+        ),
+        tests=(
+            "tests/test_compute_models.py::test_redshift_lifecycle_uses_the_node_count_not_cluster_type",
+            "tests/test_compute_models.py::test_redshift_unmodeled_configuration_is_unknown",
+            "tests/test_compute_models.py::test_redshift_static_estimate",
+        ),
+        limitations=("Only single-AZ provisioned clusters are priced.",),
+    ),
+    "aws_opensearch_domain": ModelSpec(
+        resource_type="aws_opensearch_domain",
+        components=(
+            Component("data_node_hours", "priced", "instance_count x 730 hours per month"),
+            Component("dedicated_master_node_hours", "priced", "dedicated_master_count x 730 hours per month"),
+            Component("ebs_storage_and_iops", "external", "billed per GB-month on ebs_options"),
+            Component("ultrawarm_and_cold_storage", "unmodeled-configuration", "warm_enabled -> unknown"),
+            Component("coordinator_nodes", "unmodeled-configuration", "node_options -> unknown"),
+            Component("extended_support", "usage", "per-instance-hour fee for versions past standard support"),
+            Component("snapshots_and_data_transfer", "external", "S3 and transfer charges"),
+        ),
+        priced_attributes=frozenset({"cluster_config"}),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "access_policies", "advanced_options", "arn", "dashboard_endpoint", "dashboard_endpoint_v2",
+            "domain_endpoint_v2_hosted_zone_id", "domain_id", "domain_name", "endpoint", "endpoint_v2",
+            "engine_version", "id", "ip_address_type", "region", "tags", "tags_all",
+            "advanced_security_options", "aiml_options", "auto_tune_options", "cognito_options",
+            "deployment_strategy_options", "domain_endpoint_options", "ebs_options", "encrypt_at_rest",
+            "identity_center_options", "log_publishing_options", "node_to_node_encryption",
+            "off_peak_window_options", "snapshot_options", "software_update_options", "timeouts", "vpc_options",
+        }),
+        evidence_components=("opensearch_data_node",),
+        documents=(
+            _doc(PRICING_OPENSEARCH, "Provisioned domains are billed per instance-hour for data, dedicated "
+                 "main and warm nodes; storage and transfer are billed separately."),
+            _doc(DOC_OPENSEARCH, "cluster_config holds instance_type, instance_count, dedicated_master_* "
+                 "and warm_* arguments; warm_type and warm_count apply only when warm_enabled is true."),
+        ),
+        tests=(
+            "tests/test_compute_models.py::test_opensearch_lifecycle_prices_data_and_dedicated_master_nodes",
+            "tests/test_compute_models.py::test_opensearch_unmodeled_node_roles_are_unknown",
+            "tests/test_compute_models.py::test_opensearch_static_estimate",
+        ),
+        limitations=("UltraWarm, cold storage and coordinator nodes make the price unknown.",),
+    ),
 }
 
 EXCLUDED_COMPONENTS: dict[str, list[dict[str, str]]] = {
@@ -183,11 +469,22 @@ EXCLUDED_COMPONENTS: dict[str, list[dict[str, str]]] = {
 }
 
 
+_EVIDENCE_SCHEMA = 2
+
+
 def load_price_evidence() -> dict[str, Any]:
     text = files("optimizemycosts").joinpath("data", "price-evidence.json").read_text(encoding="utf-8")
     document = json.loads(text)
-    if not isinstance(document, dict) or document.get("schema_version") != 1:
+    if not isinstance(document, dict) or document.get("schema_version") != _EVIDENCE_SCHEMA:
         raise ValueError("Unsupported price evidence document.")
+    return document
+
+
+def load_evidence_tables() -> dict[str, Any]:
+    raw = files("optimizemycosts").joinpath("data", "price-evidence-tables.json.gz").read_bytes()
+    document = json.loads(gzip.decompress(raw))
+    if not isinstance(document, dict) or document.get("schema_version") != _EVIDENCE_SCHEMA:
+        raise ValueError("Unsupported price evidence tables.")
     return document
 
 
@@ -199,19 +496,64 @@ def _component(document: dict[str, Any], region: str, name: str) -> dict[str, An
     return None
 
 
+def table_digest(rows: list[list[str]]) -> str:
+    """Digest of a reference table. Must match scripts/verify_price_evidence.py."""
+    return hashlib.sha256("\n".join("\t".join(row) for row in sorted(rows)).encode("utf-8")).hexdigest()
+
+
+def _canonical_usd(value: Any) -> str:
+    return format(Decimal(str(value)).normalize(), "f")
+
+
+def _quote_for(pricing: Any, name: str, region: str) -> Any:
+    quotes = {
+        "nat_gateway_hours": lambda: pricing.nat_gateway_hourly_quote(region),
+        "ebs_gp2_storage": lambda: pricing.ebs_storage_quote("gp2", region),
+        "ebs_gp3_storage": lambda: pricing.ebs_storage_quote("gp3", region),
+        "public_ipv4_in_use": lambda: pricing.public_ipv4_hourly_quote(region),
+        "alb_hours": lambda: pricing.load_balancer_hourly_quote("application", region),
+        "nlb_hours": lambda: pricing.load_balancer_hourly_quote("network", region),
+    }
+    return quotes[name]()
+
+
+# Evidence table -> (catalog kind, function building the table key from catalog row attributes).
+_TABLE_CATALOG = {
+    "ec2_linux_shared": ("ec2_instance", lambda a: a["instanceType"]),
+    "rds_open_source": (
+        "rds_instance", lambda a: "|".join([a["instanceType"], a["databaseEngine"], a["deploymentOption"]]),
+    ),
+    "elasticache_node": ("elasticache_instance", lambda a: "|".join([a["instanceType"], a["cacheEngine"]])),
+    "redshift_node": ("redshift_node", lambda a: a["instanceType"]),
+    "opensearch_data_node": ("opensearch_node", lambda a: a["instanceType"]),
+}
+
+
+def _table_quote(pricing: Any, name: str, region: str, key: str) -> Any:
+    """The price the product actually selects for one table key, through the public quote method."""
+    parts = key.split("|")
+    if name == "ec2_linux_shared":
+        return pricing.on_demand_hourly_quote(parts[0], region)
+    if name == "rds_open_source":
+        engine = {"MySQL": "mysql", "PostgreSQL": "postgres", "MariaDB": "mariadb"}[parts[1]]
+        return pricing.rds_on_demand_hourly_quote(parts[0], region, multi_az=parts[2] == "Multi-AZ", engine=engine)
+    if name == "elasticache_node":
+        return pricing.elasticache_on_demand_hourly_quote(parts[0], parts[1].lower(), region)
+    if name == "redshift_node":
+        return pricing.redshift_node_hourly_quote(parts[0], region)
+    return pricing.opensearch_node_hourly_quote(parts[0], region)
+
+
 def price_evidence_mismatches(
-    spec: ModelSpec, document: dict[str, Any], pricing: Any,
+    spec: ModelSpec, document: dict[str, Any], pricing: Any, tables: dict[str, Any] | None = None,
 ) -> list[str]:
     """Compare the catalog selection with the independent reference for each evidenced region."""
     problems: list[str] = []
-    quote_for = {
-        "nat_gateway_hours": lambda region: pricing.nat_gateway_hourly_quote(region),
-        "ebs_gp2_storage": lambda region: pricing.ebs_storage_quote("gp2", region),
-        "ebs_gp3_storage": lambda region: pricing.ebs_storage_quote("gp3", region),
-        "public_ipv4_in_use": lambda region: pricing.public_ipv4_hourly_quote(region),
-    }
     for region in sorted(document["regions"]):
         for name in spec.evidence_components:
+            if name in document.get("table_selectors", {}):
+                problems.extend(_table_mismatches(name, region, document, pricing, tables))
+                continue
             expected = _component(document, region, name)
             if expected is None:
                 problems.append(f"{region}/{name}: no unique reference price")
@@ -221,7 +563,7 @@ def price_evidence_mismatches(
                 if in_use is None or Decimal(in_use["usd"]) != Decimal(expected["usd"]):
                     problems.append(f"{region}/{name}: idle and in-use rates differ")
                 continue
-            quote = quote_for[name](region)
+            quote = _quote_for(pricing, name, region)
             if quote is None:
                 problems.append(f"{region}/{name}: catalog has no unique price")
             elif quote.sku != expected["sku"] or Decimal(str(quote.amount)) != Decimal(expected["usd"]):
@@ -230,6 +572,45 @@ def price_evidence_mismatches(
                     f"{expected['sku']}={expected['usd']}"
                 )
     return problems
+
+
+def _table_mismatches(
+    name: str, region: str, document: dict[str, Any], pricing: Any, tables: dict[str, Any] | None,
+) -> list[str]:
+    if tables is None:
+        return [f"{region}/{name}: reference table is unavailable"]
+    table = tables["tables"].get(region, {}).get(name)
+    summary = document["tables"].get(region, {}).get(name)
+    if table is None or summary is None:
+        return [f"{region}/{name}: no reference table"]
+    rows = table["rows"]
+    if table_digest(rows) != summary["digest"] or len(rows) != summary["count"]:
+        return [f"{region}/{name}: reference table does not match its recorded digest"]
+    if table["ambiguous_keys"]:
+        return [f"{region}/{name}: {len(table['ambiguous_keys'])} reference keys have no unique price"]
+    problems: list[str] = []
+    # Exact row comparison with the catalog the product reads, in both directions.
+    kind, key_of = _TABLE_CATALOG[name]
+    catalog_rows: dict[str, list[tuple[str, str]]] = {}
+    for row in pricing.catalog_rows(kind):
+        if row["attributes"].get("regionCode") == region:
+            catalog_rows.setdefault(key_of(row["attributes"]), []).append((row["sku"], _canonical_usd(row["amount"])))
+    reference = {key: (sku, usd) for key, sku, usd in rows}
+    for key in sorted(set(catalog_rows) - set(reference)):
+        problems.append(f"{region}/{name}: catalog has {key} which the reference does not")
+    for key in sorted(set(reference) - set(catalog_rows)):
+        problems.append(f"{region}/{name}: catalog is missing {key}")
+    for key, entries in sorted(catalog_rows.items()):
+        if key in reference and entries != [reference[key]]:
+            problems.append(f"{region}/{name}: {key} catalog {entries} differs from reference {reference[key]}")
+    # What the product actually returns for every key must be the reference row.
+    for key, (sku, usd) in reference.items():
+        quote = _table_quote(pricing, name, region, key)
+        if quote is None:
+            problems.append(f"{region}/{name}: product selects no price for {key}")
+        elif quote.sku != sku or _canonical_usd(quote.amount) != usd:
+            problems.append(f"{region}/{name}: product selects {quote.sku}={quote.amount} for {key}, reference {sku}={usd}")
+    return problems[:50]
 
 
 def evaluate_model(
@@ -263,8 +644,8 @@ def evaluate_model(
         gates["price_evidence"] = {"passed": False, "problems": ["no pricing catalog available"]}
     else:
         try:
-            problems = price_evidence_mismatches(spec, load_price_evidence(), pricing)
-        except (OSError, ValueError, KeyError) as exc:
+            problems = price_evidence_mismatches(spec, load_price_evidence(), pricing, load_evidence_tables())
+        except (OSError, ValueError, KeyError, EOFError) as exc:
             problems = [f"price evidence unavailable: {exc}"]
         gates["price_evidence"] = {"passed": not problems, "problems": problems}
     verified = all(gate["passed"] for gate in gates.values())

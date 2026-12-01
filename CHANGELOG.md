@@ -41,11 +41,19 @@
 - `cost_completeness` in `estimate` and `scan-plan` JSON separates the known subtotal from unknown resources; Markdown, CSV (`pricing_status`), SARIF and the PR comment show unknowns and state that cost gates evaluate known increases only.
 - Audit mismatches carry catalog diagnostics (version, location kind, families, usage types, same-suffix alternatives) and an evidence-bound `root_cause`; unexplained rows are `unclassified`.
 
-- `aws_nat_gateway`, `aws_eip` and `aws_ebs_volume` can be `verified` when documentation, schema-attribute review, the provider version and an independent raw-offer price reference all pass; usage-based and external components are listed as excluded.
+- `aws_nat_gateway`, `aws_eip`, `aws_ebs_volume` and `aws_lb` can be `verified` when documentation, schema-attribute review, the provider version and an independent raw-offer price reference all pass; usage-based and external components are listed as excluded.
 - `catalog resource-coverage --lock-file` reads the provider version from `.terraform.lock.hcl` and records its source.
 - Static `estimate` prices `aws_eip`; plan and static paths share the same price guards.
 - Athena PySpark engine version 3 usage is priced only in the documented regions.
+- `--assume-os linux|none` and a reported operating-system assumption in every report (`cost_completeness.assumptions`).
+- EC2, RDS (MySQL, PostgreSQL, MariaDB), ElastiCache replication groups, Redshift and OpenSearch can be `verified`, backed by full independent reference tables and a shared guard table.
+- OpenSearch prices dedicated main nodes with the data nodes; warm and coordinator nodes make the domain unknown.
 ### Fixed
+- The bundled catalog had no RDS Multi-AZ rows and 531 duplicate ElastiCache keys (Outposts, Extended Support and SyncDurability products); both are rebuilt.
+- Plan pricing priced Dedicated, Spot, Windows and Local Zone EC2 instances at the shared Linux rate.
+- Common real plans were left unknown: RDS without `multi_az`, Redis without `engine`, Redshift with only `number_of_nodes`, and cluster-mode ElastiCache (the provider 6 arguments `num_node_groups` and `replicas_per_node_group` were not read).
+- `unresolved` `multi_az` strings are no longer treated as Multi-AZ; Memcached is no longer priced as a replication group.
+- ALB/NLB: `minimum_load_balancer_capacity`, `ipam_pools` and `customer_owned_ipv4_pool` make the price unknown; an omitted `load_balancer_type` is `application` only when the configuration proves it was omitted.
 - Plan pricing ignored a resource-level `region` argument and priced those resources in the provider region.
 - NAT Gateway selection no longer merges Regional, Transit Gateway and Cloud WAN variants and reports the zonal SKU; Public IPv4 reports the in-use SKU and requires an equal idle rate.
 - Zonal NAT gateways in real plans were left unknown because the plan reports the unset computed `availability_mode` as unknown; the documented provider defaults now apply when the configuration provably omits the arguments.

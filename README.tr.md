@@ -617,8 +617,10 @@ ile kilit dosyasından okunabilir (rapor `provider_version_source` alanını
 kaydeder). Şemadaki her
 AWS kaynağının statik ve plan desteğini ayrı gösterir; modelleri kısmi, yalnızca
 katalog modeli, bağımsız doğrulaması olmayan doğrudan ücretsiz sınıflandırma
-veya desteklenmeyen olarak etiketler. `aws_nat_gateway`, `aws_eip` ve
-`aws_ebs_volume` `verified` olabilir; bunun için rapor anında tüm doğrulama
+veya desteklenmeyen olarak etiketler. `aws_nat_gateway`, `aws_eip`,
+`aws_ebs_volume`, `aws_lb` (ALB/NLB saatlik), `aws_instance`, `aws_db_instance` (MySQL, PostgreSQL ve
+MariaDB), `aws_elasticache_replication_group`, `aws_redshift_cluster` ve `aws_opensearch_domain`
+`verified` olabilir; bunun için rapor anında tüm doğrulama
 kapıları geçmelidir (alıntılanmış AWS dokümanı, gözden geçirilmemiş provider
 şeması özniteliği olmaması, katalog fiyatı ve SKU'sunun ham AWS offer
 dosyalarından türetilen bağımsız referansla eşleşmesi ve incelenen provider
@@ -626,8 +628,17 @@ sürümü). Verified tam fatura anlamına gelmez: NAT veri işleme veya EBS
 snapshot gibi kullanıma bağlı ve harici bileşenler dışarıda bırakılmış olarak
 listelenir ve asla sıfır sayılmaz; desteklenmeyen yapılandırmalar (regional veya
 private NAT, BYOIP/IPAM adresleri, dahil taban değerin üzerindeki gp3, diğer
-volume tipleri, Outposts) bilinmeyen kalır. Yeni bir provider özniteliği veya
-eskimiş fiyat referansı, inceleme yapılana kadar etiketi kaldırır. Yerleşik spec'ler ayrıca isteğe bağlı veya devre dışı olarak gösterilir.
+volume tipleri, Outposts, Spot veya dedicated EC2, diğer RDS motorları, warm OpenSearch düğümleri)
+bilinmeyen kalır. Instance tarzı modellerde referans, ham offer dosyalarından türetilen tam bir satır
+tablosudur (EC2, RDS, ElastiCache, Redshift, OpenSearch); katalogla iki yönde ve ürünün her anahtar için
+gerçekte seçtiği fiyatla karşılaştırılır. Yeni bir provider özniteliği veya
+eskimiş fiyat referansı, inceleme yapılana kadar etiketi kaldırır.
+
+AMI işletim sistemini göstermez; bu yüzden EC2 açık bir varsayımla Linux olarak fiyatlanır. Her rapor
+(terminal, JSON, Markdown, PR yorumu, SARIF) varsayımı kaynağı ve etkilediği kaynak sayısıyla listeler.
+`--assume-os linux` varsayımı açıkça belirtir; `--assume-os none` EC2 instance'larını bilinmeyen bırakır.
+Belgelenmiş provider varsayılanları (örneğin RDS `multi_az` veya ElastiCache `engine`) yalnızca yapılandırma
+argümanı kesin olarak içermiyorsa uygulanır. Yerleşik spec'ler ayrıca isteğe bağlı veya devre dışı olarak gösterilir.
 Kapsam raporu öncelikli kaynaklar için ayrıca ihtiyatlı ücret sınıflandırması,
 kanıt bağlantıları ve bilinen bileşen desteğini gösterir. Bağımsız sınıflandırma
 kanıtı olmayan kaynaklar, önceki doğrulanmamış doğrudan ücretsiz etiketleri

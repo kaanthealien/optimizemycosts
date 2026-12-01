@@ -314,6 +314,8 @@ def test_opensearch_data_node_estimates_are_partial_and_unknown_values_stay_unkn
             instance_type = "m6g.large.search"
             instance_count = 2
             dedicated_master_enabled = true
+            dedicated_master_type = "m6g.large.search"
+            dedicated_master_count = 3
           }
         }
         resource "aws_opensearch_domain" "unknown" {
@@ -325,7 +327,8 @@ def test_opensearch_data_node_estimates_are_partial_and_unknown_values_stay_unkn
     """)
     values = {"cluster_config": [{
         "instance_type": "m6g.large.search", "instance_count": 2,
-        "dedicated_master_enabled": True, "master_user_password": "do-not-report",
+        "dedicated_master_enabled": True, "dedicated_master_type": "m6g.large.search",
+        "dedicated_master_count": 3, "master_user_password": "do-not-report",
     }]}
     unknown = _change("aws_opensearch_domain", "aws_opensearch_domain.unknown", ["update"], values, values)
     unknown["change"]["after_unknown"] = {"cluster_config": [{"instance_count": True}]}
@@ -335,7 +338,11 @@ def test_opensearch_data_node_estimates_are_partial_and_unknown_values_stay_unkn
         _change("aws_opensearch_domain", "aws_opensearch_domain.search", ["create"], None, values),
         _change("aws_opensearch_domain", "aws_opensearch_domain.removed", ["delete"], values, None),
         _change("aws_opensearch_domain", "aws_opensearch_domain.scale", ["update"], values, {
-            "cluster_config": [{"instance_type": "m6g.large.search", "instance_count": 3}],
+            "cluster_config": [{
+                "instance_type": "m6g.large.search", "instance_count": 3,
+                "dedicated_master_enabled": True, "dedicated_master_type": "m6g.large.search",
+                "dedicated_master_count": 3,
+            }],
         }),
         unknown,
         unknown_region,
@@ -357,18 +364,20 @@ def test_opensearch_data_node_estimates_are_partial_and_unknown_values_stay_unkn
     plan_rows = {row["resource_name"]: row for row in payload["findings"] if row["meta"].get("plan_change")}
     rate = PublicCatalogPricing(offline=True).opensearch_node_hourly_quote("m6g.large.search")
     assert rate is not None
-    assert static_rows["aws_opensearch_domain.search"]["monthly_usd"] == round(rate.amount * 730 * 4, 2)
+    assert static_rows["aws_opensearch_domain.search"]["monthly_usd"] == round(rate.amount * 730 * 5 * 2, 2)
     assert static_rows["aws_opensearch_domain.unknown"]["monthly_usd"] is None
-    assert plan_rows["aws_opensearch_domain.search"]["optimized_monthly_cost"] == round(rate.amount * 730 * 2, 2)
+    # Two data nodes plus three dedicated main nodes share one price table.
+    assert plan_rows["aws_opensearch_domain.search"]["optimized_monthly_cost"] == round(rate.amount * 730 * 5, 2)
     assert plan_rows["aws_opensearch_domain.removed"]["optimized_monthly_cost"] == 0.0
+    # One more data node; the three dedicated main nodes are unchanged.
     assert plan_rows["aws_opensearch_domain.scale"]["estimated_monthly_change"] == round(
-        round(rate.amount * 730 * 3, 2) - round(rate.amount * 730 * 2, 2), 2
+        round(rate.amount * 730 * 6, 2) - round(rate.amount * 730 * 5, 2), 2
     )
     for name in ("unknown", "unknown_region", "region_change", "invalid_region"):
         assert plan_rows[f"aws_opensearch_domain.{name}"]["optimized_monthly_cost"] is None
     west = PublicCatalogPricing(offline=True).opensearch_node_hourly_quote("m6g.large.search", "eu-west-1")
     assert west is not None
-    assert plan_rows["aws_opensearch_domain.west"]["optimized_monthly_cost"] == round(west.amount * 730 * 2, 2)
+    assert plan_rows["aws_opensearch_domain.west"]["optimized_monthly_cost"] == round(west.amount * 730 * 5, 2)
     assert sum(row["meta"].get("pricing_support") == "usage-based-unpriced" for row in payload["findings"]) == 8
     assert payload["unsupported_aws_resource_changes"] == 0
 
