@@ -19,7 +19,7 @@ from optimizemycosts.pricing.service_availability import ATHENA_PYSPARK_V3_REGIO
 from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS, MODELS
 from optimizemycosts.pricing.price_guards import guard_violation
 from optimizemycosts.pricing.provider_defaults import apply_defaults
-from optimizemycosts.pricing.no_direct_charge import is_iam_no_direct_charge
+from optimizemycosts.pricing.no_direct_charge import CONDITIONAL_NO_DIRECT_CHARGE, is_iam_no_direct_charge
 from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT, static_completeness
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.usage import (
@@ -267,7 +267,9 @@ def _price_static_model(
         row["applied_assumptions"] = [assumption] if assumption else []
 
 
-def _free_reason(resource_type: str, categories: ZeroCostCategories | None) -> tuple[str, str | None, bool] | None:
+def _free_reason(
+    resource_type: str, categories: ZeroCostCategories | None, attributes: dict | None = None,
+) -> tuple[str, str | None, bool] | None:
     """(description, documentation url, from the categories file) for a no-direct-charge type, else None."""
     if categories is not None and categories.matches(resource_type):
         return (
@@ -282,11 +284,17 @@ def _free_reason(resource_type: str, categories: ZeroCostCategories | None) -> t
     if resource_type in TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES:
         description, url = TerraformPlanScanner.NO_DIRECT_CHARGE_RESOURCES[resource_type]
         return description, url, False
+    if resource_type in CONDITIONAL_NO_DIRECT_CHARGE and attributes is not None:
+        description, url, is_free = CONDITIONAL_NO_DIRECT_CHARGE[resource_type]
+        if "dynamic" not in attributes and is_free({key: _scalar(value) for key, value in attributes.items()}):
+            return description, url, False
     return None
 
 
-def _apply_free(row: dict, resource_type: str, categories: ZeroCostCategories | None) -> None:
-    description, url, from_categories = _free_reason(resource_type, categories)  # type: ignore[misc]
+def _apply_free(
+    row: dict, resource_type: str, categories: ZeroCostCategories | None, attributes: dict | None = None,
+) -> None:
+    description, url, from_categories = _free_reason(resource_type, categories, attributes)  # type: ignore[misc]
     row["status"] = "no-direct-charge"
     row["monthly_usd"] = 0.0
     if from_categories:
@@ -529,10 +537,10 @@ def estimate_root_module(
                     )
                 resources.append(row)
                 continue
-            if _free_reason(resource_type, zero_cost_categories) is not None and count != 0:
+            if _free_reason(resource_type, zero_cost_categories, attributes) is not None and count != 0:
                 # A free resource costs nothing for any count and in any region, so an unresolved
                 # count, for_each or region does not make it unknown.
-                _apply_free(row, resource_type, zero_cost_categories)
+                _apply_free(row, resource_type, zero_cost_categories, attributes)
             elif "for_each" in attributes or type(count) is not int or count < 0:
                 row["reason"] = "Resource count or for_each cannot be resolved."
             elif region_error or resource_region is None:
