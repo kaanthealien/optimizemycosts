@@ -129,6 +129,49 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "https://aws.amazon.com/ses/pricing/",
         ("aws_ses_domain_identity", "aws_ses_domain_dkim"),
     ),
+    (
+        # Lifecycle transitions, replication, request metrics, inventory, analytics, Intelligent-Tiering
+        # monitoring and Transfer Acceleration are billed and therefore not listed.
+        "S3 bucket access, encryption, versioning, website, logging and notification settings have no "
+        "charge; storage, requests and data transfer are billed on the bucket (and KMS on the key).",
+        "https://aws.amazon.com/s3/pricing/",
+        (
+            "aws_s3_bucket_public_access_block", "aws_s3_account_public_access_block", "aws_s3_bucket_versioning",
+            "aws_s3_bucket_server_side_encryption_configuration", "aws_s3_bucket_ownership_controls",
+            "aws_s3_bucket_policy", "aws_s3_bucket_acl", "aws_s3_bucket_cors_configuration",
+            "aws_s3_bucket_website_configuration", "aws_s3_bucket_object_lock_configuration",
+            "aws_s3_bucket_notification", "aws_s3_bucket_logging", "aws_s3_bucket_request_payment_configuration",
+        ),
+    ),
+    (
+        "Lambda permissions, aliases, URLs, layers and async invoke settings have no charge; requests, "
+        "duration and provisioned concurrency are billed on the function.",
+        "https://aws.amazon.com/lambda/pricing/",
+        (
+            "aws_lambda_permission", "aws_lambda_function_event_invoke_config", "aws_lambda_alias",
+            "aws_lambda_layer_version", "aws_lambda_layer_version_permission", "aws_lambda_function_url",
+        ),
+    ),
+    (
+        "SQS queue and redrive policies have no charge; requests are billed on the queue.",
+        "https://aws.amazon.com/sqs/pricing/",
+        ("aws_sqs_queue_policy", "aws_sqs_queue_redrive_policy", "aws_sqs_queue_redrive_allow_policy"),
+    ),
+    (
+        "SNS topic policies and subscriptions have no charge; publishes and deliveries are billed on the topic.",
+        "https://aws.amazon.com/sns/pricing/",
+        ("aws_sns_topic_policy", "aws_sns_topic_subscription"),
+    ),
+    (
+        "EventBridge rules and targets have no charge; custom events and API destination calls are billed.",
+        "https://aws.amazon.com/eventbridge/pricing/",
+        ("aws_cloudwatch_event_rule", "aws_cloudwatch_event_target"),
+    ),
+    (
+        "CloudWatch Logs resource policies have no charge; ingested and stored logs are billed.",
+        "https://aws.amazon.com/cloudwatch/pricing/",
+        ("aws_cloudwatch_log_resource_policy",),
+    ),
 )
 
 FAMILY_NO_DIRECT_CHARGE_RESOURCES: dict[str, tuple[str, str]] = {
@@ -146,6 +189,12 @@ CONDITIONAL_NO_DIRECT_CHARGE: dict[str, tuple[str, str, object]] = {
         "https://aws.amazon.com/systems-manager/pricing/",
         # The provider default tier is Standard; any other or unresolved tier is not free.
         lambda attributes: attributes.get("tier", "Standard") == "Standard",
+    ),
+    "aws_lambda_event_source_mapping": (
+        "Lambda event source mappings in the default (on-demand) mode have no charge; provisioned "
+        "pollers and enhanced metrics are billed.",
+        "https://aws.amazon.com/lambda/pricing/",
+        lambda attributes: not ({"provisioned_poller_config", "metrics_config"} & set(attributes)),
     ),
     "aws_codedeploy_deployment_group": (
         "CodeDeploy deployments to EC2, Lambda and ECS have no charge; on-premises instance updates are billed.",
