@@ -42,6 +42,21 @@ ATTRIBUTES_BY_KIND = {
     "eks_standard_cluster": ("regionCode",),
     "redshift_node": ("regionCode", "instanceType", "locationType", "operation"),
     "opensearch_node": ("regionCode", "instanceType", "locationType", "operation"),
+    "kms_key": ("regionCode", "usagetype"),
+    "secretsmanager_secret": ("regionCode", "usagetype"),
+    "cloudwatch_alarm_standard": ("regionCode", "usagetype"),
+    "cloudwatch_alarm_high_resolution": ("regionCode", "usagetype"),
+    "vpc_interface_endpoint": ("regionCode", "usagetype", "endpointType"),
+}
+# Fixed monthly or hourly fees selected by exactly one usage type each. The region prefix of KMS
+# usage types is the full region code ("eu-central-1-KMS-Keys"); the others use the short code.
+FIXED_FEE_PRODUCTS: dict[str, tuple[str, str, str, str]] = {
+    # kind: (service code, product family, usage type pattern after the region prefix, unit)
+    "kms_key": ("awskms", "Encryption Key", r"KMS-Keys", "Keys"),
+    "secretsmanager_secret": ("AWSSecretsManager", "Secret", r"AWSSecretsManager-Secrets?", "Secrets"),
+    "cloudwatch_alarm_standard": ("AmazonCloudWatch", "Alarm", r"CW:AlarmMonitorUsage", "Alarms"),
+    "cloudwatch_alarm_high_resolution": ("AmazonCloudWatch", "Alarm", r"CW:HighResAlarmMonitorUsage", "Alarms"),
+    "vpc_interface_endpoint": ("AmazonVPC", "VpcEndpoint", r"VpcEndpoint-Hours", "Hrs"),
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
@@ -60,6 +75,7 @@ REQUIRED_CATALOG_KINDS = frozenset(
         "eks_standard_cluster",
         "redshift_node",
         "opensearch_node",
+        *FIXED_FEE_PRODUCTS,
     }
 )
 
@@ -77,6 +93,16 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         return None
     family = product.get("productFamily")
     instance_type = attributes.get("instanceType")
+    for kind, (service_code, product_family, usage_pattern, _unit) in FIXED_FEE_PRODUCTS.items():
+        if (
+            family == product_family
+            and attributes.get("servicecode") == service_code
+            and re.fullmatch(rf"(?:[A-Z0-9]+-|{re.escape(region)}-)?{usage_pattern}", str(attributes.get("usagetype", "")))
+            and (kind != "vpc_interface_endpoint" or (
+                attributes.get("endpointType") == "PrivateLink" and attributes.get("operation") == "VpcEndpoint"
+            ))
+        ):
+            return kind
     if (
         family == "Amazon OpenSearch Service Instance"
         and attributes.get("servicecode") == "AmazonES"
@@ -254,7 +280,12 @@ def _normalize_region(
             for dimension in term.get("priceDimensions", {}).values():
                 unit = dimension.get("unit")
                 normalized_unit = "Hrs" if unit in {"Hrs", "hours", "Hours"} else unit
-                if normalized_unit not in {"Hrs", "GB-Mo"} or dimension.get("beginRange", "0") != "0":
+                fixed = FIXED_FEE_PRODUCTS.get(kind)
+                allowed_units = {fixed[3]} if fixed is not None else {"Hrs", "GB-Mo"}
+                if normalized_unit not in allowed_units or dimension.get("beginRange", "0") != "0":
+                    continue
+                if fixed is not None and dimension.get("endRange") != "Inf":
+                    # A fixed fee is a single flat rate; a tiered dimension is a different product.
                     continue
                 if kind == "ebs_storage" and (
                     normalized_unit != "GB-Mo" or dimension.get("endRange") != "Inf"
@@ -382,6 +413,9 @@ def main() -> None:
             "AmazonEKS",
             "AmazonRedshift",
             "AmazonES",
+            "awskms",
+            "AWSSecretsManager",
+            "AmazonCloudWatch",
         )
     }
     missing = [str(path) for path in files.values() if not path.is_file()]
