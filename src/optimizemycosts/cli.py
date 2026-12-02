@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, NoReturn, Optional
@@ -441,7 +443,13 @@ def catalog_inventory(
 @app.command("estimate")
 def estimate(
     path: Path = typer.Argument(Path("."), help="Terraform root or local Terragrunt unit/directory."),
-    region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="Assumed AWS region."),
+    region: Optional[str] = typer.Option(
+        None, "--region", "-r",
+        help=(
+            "AWS region assumed where the code sets none; also applied to provider regions that cannot be "
+            "resolved. Without it, AWS_REGION or AWS_DEFAULT_REGION is used, as Terraform does, then the default."
+        ),
+    ),
     offline: bool = typer.Option(False, "--offline", help="Use the bundled or cached regional catalog without network access."),
     assume_os: Optional[Literal["linux", "none"]] = typer.Option(
         None, "--assume-os",
@@ -482,6 +490,7 @@ def estimate(
     if not path.is_dir():
         typer.secho(f"Directory not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
+    region, region_source = _assumed_region(region)
     pricing = _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
     if pricing is None:
         raise RuntimeError("Pricing source selection returned no provider.")
@@ -528,6 +537,7 @@ def estimate(
             resource_specs=resource_specs, zero_cost_categories=zero_cost_categories,
             compare_regions=tuple(compare_region or ()),
             source_map=load_module_source_map(module_source_map) if module_source_map is not None else None,
+            assume_unresolved_region=region_source == "cli", assumed_region_source=region_source,
         )
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
@@ -648,6 +658,20 @@ def _build_pricing(
     return None
 
 
+_REGION_CODE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d+$")
+
+
+def _assumed_region(explicit: str | None) -> tuple[str, str]:
+    """(region, source): --region, then AWS_REGION / AWS_DEFAULT_REGION like Terraform, then the default."""
+    if explicit is not None:
+        return explicit, "cli"
+    for variable in ("AWS_REGION", "AWS_DEFAULT_REGION"):
+        value = os.environ.get(variable, "").strip()
+        if _REGION_CODE.fullmatch(value):
+            return value, "environment"
+    return DEFAULT_REGION, "default"
+
+
 def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
     services = ", ".join(sorted(pricing.pricing_errors))
     if isinstance(pricing, DistributedCatalogPricing):
@@ -660,8 +684,9 @@ def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
     if isinstance(pricing, PublicCatalogPricing):
         if "PublicCatalogRegion" in pricing.pricing_errors:
             return (
-                f"The public AWS price catalog does not include {pricing.region}; "
-                "unknown prices remain unset."
+                f"The bundled AWS price catalog does not include {pricing.region}. Use "
+                "--pricing-source aws-regional (downloads the public AWS price files for that region "
+                "once, then works with --offline) or --pricing-source distributed."
             )
         if "PublicCatalogBundledFallback" in pricing.pricing_errors:
             snapshot = pricing.catalog_published_at or "unknown date"

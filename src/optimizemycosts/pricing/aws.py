@@ -372,6 +372,13 @@ class AWSPricing:
 
 
 class PublicCatalogPricing(AWSPricing):
+    def catalog_regions(self) -> frozenset[str] | None:
+        """Regions present in the loaded catalog, or None before a catalog is loaded."""
+        catalog = getattr(self, "_catalog", None)
+        if not isinstance(catalog, dict):
+            return None
+        return frozenset(catalog.get("source_publication_dates", {}))
+
     """Credential-free prices from the project's compact public AWS catalog."""
 
     source_name = "AWS public Price List catalog"
