@@ -557,11 +557,21 @@ def estimate(
         if "documentation_url" in resource:
             reason.append("\nAWS documentation", style=f"link {resource['documentation_url']}")
         for recommendation in resource.get("recommendations", []):
-            reason.append(
-                f"\nAlternative {recommendation['alternative']}: "
-                f"${recommendation['alternative_monthly_usd']:.2f}/month. "
-                f"{recommendation.get('limitations', '')}"
+            alternative = recommendation["alternative_monthly_usd"]
+            savings = recommendation.get("monthly_savings_usd")
+            label = {"conditional": "If applicable", "configuration": "Consider"}.get(
+                recommendation.get("kind", "price"), "Alternative",
             )
+            price_text = (
+                f"${alternative:.2f}/month (saves ${savings:.2f})" if alternative is not None and savings
+                else f"${alternative:.2f}/month" if alternative is not None
+                else "saving depends on usage"
+            )
+            reason.append(f"\n{label} {recommendation['alternative']}: {price_text}. ", style="green")
+            reason.append(recommendation.get("message", "") + " ")
+            if recommendation.get("evidence"):
+                reason.append(f"Why: {recommendation['evidence']}. ")
+            reason.append(recommendation.get("limitations", ""), style="dim")
         for comparison in resource.get("region_comparisons", []):
             region_amount = comparison["monthly_usd"]
             if region_amount is None:
@@ -583,6 +593,14 @@ def estimate(
         f"priced {counts['priced']}  ·  no direct charge {counts['no_direct_charge']}  ·  "
         f"unknown {counts['unknown']}"
     )
+    summary = result.get("recommendation_summary") or {}
+    if summary.get("count"):
+        console.print(
+            f"[green]Recommendations: {summary['count']}  ·  price-based savings up to "
+            f"${summary['price_monthly_savings_usd']:,.2f}/month  ·  conditional savings up to "
+            f"${summary['conditional_monthly_savings_usd']:,.2f}/month  ·  "
+            f"{summary['configuration_count']} usage-dependent[/green]"
+        )
     for resource_type, names in completeness.get("excluded_components", {}).items():
         console.print(f"Not included for {resource_type}: {', '.join(names)}")
     for assumption in completeness.get("assumptions", []):
