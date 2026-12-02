@@ -217,9 +217,19 @@ dedicated or unresolved EC2 tenancy, EC2 instance market options, and EKS
 Outposts clusters are also unknown. A literal
 resource `region` takes precedence over a resolved AWS provider
 region, including a named provider alias. If no default provider region is
-specified, `--region` is assumed; unresolved provider references or regions
-are not guessed. Each result includes `region_source` (`resource`, `provider`
-or `assumed`). Even priced resources are partial: storage,
+specified, a region is assumed, in this order: `--region`, then `AWS_REGION` or
+`AWS_DEFAULT_REGION` (as Terraform does), then `eu-central-1`; the report states which
+(`region_assumption_source`: `cli`, `environment` or `default`). A provider region that is
+configured but cannot be resolved (for example `region = var.region` with no value) stays
+unknown unless `--region` is given explicitly; it is then applied and reported as
+`user-assumed`. Unresolved provider references are not guessed. Each result includes
+`region_source` (`resource`, `provider`, `assumed` or `user-assumed`).
+
+The bundled catalog covers six regions. A resource in another region is reported as
+unknown with that reason; `--pricing-source aws-regional` downloads the public AWS price
+files for the regions and services in use (no credentials, no code sent) and caches them for
+`--offline` runs, and `--pricing-source distributed` reads only the needed shards from a
+published catalog. Even priced resources are partial: storage,
 traffic, and other charges may be missing. The report includes a
 `cost_completeness` block with a known subtotal of the modeled components only,
 the counts of priced, no-direct-charge and unknown resources, the unknown
