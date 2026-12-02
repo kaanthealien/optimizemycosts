@@ -161,6 +161,11 @@ STATIC_MODELS = frozenset({
 })
 
 
+# Types the static path can price; an unknown row of these types outside the bundled regions is
+# explained instead of reported with the generic catalog reason.
+_PRICED_TYPES = STATIC_MODELS | {"aws_ecs_service", "aws_eks_cluster"}
+
+
 def operating_system_assumption(pricing: object) -> dict | None:
     value = getattr(pricing, "assumed_operating_system", "linux")
     if value is None:
@@ -406,8 +411,14 @@ def estimate_root_module(
     zero_cost_categories: ZeroCostCategories | None = None,
     compare_regions: tuple[str, ...] = (),
     source_map: dict[str, Path] | None = None,
+    assume_unresolved_region: bool = False,
+    assumed_region_source: str = "default",
 ) -> dict:
-    """Estimate selected components from statically resolved local configuration."""
+    """Estimate selected components from statically resolved local configuration.
+
+    ``assumed_region_source`` says where the assumed region came from (cli, environment or default);
+    ``assume_unresolved_region`` also applies it to provider regions that cannot be resolved.
+    """
     if resource_specs is not None and specs is None:
         specs = {k: v.components for k, v in resource_specs.items()}
     if any(not isinstance(region, str) or not _REGION.fullmatch(region) for region in compare_regions):
@@ -431,7 +442,9 @@ def estimate_root_module(
         for resource_type, name, attributes in _static_resources(document):
             if not resource_type.startswith("aws_"):
                 continue
-            resource_region, region_source, region_error = _resource_region(attributes, providers, pricing.region)
+            resource_region, region_source, region_error = _resource_region(
+                attributes, providers, pricing.region, assume_unresolved=assume_unresolved_region,
+            )
             address = (
                 f"{prefix}.{resource_type}.{name}"
                 if prefix and not prefix.endswith("::")
@@ -749,15 +762,28 @@ def estimate_root_module(
     }
     if len(publication_dates) > 1:
         warnings.append("Prices use different catalog publication dates; see each resource.")
+    bundled = getattr(pricing, "catalog_regions", lambda: None)()
+    if bundled:
+        for row in resources:
+            if (
+                row["status"] == "unknown" and row.get("region") and row["region"] not in bundled
+                and row.get("resource_type") in _PRICED_TYPES
+            ):
+                row["reason"] = (
+                    f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}); use "
+                    "--pricing-source aws-regional (AWS public price files, cached locally) or distributed."
+                )
     return {
         "region_assumption": pricing.region,
+        "region_assumption_source": assumed_region_source,
         "catalog_publication_date": (
             next(iter(publication_dates)) if len(publication_dates) == 1
             else pricing.catalog_published_at if not publication_dates else None
         ),
         "pricing_source": pricing.source_name,
         "assumptions": [
-            "The selected region is assumed when no resource or provider region is specified.",
+            f"The region {pricing.region} ({assumed_region_source}) is assumed when no resource or provider region is specified"
+            + ("; it is also applied to provider regions that cannot be resolved." if assume_unresolved_region else "."),
             "Only supported static expressions, local Terraform modules and local Terragrunt inputs are resolved.",
             "Environment variables, explicit variable files, Terraform state and workspaces are not read; defaults may be overridden at runtime.",
             "Hourly charges assume 730 hours per month. Estimates are not actual spend.",
