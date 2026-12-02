@@ -675,7 +675,10 @@ def test_static_ecs_fargate_service_uses_task_size_through_tostring_and_rejects_
     rows = {r["address"]: r for r in estimate_root_module(tmp_path, Pricing())["resources"]}
     assert rows["aws_ecs_service.app"]["monthly_usd"] == 20.72
     assert rows["aws_ecs_service.app"]["status"] == "partial"
-    assert calls == [(256, 512, "X86_64", "eu-central-1")]
+    # The estimate uses the x86 rate; the ARM64 quote is only the recommendation's comparison, and an
+    # equal price produces no recommendation.
+    assert calls == [(256, 512, "X86_64", "eu-central-1"), (256, 512, "ARM64", "eu-central-1")]
+    assert "recommendations" not in rows["aws_ecs_service.app"]
     for name in ("ec2", "unresolved", "external"):
         assert rows[f"aws_ecs_service.{name}"]["monthly_usd"] is None
 

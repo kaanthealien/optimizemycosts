@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from optimizemycosts.enrich import _fargate_service_plan_price, _monthly_plan_price, enrich_findings
+from optimizemycosts.enrich import _fargate_service_plan_price, _monthly_plan_price
 from optimizemycosts.pricing.aws import PublicCatalogPricing
 from optimizemycosts.pricing.declarative import (
     ComponentSpec,
@@ -20,6 +20,7 @@ from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS, MODELS
 from optimizemycosts.pricing.price_guards import guard_violation
 from optimizemycosts.pricing.provider_defaults import apply_defaults
 from optimizemycosts.pricing.usage_based import usage_reason
+from optimizemycosts.recommendations import Context, recommend, recommend_project, summarize_recommendations
 from optimizemycosts.pricing.no_direct_charge import CONDITIONAL_NO_DIRECT_CHARGE, is_iam_no_direct_charge
 from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT, static_completeness
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
@@ -31,7 +32,7 @@ from optimizemycosts.pricing.usage import (
 )
 from optimizemycosts.scanner.static_modules import _instances, _resolve, _resource_region, resolve_static_project
 from optimizemycosts.scanner.terraform import (
-    TerraformPlanScanner, TerraformScanner, _ecs_architecture, _ecs_cpu_units, _ecs_memory_mib,
+    TerraformPlanScanner, _ecs_architecture, _ecs_cpu_units, _ecs_memory_mib,
     _elasticache_node_count, _iter_resources, _scalar, _unquote,
 )
 
@@ -306,6 +307,8 @@ def _price_static_model(
         row["reason"] = "A literal supported configuration and a matching catalog price are required."
         return
     _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type])
+    # The recommendation rules re-price alternatives from exactly these values.
+    row["_values"] = values
     if resource_type == "aws_instance":
         assumption = operating_system_assumption(pricing)
         row["applied_assumptions"] = [assumption] if assumption else []
@@ -392,6 +395,7 @@ def _price_ecs_service(
         return
     row["status"] = "partial"
     row["monthly_usd"] = price
+    row["_ecs"] = (task, desired * count)
     row["reason"] = (
         "Linux Fargate vCPU and memory for the desired tasks only; autoscaling, ephemeral storage, load "
         "balancers, data transfer and other charges are excluded."
@@ -677,72 +681,17 @@ def estimate_root_module(
                         }
                     else:
                         row["reason"] = "No matching EKS standard-support price is available."
-            if resource_type == "aws_instance" and row["status"] == "partial" and resource_region is not None:
-                findings = TerraformScanner(region=resource_region)._scan_resource(
-                    resource_type, address, attributes, path.name
-                )
-                enrich_findings(findings, pricing)
-                recommendations = []
-                for finding in findings:
-                    alternative = finding.meta.get("alternative")
-                    comparison = finding.meta.get("catalog_pricing", {}).get("alternative")
-                    if (
-                        not alternative or not isinstance(comparison, dict)
-                        or comparison.get("currency") != "USD" or comparison.get("unit") != "Hrs"
-                        or finding.optimized_monthly_cost is None
-                        or comparison["unit_price"] >= row["catalog_pricing"]["unit_price"]
-                    ):
-                        continue
-                    alternative_monthly = round(comparison["unit_price"] * 730 * count, 2)
-                    recommendations.append({
-                        "message": finding.recommendation,
-                        "alternative": alternative,
-                        "alternative_monthly_usd": alternative_monthly,
-                        "catalog_pricing": {
-                            **comparison, "quantity": 730 * count, "estimated_monthly_usd": alternative_monthly,
-                        },
-                        "limitations": "On-Demand Linux compute comparison only; verify workload and architecture compatibility.",
-                    })
-                if recommendations:
-                    row["recommendations"] = recommendations
-            if (
-                resource_type == "aws_ebs_volume"
-                and row["status"] == "partial"
-                and _scalar(attributes.get("type")) == "gp2"
-                and resource_region is not None
+            # Resources that are not created (count = 0) or whose count is unresolved get no advice.
+            if resource_region is not None and row["status"] != "not-created" and (
+                row["monthly_usd"] is not None or (type(count) is int and count > 0 and "for_each" not in attributes)
             ):
-                size = _scalar(attributes.get("size"))
-                alternative_price, alternative_quote, quantity = _monthly_plan_price(
-                    pricing, resource_type,
-                    {"type": "gp3", "size": size, "iops": 3000, "throughput": 125},
-                    resource_region,
-                )
-                if (
-                    alternative_price is not None and alternative_quote is not None
-                    and alternative_quote.currency == "USD"
-                    and alternative_quote.unit == "GB-Mo"
-                    and quantity is not None
-                    and alternative_quote.amount < row["catalog_pricing"]["unit_price"]
-                ):
-                    alternative_monthly = round(alternative_quote.amount * quantity * count, 2)
-                    row["recommendations"] = [{
-                        "message": "Consider gp3 instead of gp2.",
-                        "alternative": "gp3",
-                        "alternative_monthly_usd": alternative_monthly,
-                        "catalog_pricing": {
-                            "sku": alternative_quote.sku,
-                            "unit": alternative_quote.unit,
-                            "unit_price": alternative_quote.amount,
-                            "effective_date": alternative_quote.effective_date,
-                            "catalog_publication_date": alternative_quote.catalog_publication_date,
-                            "quantity": quantity * count,
-                            "estimated_monthly_usd": alternative_monthly,
-                        },
-                        "limitations": (
-                            "Storage-only comparison with gp3 baseline performance; verify IOPS, "
-                            "throughput, volume compatibility and additional performance charges."
-                        ),
-                    }]
+                recommendations = recommend(Context(
+                    address, resource_type, attributes, row, count if type(count) is int and count > 0 else 1,
+                    resource_region, pricing, row.get("_values"),
+                ))
+                if recommendations:
+                    row.setdefault("recommendations", []).extend(recommendations)
+            row["_attributes"] = attributes
             if row["status"] == "partial" and resource_type in EXCLUDED_COMPONENTS:
                 row["excluded_components"] = EXCLUDED_COMPONENTS[resource_type]
             if compare_regions and row["monthly_usd"] is not None and row["status"] in {"partial", "scenario", "manual-scenario"}:
@@ -762,6 +711,11 @@ def estimate_root_module(
     }
     if len(publication_dates) > 1:
         warnings.append("Prices use different catalog publication dates; see each resource.")
+    recommend_project(resources)
+    for row in resources:
+        for private in ("_values", "_ecs", "_attributes"):
+            row.pop(private, None)
+    recommendation_summary = summarize_recommendations(resources)
     bundled = getattr(pricing, "catalog_regions", lambda: None)()
     if bundled:
         for row in resources:
@@ -776,6 +730,7 @@ def estimate_root_module(
     return {
         "region_assumption": pricing.region,
         "region_assumption_source": assumed_region_source,
+        "recommendation_summary": recommendation_summary,
         "catalog_publication_date": (
             next(iter(publication_dates)) if len(publication_dates) == 1
             else pricing.catalog_published_at if not publication_dates else None

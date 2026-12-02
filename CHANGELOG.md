@@ -8,6 +8,11 @@
 - The tool is now fully static and local: no AWS credentials or API calls
 
 ### Added
+- Recommendation engine (`recommendations.py`) with `price`, `conditional` and `configuration` rules:
+  RDS, ElastiCache and OpenSearch Graviton, EC2 current generation, Fargate ARM64, non-production
+  Single-AZ RDS and single NAT gateway, S3/DynamoDB gateway endpoints, log retention, Lambda arm64
+  and io1; alternatives are re-priced with the same model and shown only when cheaper. Reports
+  include `recommendation_summary`
 - Verified fixed-fee models: `aws_kms_key` (key-month), `aws_secretsmanager_secret` (secret-month),
   `aws_cloudwatch_metric_alarm` (standard or high-resolution single-metric alarm) and interface
   `aws_vpc_endpoint` (hours per subnet); gateway endpoints are no-direct-charge. The bundled catalog

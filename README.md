@@ -526,6 +526,21 @@ uv run optimizemycosts scan . \
 All scanning is static and local: no AWS credentials, no AWS API calls and no
 LLM calls are made.
 
+## Recommendations
+
+`estimate` attaches recommendations to resources. Each one has an `id`, a `kind`, limitations
+and an AWS documentation link, and none of them changes the estimate:
+
+| Kind | Meaning | Rules |
+|---|---|---|
+| `price` | The alternative is re-priced with the same model, values and catalog; shown only when cheaper | EC2, RDS, ElastiCache and OpenSearch Graviton; EC2 current generation (t2, m4, c4, r4); gp2 → gp3; Fargate ARM64 |
+| `conditional` | Priced the same way, but only applies if the stated condition holds; the evidence is reported | Single-AZ RDS and one NAT gateway in non-production units (from `dev`, `staging`, `qa`… in the unit path, address or `Environment` tag; any `prod` hint disables it); gateway instead of interface endpoints for S3 and DynamoDB |
+| `configuration` | A cost pattern in the code whose saving depends on usage; no amount is given | Log groups without retention; x86_64 Lambda functions; io1 volumes |
+
+`recommendation_summary` counts the largest saving per resource only, because alternatives for
+one resource overlap, and keeps conditional savings separate from price-based ones. Resources
+that are not created or whose count is unresolved get no recommendations.
+
 ## AWS pricing coverage
 
 The bundled public catalog includes supported price components for all six
