@@ -56,8 +56,10 @@ def _provider_regions(documents: list[tuple[Path, dict]]) -> ProviderRegions:
 
 
 def _resource_region(
-    attributes: dict, providers: ProviderRegions, assumed_region: str,
+    attributes: dict, providers: ProviderRegions, assumed_region: str, *, assume_unresolved: bool = False,
 ) -> tuple[str | None, str | None, str | None]:
+    """(region, source, error). ``assume_unresolved`` applies the user's explicit --region to a provider
+    region that is configured but cannot be resolved statically; the row reports it as user-assumed."""
     reference = "aws"
     if "provider" in attributes:
         value = _scalar(attributes["provider"])
@@ -80,7 +82,11 @@ def _resource_region(
         if region is not None:
             return region, "provider", None
         if specified or reference != "aws":
-            return None, None, "Provider region cannot be resolved to a literal."
+            if assume_unresolved:
+                return assumed_region, "user-assumed", None
+            return None, None, (
+                "Provider region cannot be resolved to a literal; pass --region to assume one explicitly."
+            )
     return assumed_region, "assumed", None
 
 

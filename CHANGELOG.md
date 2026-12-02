@@ -38,6 +38,10 @@
   CodeDeploy deployment groups are free only when the configuration proves it
 
 ### Fixed
+- `estimate` reads `AWS_REGION` / `AWS_DEFAULT_REGION` when `--region` is not given and reports the
+  region source; an explicit `--region` is applied to unresolved provider regions as `user-assumed`
+- Resources in regions outside the bundled catalog, and an unsupported `--region`, explain how to
+  price them (`--pricing-source aws-regional` or `distributed`) instead of a generic catalog reason
 - Dynamic blocks no longer block verified models when their label was reviewed as price-neutral
   (e.g. `timeouts`) or their `for_each` resolves to an empty collection
 - HCL comments inside `locals` no longer abort a scan (`Duplicate local definition: __comments__`)
