@@ -19,6 +19,7 @@ from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_
 
 FIXED_FEE_RESOURCES = frozenset({
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+    "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
 
@@ -52,6 +53,12 @@ def _fixed_fee_price(
         if values.get("vpc_endpoint_type") != "Interface" or not isinstance(subnets, list) or not subnets:
             return None, None, None
         kind, quantity = "vpc_interface_endpoint", 730 * len(subnets)
+    elif resource_type == "aws_vpn_connection":
+        if values.get("type") != "ipsec.1":
+            return None, None, None
+        kind, quantity = "vpn_connection", 730
+    elif resource_type == "aws_ec2_transit_gateway_vpc_attachment":
+        kind, quantity = "transit_gateway_vpc_attachment", 730
     else:
         return None, None, None
     quote = quote_method(kind, region)

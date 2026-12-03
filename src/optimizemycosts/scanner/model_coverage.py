@@ -17,14 +17,14 @@ _STATIC_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
-    "aws_rds_cluster_instance",
+    "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _PLAN_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_elasticache_replication_group", "aws_ecs_service",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
-    "aws_rds_cluster_instance",
+    "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _STATIC_SCENARIO = frozenset({"aws_eks_cluster"})
 _PLAN_USAGE_UNKNOWN = frozenset({
@@ -97,6 +97,26 @@ _PRIORITY_EVIDENCE: dict[str, dict[str, Any]] = {
             {"name": "amazon_public_ipv4_hours", "coverage": "plan_partial",
              "inputs": ["public_ipv4_pool", "customer_owned_ipv4_pool", "region"], "unit": "Hrs"},
             {"name": "non_amazon_address_pools", "coverage": "not_comprehensively_modeled"},
+        ],
+    },
+    "aws_vpn_connection": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/vpn/pricing/",
+        "checked_at": "2026-12-03",
+        "components": [
+            {"name": "standard_ipsec_connection_hours", "coverage": "partial",
+             "inputs": ["type", "region"], "unit": "Hrs"},
+            {"name": "transfer_acceleration_and_tunnel_ipv4", "coverage": "not_included"},
+            {"name": "transit_gateway_attachment", "coverage": "not_included"},
+        ],
+    },
+    "aws_ec2_transit_gateway_vpc_attachment": {
+        "classification": "direct_charge_possible",
+        "pricing_url": "https://aws.amazon.com/transit-gateway/pricing/",
+        "checked_at": "2026-12-03",
+        "components": [
+            {"name": "vpc_attachment_hours", "coverage": "partial", "inputs": ["region"], "unit": "hour"},
+            {"name": "data_processing_and_transfer", "coverage": "not_included"},
         ],
     },
     "aws_cloudwatch_log_group": {
@@ -401,7 +421,9 @@ def resource_model_coverage(
             "cost_classification": classification,
             "classification_evidence": [{
                 "source": evidence["pricing_url"],
-                "checked_at": "2026-12-01" if resource in _REVIEWED_EVIDENCE else "2026-11-30",
+                "checked_at": evidence.get(
+                    "checked_at", "2026-12-01" if resource in _REVIEWED_EVIDENCE else "2026-11-30",
+                ),
                 "scope": "AWS service pricing only; complete configuration and lifecycle remain unverified",
             }, *([{
                 "source": f"https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.73.0/website/docs/r/{resource[4:]}.html.markdown",

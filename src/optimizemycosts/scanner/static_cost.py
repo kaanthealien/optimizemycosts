@@ -160,7 +160,7 @@ STATIC_MODELS = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster", "aws_opensearch_domain",
     "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
-    "aws_rds_cluster_instance",
+    "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 
 
@@ -237,6 +237,13 @@ _STATIC_SCOPE = {
     "aws_cloudwatch_metric_alarm": "Single-metric alarm charge only; the account-wide free tier is not applied.",
     "aws_vpc_endpoint": (
         "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
+    ),
+    "aws_vpn_connection": (
+        "Standard ipsec.1 connection hours only; Transit Gateway attachment, data transfer, acceleration, "
+        "tunnel IPv4, logging, and Secrets Manager charges are excluded."
+    ),
+    "aws_ec2_transit_gateway_vpc_attachment": (
+        "Transit Gateway VPC attachment hours only; data processing and transfer are excluded."
     ),
     "aws_rds_cluster_instance": (
         "Aurora provisioned instance hours only, at the rate of the cluster's storage type; storage, I/O, backups "
@@ -353,8 +360,13 @@ def _price_static_model(
         )
         row["documentation_url"] = "https://aws.amazon.com/vpc/pricing/"
         return
-    expected_unit = {"aws_ebs_volume": "GB-Mo", "aws_kms_key": "Keys", "aws_secretsmanager_secret": "Secrets",
-                     "aws_cloudwatch_metric_alarm": "Alarms"}.get(resource_type, "Hrs")
+    expected_unit = {
+        "aws_ebs_volume": "GB-Mo",
+        "aws_kms_key": "Keys",
+        "aws_secretsmanager_secret": "Secrets",
+        "aws_cloudwatch_metric_alarm": "Alarms",
+        "aws_ec2_transit_gateway_vpc_attachment": "hour",
+    }.get(resource_type, "Hrs")
     if price is None or quote is None or quantity is None or quote.unit != expected_unit:
         row["reason"] = "A literal supported configuration and a matching catalog price are required."
         return

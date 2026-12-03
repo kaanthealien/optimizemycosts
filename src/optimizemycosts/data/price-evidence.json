@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T12:19:21Z",
+  "generated_at": "2026-12-03T14:58:20Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -135,6 +135,22 @@
             "expected_unit": "Hrs",
             "unique": true
           },
+          "transit_gateway_vpc_attachment_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.07 per Transit Gateway VPC Attachment Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "KFJ8UEG3MASCYZR3",
+                "unit": "hour",
+                "usage_type": "APN1-TransitGateway-Hours",
+                "usd": "0.0700000000"
+              }
+            ],
+            "expected_unit": "hour",
+            "unique": true
+          },
           "vpc_interface_endpoint_hours": {
             "candidates": [
               {
@@ -146,6 +162,22 @@
                 "unit": "Hrs",
                 "usage_type": "APN1-VpcEndpoint-Hours",
                 "usd": "0.0140000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpn_connection_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.048 per VPN Connection-Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "SYJRAFHKRRHH7M38",
+                "unit": "Hrs",
+                "usage_type": "APN1-VPN-Usage-Hours:ipsec.1",
+                "usd": "0.0480000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -463,6 +495,22 @@
             "expected_unit": "Hrs",
             "unique": true
           },
+          "transit_gateway_vpc_attachment_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.07 per Transit Gateway VPC Attachment Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "VU4JUFNDJD3K8MGX",
+                "unit": "hour",
+                "usage_type": "APS1-TransitGateway-Hours",
+                "usd": "0.0700000000"
+              }
+            ],
+            "expected_unit": "hour",
+            "unique": true
+          },
           "vpc_interface_endpoint_hours": {
             "candidates": [
               {
@@ -474,6 +522,22 @@
                 "unit": "Hrs",
                 "usage_type": "APS1-VpcEndpoint-Hours",
                 "usd": "0.0130000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpn_connection_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per VPN Connection-Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "YHGJQMH9CN6TUX3Z",
+                "unit": "Hrs",
+                "usage_type": "APS1-VPN-Usage-Hours:ipsec.1",
+                "usd": "0.0500000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -791,6 +855,22 @@
             "expected_unit": "Hrs",
             "unique": true
           },
+          "transit_gateway_vpc_attachment_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.06 per Transit Gateway VPC Attachment Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "MKPZYG9B8S3GR283",
+                "unit": "hour",
+                "usage_type": "EUC1-TransitGateway-Hours",
+                "usd": "0.0600000000"
+              }
+            ],
+            "expected_unit": "hour",
+            "unique": true
+          },
           "vpc_interface_endpoint_hours": {
             "candidates": [
               {
@@ -802,6 +882,22 @@
                 "unit": "Hrs",
                 "usage_type": "EUC1-VpcEndpoint-Hours",
                 "usd": "0.0120000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpn_connection_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per VPN Connection-Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "YJUYE6HEQBVWDJJ8",
+                "unit": "Hrs",
+                "usage_type": "EUC1-VPN-Usage-Hours:ipsec.1",
+                "usd": "0.0500000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -1121,6 +1217,22 @@
             "expected_unit": "Hrs",
             "unique": true
           },
+          "transit_gateway_vpc_attachment_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per Transit Gateway VPC Attachment Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "UH924EY7UV7W4AMU",
+                "unit": "hour",
+                "usage_type": "EU-TransitGateway-Hours",
+                "usd": "0.0500000000"
+              }
+            ],
+            "expected_unit": "hour",
+            "unique": true
+          },
           "vpc_interface_endpoint_hours": {
             "candidates": [
               {
@@ -1132,6 +1244,22 @@
                 "unit": "Hrs",
                 "usage_type": "EU-VpcEndpoint-Hours",
                 "usd": "0.0110000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpn_connection_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per VPN Connection-Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "KKZNBC3BG6BSDFHF",
+                "unit": "Hrs",
+                "usage_type": "EU-VPN-Usage-Hours:ipsec.1",
+                "usd": "0.0500000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -1452,6 +1580,22 @@
             "expected_unit": "Hrs",
             "unique": true
           },
+          "transit_gateway_vpc_attachment_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per Transit Gateway VPC Attachment Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "9N2FHGMMCZBKDCGH",
+                "unit": "hour",
+                "usage_type": "USE1-TransitGateway-Hours",
+                "usd": "0.0500000000"
+              }
+            ],
+            "expected_unit": "hour",
+            "unique": true
+          },
           "vpc_interface_endpoint_hours": {
             "candidates": [
               {
@@ -1463,6 +1607,22 @@
                 "unit": "Hrs",
                 "usage_type": "USE1-VpcEndpoint-Hours",
                 "usd": "0.0100000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpn_connection_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per VPN Connection-Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "EC5BHP9ZANKN9EQD",
+                "unit": "Hrs",
+                "usage_type": "VPN-Usage-Hours:ipsec.1",
+                "usd": "0.0500000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -1785,6 +1945,22 @@
             "expected_unit": "Hrs",
             "unique": true
           },
+          "transit_gateway_vpc_attachment_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per Transit Gateway VPC Attachment Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "YEEQRSC4KQ8E7ZTQ",
+                "unit": "hour",
+                "usage_type": "USW2-TransitGateway-Hours",
+                "usd": "0.0500000000"
+              }
+            ],
+            "expected_unit": "hour",
+            "unique": true
+          },
           "vpc_interface_endpoint_hours": {
             "candidates": [
               {
@@ -1796,6 +1972,22 @@
                 "unit": "Hrs",
                 "usage_type": "USW2-VpcEndpoint-Hours",
                 "usd": "0.0100000000"
+              }
+            ],
+            "expected_unit": "Hrs",
+            "unique": true
+          },
+          "vpn_connection_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.05 per VPN Connection-Hour",
+                "effective_date": "2026-11-17T00:00:00Z",
+                "end": "Inf",
+                "sku": "U8M79KXGWURDVW3Z",
+                "unit": "Hrs",
+                "usage_type": "USW2-VPN-Usage-Hours:ipsec.1",
+                "usd": "0.0500000000"
               }
             ],
             "expected_unit": "Hrs",
@@ -2071,6 +2263,16 @@
       "unit": "Secrets",
       "usage_type_regex": "^{P}AWSSecretsManager-Secrets?$"
     },
+    "transit_gateway_vpc_attachment_hours": {
+      "attributes": {
+        "group": "AWSTransitGateway",
+        "operation": "TransitGatewayVPC"
+      },
+      "offer": "AmazonVPC",
+      "product_family": null,
+      "unit": "hour",
+      "usage_type_regex": "^{P}TransitGateway-Hours$"
+    },
     "vpc_interface_endpoint_hours": {
       "attributes": {
         "endpointType": "PrivateLink",
@@ -2080,6 +2282,15 @@
       "product_family": "VpcEndpoint",
       "unit": "Hrs",
       "usage_type_regex": "^{P}VpcEndpoint-Hours$"
+    },
+    "vpn_connection_hours": {
+      "attributes": {
+        "operation": "CreateVpnConnection"
+      },
+      "offer": "AmazonVPC",
+      "product_family": "Cloud Connectivity",
+      "unit": "Hrs",
+      "usage_type_regex": "^{P}VPN-Usage-Hours:ipsec\\.1$"
     }
   },
   "table_selectors": {

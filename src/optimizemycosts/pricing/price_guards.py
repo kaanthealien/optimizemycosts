@@ -78,6 +78,10 @@ GUARDS: dict[str, tuple[Guard, ...]] = {
         _unset_guard("network_border_group", "Border-group placement can use a different price list."),
         Guard("domain", lambda v: unset(v) or v == "vpc", "Only VPC addresses are modeled."),
     ),
+    "aws_vpn_connection": (
+        _unset_guard("vpn_concentrator_id", "VPN concentrator connections have a different hourly rate."),
+        _unset_guard("tunnel_bandwidth", "High-bandwidth VPN connections have a different hourly rate."),
+    ),
     "aws_lb": (
         _unset_guard("customer_owned_ipv4_pool", "Customer-owned address pools are not modeled."),
         _unset_guard("minimum_load_balancer_capacity", "Reserved capacity is billed per capacity unit."),
