@@ -18,7 +18,7 @@ from optimizemycosts.scanner.terraform import _scalar, _unquote
 
 _REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$")
 _PROVIDER_REFERENCE = re.compile(r"^(?:\$\{(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?)\}|(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?))$")
-_REFERENCE = re.compile(r"^\$\{(var|local|each|count)\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}$")
+_REFERENCE = re.compile(r"^\$\{(var|local|each|count|module)\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}$")
 _SKIP = {".terraform", ".terragrunt-cache", ".git", ".venv", "venv", "node_modules"}
 ProviderRegions = dict[str, tuple[str | None, bool, bool]]
 
@@ -206,7 +206,7 @@ def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = 
     return value
 
 
-def _locals(documents: list[tuple[Path, dict]], variables: dict) -> dict:
+def _locals(documents: list[tuple[Path, dict]], variables: dict, context: dict | None = None) -> dict:
     raw = {}
     for _, document in documents:
         blocks = document.get("locals", [])
@@ -223,7 +223,7 @@ def _locals(documents: list[tuple[Path, dict]], variables: dict) -> dict:
                             raw[name] = value
     resolved: dict[str, Any] = {}
     for _ in range(len(raw) + 1):
-        next_values = {name: _resolve(value, variables, resolved) for name, value in raw.items()}
+        next_values = {name: _resolve(value, variables, resolved, context) for name, value in raw.items()}
         if next_values == resolved:
             break
         resolved = next_values
@@ -675,6 +675,29 @@ def _instances(block: dict) -> list[tuple[str, dict]] | None:
     return [("", {})]
 
 
+def _fully_resolved(value: Any) -> bool:
+    if isinstance(value, str):
+        return "${" not in value and "%{" not in value
+    if isinstance(value, dict):
+        return all(_fully_resolved(key) and _fully_resolved(item) for key, item in value.items())
+    if isinstance(value, list):
+        return all(_fully_resolved(item) for item in value)
+    return True
+
+
+def _module_documents(directory: Path) -> list[tuple[Path, dict]] | None:
+    """The parsed .tf files of a module, or None where the static evaluator does not support them."""
+    paths = sorted(directory.glob("*.tf"))
+    if not paths or any(directory.glob("*.tf.json")) or any(
+        path.name == "override.tf" or path.name.endswith("_override.tf") for path in paths
+    ):
+        return None
+    return [(path, _read_hcl(path)) for path in paths]
+
+
+_OUTPUT_ROUNDS = 4
+
+
 def resolve_static_project(
     root: Path, assumed_region: str, *, source_map: dict[str, Path] | None = None,
 ) -> tuple[list[StaticModule], list[dict], list[str]]:
@@ -736,6 +759,69 @@ def resolve_static_project(
             warnings.append(warning)
         return entry.directory, ""
 
+    def locate(directory: Path, block: dict, key: str, installed: dict[str, _InstalledModule]) -> tuple[Path | None, str]:
+        """The local directory of a module call and, when there is none, the reason."""
+        target = source_directory(directory, block.get("source"), versioned="version" in block)
+        if target is None and _local_source(directory, block.get("source")) is None:
+            return installed_directory(installed, key, block)
+        return target, ""
+
+    def module_inputs(block: dict) -> dict:
+        return {
+            str(_unquote(key)): value for key, value in block.items()
+            if key not in {"source", "providers", "count", "for_each", "depends_on", "__is_block__"}
+        }
+
+    def module_outputs(
+        directory: Path, documents: list[tuple[Path, dict]], variables: dict, key_path: str,
+        installed: dict[str, _InstalledModule], stack: tuple[Path, ...],
+    ) -> dict[str, dict]:
+        """Fully resolved outputs of the single-instance module calls of one module, by call name.
+
+        Only outputs whose value resolves completely from literal inputs are used; every other output
+        is represented by its own unresolved reference, so it can never be mistaken for a known value.
+        The calls are evaluated repeatedly because one call can take another call's output."""
+        context: dict[str, dict] = {}
+        try:
+            for _ in range(_OUTPUT_ROUNDS):
+                scope = {"module": context} if context else None
+                locals_ = _locals(documents, variables, scope)
+                found: dict[str, dict] = {}
+                for _, document in [(path, _resolve(doc, variables, locals_, scope)) for path, doc in documents]:
+                    for name, block in _blocks(document, "module"):
+                        if "count" in block or "for_each" in block:
+                            continue
+                        key = f"{key_path}.{name}" if key_path else name
+                        target, _reason = locate(directory, block, key, installed)
+                        if target is None or not target.is_dir() or target.resolve() in stack:
+                            continue
+                        child_documents = _module_documents(target)
+                        if child_documents is None:
+                            continue
+                        child_variables = _module_variables(child_documents, module_inputs(block))
+                        child_context = module_outputs(
+                            target, child_documents, child_variables, key, installed, stack + (target.resolve(),),
+                        )
+                        child_scope = {"module": child_context} if child_context else None
+                        child_locals = _locals(child_documents, child_variables, child_scope)
+                        outputs: dict[str, Any] = {}
+                        for child_path, child_document in child_documents:
+                            resolved_document = _resolve(child_document, child_variables, child_locals, child_scope)
+                            for output_name, output in _blocks(resolved_document, "output"):
+                                value = _plain(output.get("value")) if "value" in output else None
+                                outputs[output_name] = (
+                                    value if "value" in output and _fully_resolved(value)
+                                    else f"${{module.{name}.{output_name}}}"
+                                )
+                        found[name] = outputs
+                if found == context:
+                    break
+                context = found
+        except ValueError:
+            # The module is reported as unknown when it is visited; its outputs stay unresolved.
+            return {}
+        return context
+
     def unknown(address: str, reason: str) -> None:
         unresolved.append({
             "address": address, "file": "", "region": None, "region_source": None,
@@ -769,8 +855,10 @@ def resolve_static_project(
         if root_module:
             supplied = {**supplied, **_automatic_tfvars(directory)}
         variables = _module_variables(documents, supplied)
-        locals_ = _locals(documents, variables)
-        resolved = [(path, _resolve(doc, variables, locals_)) for path, doc in documents]
+        outputs = module_outputs(directory, documents, variables, key_path, installed, stack + (directory,))
+        scope = {"module": outputs} if outputs else None
+        locals_ = _locals(documents, variables, scope)
+        resolved = [(path, _resolve(doc, variables, locals_, scope)) for path, doc in documents]
         providers = {**inherited, **_provider_regions(resolved)}
         modules.append(StaticModule(prefix, resolved, providers))
         for _, document in resolved:
@@ -784,14 +872,10 @@ def resolve_static_project(
                 for suffix, context in instances:
                     instance_block = _resolve(block, {}, {}, context)
                     instance_address = address + suffix
-                    target = source_directory(
-                        directory, instance_block.get("source"), versioned="version" in instance_block,
-                    )
-                    if target is None and _local_source(directory, instance_block.get("source")) is None:
-                        target, reason = installed_directory(installed, key, instance_block)
-                        if target is None:
-                            unknown(instance_address, reason)
-                            continue
+                    target, reason = locate(directory, instance_block, key, installed)
+                    if target is None and reason:
+                        unknown(instance_address, reason)
+                        continue
                     if target is None or not target.is_dir():
                         unknown(instance_address, "Module source is not an available local directory.")
                         continue
@@ -814,10 +898,7 @@ def resolve_static_project(
                                 child_providers["aws"] = (None, True, True)
                     elif "aws" in providers:
                         child_providers["aws"] = providers["aws"]
-                    inputs = {
-                        str(_unquote(key)): value for key, value in instance_block.items()
-                        if key not in {"source", "providers", "count", "for_each", "depends_on", "__is_block__"}
-                    }
+                    inputs = module_inputs(instance_block)
                     visit(
                         target, instance_address, inputs, child_providers, stack + (directory,), [], False,
                         key, installed,

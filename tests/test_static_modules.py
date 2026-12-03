@@ -1126,3 +1126,70 @@ def test_terragrunt_unit_local_tfvars_are_not_silently_ignored(tmp_path):
     row = estimate_root_module(unit, FixturePricing())["resources"][0]
     assert row["monthly_usd"] is None
     assert "unit-local" in row["reason"]
+
+
+def test_module_outputs_resolve_counts_only_when_the_output_is_fully_literal(tmp_path):
+    flag = tmp_path / "modules" / "flag"
+    flag.mkdir(parents=True)
+    (flag / "main.tf").write_text("""
+        variable "enabled" { default = null }
+        variable "context" { default = { enabled = true } }
+        locals {
+          input   = { enabled = var.enabled == null ? var.context.enabled : var.enabled }
+          enabled = local.input.enabled
+        }
+        resource "aws_instance" "inside" { instance_type = "t3.micro" }
+        output "enabled" { value = local.enabled }
+        output "from_resource" { value = aws_instance.inside.id }
+        output "partly_known" { value = { enabled = local.enabled, id = aws_instance.inside.id } }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        module "on"  { source = "./modules/flag" }
+        module "off" {
+          source  = "./modules/flag"
+          enabled = false
+        }
+        module "later" {
+          source  = "./modules/flag"
+          enabled = module.on.enabled
+        }
+        module "many" {
+          count  = 2
+          source = "./modules/flag"
+        }
+        resource "aws_instance" "when_on"       { count = module.on.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "when_off"      { count = module.off.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "chained"       { count = module.later.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "resource_out"  { count = module.on.from_resource == "" ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "partial_out"   { count = module.on.partly_known.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "counted_module" { count = module.many[0].enabled ? 1 : 0
+                                                   instance_type = "t3.micro" }
+        resource "aws_instance" "missing_output" { count = module.on.absent ? 1 : 0
+                                                   instance_type = "t3.micro" }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.when_on"]["status"] == "partial"
+    assert rows["aws_instance.when_off"]["status"] == "not-created"
+    assert rows["aws_instance.chained"]["status"] == "partial"
+    # An output that depends on a resource, or only partly resolves, is never guessed.
+    for name in ("resource_out", "partial_out", "counted_module", "missing_output"):
+        row = rows[f"aws_instance.{name}"]
+        assert row["status"] == "unknown" and row["monthly_usd"] is None, name
+
+
+def test_module_outputs_do_not_loop_on_module_cycles(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "main.tf").write_text('module "b" { source = "../" }\noutput "x" { value = true }')
+    (tmp_path / "main.tf").write_text("""
+        module "a" { source = "./a" }
+        resource "aws_instance" "i" { count = module.a.x ? 1 : 0
+                                      instance_type = "t3.micro" }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.i"]["status"] == "partial"
+    assert rows["module.a.module.b"]["status"] == "unknown"

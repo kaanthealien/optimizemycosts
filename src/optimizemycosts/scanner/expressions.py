@@ -32,7 +32,7 @@ _TOKEN = re.compile(
     r"|(?P<op>==|!=|<=|>=|&&|\|\||=>|\.\.\.|[!<>?:()\[\]{},.+\-*/%]))"
 )
 _KEYWORDS = {"true": True, "false": False, "null": None}
-_ROOTS = {"var", "local", "each", "count"}
+_ROOTS = {"var", "local", "each", "count", "module"}
 
 Node = tuple
 
