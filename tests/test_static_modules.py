@@ -1011,7 +1011,7 @@ def test_terragrunt_unit_without_source_uses_its_local_terraform(tmp_path):
     (tmp_path / "root.hcl").write_text('terraform { source = "../other" }')
     row = estimate_root_module(unit, FixturePricing())["resources"][0]
     assert row["monthly_usd"] is None
-    assert "source is not resolved" in row["reason"]
+    assert "source is not available locally" in row["reason"]
 
 
 def test_generated_file_collision_and_override_are_not_priced(tmp_path):
@@ -1126,3 +1126,126 @@ def test_terragrunt_unit_local_tfvars_are_not_silently_ignored(tmp_path):
     row = estimate_root_module(unit, FixturePricing())["resources"][0]
     assert row["monthly_usd"] is None
     assert "unit-local" in row["reason"]
+
+
+def test_terragrunt_envcommon_include_read_config_and_generated_provider(tmp_path):
+    (tmp_path / ".git").mkdir()
+    module = tmp_path / "modules" / "worker"
+    module.mkdir(parents=True)
+    (module / "main.tf").write_text("""
+        variable "instance_type" { type = string }
+        resource "aws_instance" "worker" { instance_type = var.instance_type }
+    """)
+    envcommon = tmp_path / "live" / "_envcommon"
+    envcommon.mkdir(parents=True)
+    (envcommon / "worker.hcl").write_text("""
+        terraform { source = "${get_repo_root()}//modules/worker" }
+        inputs = { instance_type = "t3.small" }
+    """)
+    live = tmp_path / "live"
+    (live / "root.hcl").write_text("""
+        locals {
+          region_vars = read_terragrunt_config(find_in_parent_folders("region.hcl"))
+          region      = local.region_vars.locals.region
+        }
+        generate "provider" {
+          path      = "provider.tf"
+          if_exists = "overwrite_terragrunt"
+          contents  = <<EOF
+provider "aws" {
+  region              = "${local.region}"
+  allowed_account_ids = [${local.unknown_account_id}]
+}
+EOF
+        }
+    """)
+    region_dir = live / "aws" / "us-west-2"
+    unit = region_dir / "app"
+    unit.mkdir(parents=True)
+    (live / "aws" / "cloud.hcl").write_text('locals { cloud = "aws" }')
+    (region_dir / "region.hcl").write_text('locals { region = "us-west-2" }')
+    (unit / "terragrunt.hcl").write_text("""
+        include "root" { path = find_in_parent_folders("root.hcl") }
+        include "envcommon" {
+          path           = "${dirname(find_in_parent_folders("cloud.hcl"))}/../_envcommon/worker.hcl"
+          merge_strategy = "deep"
+        }
+        inputs = { instance_type = "t3.micro" }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    row = rows["live/aws/us-west-2/app::aws_instance.worker"]
+    assert row["region"] == "us-west-2"
+    assert row["monthly_usd"] == 73.0
+
+
+def test_terragrunt_unresolved_inputs_preserve_literals_without_guessing_defaults(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text("""
+        variable "defaulted_type" { default = "t3.micro" }
+        variable "overridden_type" { default = "t3.small" }
+        resource "aws_instance" "literal" { instance_type = "t3.micro" }
+        resource "aws_instance" "defaulted" { instance_type = var.defaulted_type }
+        resource "aws_instance" "overridden" { instance_type = var.overridden_type }
+    """)
+    (tmp_path / "root.hcl").write_text("""
+        locals { secret = get_env("SECRET_FILE") }
+        inputs = merge(local.secret, { region = "us-east-1" })
+    """)
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    (unit / "terragrunt.hcl").write_text("""
+        include "root" { path = find_in_parent_folders("root.hcl") }
+        terraform { source = "../module" }
+        inputs = { overridden_type = "t3.micro" }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["unit::aws_instance.literal"]["monthly_usd"] == 73.0
+    assert rows["unit::aws_instance.overridden"]["monthly_usd"] == 73.0
+    # Unresolved parent inputs could override defaulted_type, so its default must not be assumed.
+    assert rows["unit::aws_instance.defaulted"]["monthly_usd"] is None
+
+
+def test_terragrunt_extra_arguments_allow_non_var_flags_and_block_var_files(tmp_path):
+    module = tmp_path / "module"
+    module.mkdir()
+    (module / "main.tf").write_text('resource "aws_instance" "worker" { instance_type = "t3.micro" }')
+    unit = tmp_path / "unit"
+    unit.mkdir()
+    (unit / "terragrunt.hcl").write_text("""
+        terraform {
+          source = "../module"
+          extra_arguments "auto_approve" {
+            commands  = ["apply"]
+            arguments = ["-auto-approve"]
+          }
+        }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] == 73.0
+
+    (unit / "terragrunt.hcl").write_text("""
+        terraform {
+          source = "../module"
+          extra_arguments "vars" {
+            commands           = ["plan"]
+            required_var_files = ["extra.tfvars"]
+          }
+        }
+    """)
+    row = estimate_root_module(unit, FixturePricing())["resources"][0]
+    assert row["monthly_usd"] is None
+    assert "extra_arguments" in row["reason"]
+
+
+def test_terragrunt_read_config_and_repo_root_stay_within_scanned_root(tmp_path):
+    from optimizemycosts.scanner.static_modules import _Unresolved, _evaluate_terragrunt_expression
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "outside.hcl").write_text('locals { secret = "nope" }')
+    root = tmp_path / "subdir"
+    root.mkdir()
+    with pytest.raises(_Unresolved):
+        _evaluate_terragrunt_expression('${read_terragrunt_config("../outside.hcl")}', root, root, root)
+    with pytest.raises(_Unresolved):
+        _evaluate_terragrunt_expression("${get_repo_root()}", root, root, root)
