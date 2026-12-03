@@ -619,6 +619,8 @@ def estimate(
         )
     for resource_type, names in completeness.get("excluded_components", {}).items():
         console.print(f"Not included for {resource_type}: {', '.join(names)}")
+    for address in completeness.get("partial_resources", []):
+        console.print(f"[yellow]Partial or scenario: {address}[/yellow]")
     for assumption in completeness.get("assumptions", []):
         console.print(
             f"[yellow]Assumption ({assumption['id']} = {assumption['value']}, {assumption['source']}, "
