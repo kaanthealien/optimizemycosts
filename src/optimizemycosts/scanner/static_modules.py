@@ -230,13 +230,13 @@ def _locals(documents: list[tuple[Path, dict]], variables: dict) -> dict:
     return resolved
 
 
-def _module_variables(documents: list[tuple[Path, dict]], supplied: dict) -> dict:
+def _module_variables(documents: list[tuple[Path, dict]], supplied: dict, *, unknown_defaults: bool = False) -> dict:
     variables = {}
     for _, document in documents:
         for name, config in _blocks(document, "variable"):
             if name in variables:
                 raise ValueError(f"Duplicate variable definition: {name}.")
-            variables[name] = config.get("default", f"${{var.{name}}}")
+            variables[name] = f"${{var.{name}}}" if unknown_defaults else config.get("default", f"${{var.{name}}}")
     variables.update(supplied)
     return variables
 
@@ -396,12 +396,67 @@ class _Unresolved(Exception):
     """An expression uses something the static Terragrunt evaluator does not support."""
 
 
-def _evaluate_terragrunt_expression(text: str, file_dir: Path, unit_dir: Path, root: Path) -> Any:
+def _repo_root(unit_dir: Path, root: Path) -> Path | None:
+    repo = next((p for p in (unit_dir, *unit_dir.parents) if (p / ".git").exists()), None)
+    if repo is None:
+        return None
+    resolved = repo.resolve()
+    return resolved if resolved.is_relative_to(root) else None
+
+
+def _evaluate_terragrunt_string(
+    text: str, file_dir: Path, unit_dir: Path, root: Path, seen: frozenset[Path] = frozenset(),
+) -> str:
+    """Evaluate a string containing one or more `${...}` Terragrunt function interpolations."""
+    if "${" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    length = len(text)
+    while pos < length:
+        start = text.find("${", pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:start])
+        depth = 1
+        i = start + 2
+        in_str = False
+        while i < length and depth > 0:
+            ch = text[i]
+            if in_str:
+                if ch == "\\" and i + 1 < length:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            i += 1
+        if depth != 0:
+            raise _Unresolved
+        val = _evaluate_terragrunt_expression(text[start:i], file_dir, unit_dir, root, seen)
+        if not isinstance(val, str):
+            raise _Unresolved
+        out.append(val)
+        pos = i
+    return "".join(out)
+
+
+def _evaluate_terragrunt_expression(
+    text: str, file_dir: Path, unit_dir: Path, root: Path, seen: frozenset[Path] = frozenset(),
+) -> Any:
     """Evaluate a small, side-effect-free subset of Terragrunt functions.
 
     Supported: merge(), yamldecode(), jsondecode(), file(), find_in_parent_folders(),
-    get_terragrunt_dir() and string literals. file() only reads YAML/JSON inside the scanned root;
-    anything else raises _Unresolved so the caller keeps the value unresolved.
+    get_terragrunt_dir(), get_repo_root(), dirname(), read_terragrunt_config() and string
+    literals. File reads are strictly bounded inside the scanned root; anything else raises
+    _Unresolved so the caller keeps the value unresolved.
     """
     if not (text.startswith("${") and text.endswith("}")):
         raise _Unresolved
@@ -415,9 +470,12 @@ def _evaluate_terragrunt_expression(text: str, file_dir: Path, unit_dir: Path, r
         if match is None:
             raise _Unresolved
         if match.group(1) is not None:
-            if "${" in match.group(1) or "%{" in match.group(1):
+            raw_str = json.loads(f'"{match.group(1)}"')
+            if "%{" in raw_str:
                 raise _Unresolved
-            tokens.append(("str", json.loads(f'"{match.group(1)}"')))
+            if "${" in raw_str:
+                raw_str = _evaluate_terragrunt_string(raw_str, file_dir, unit_dir, root, seen)
+            tokens.append(("str", raw_str))
         elif match.group(2) is not None:
             tokens.append(("name", match.group(2)))
         else:
@@ -442,6 +500,26 @@ def _evaluate_terragrunt_expression(text: str, file_dir: Path, unit_dir: Path, r
         ):
             raise _Unresolved
         return target.read_text(encoding="utf-8")
+
+    def read_config(name: Any) -> dict:
+        if not isinstance(name, str) or "${" in name:
+            raise _Unresolved
+        target = (file_dir / name).resolve()
+        if (
+            target.suffix != ".hcl" or not target.is_relative_to(root) or not target.is_file()
+            or target.stat().st_size > _MAX_DATA_BYTES or target in seen
+        ):
+            raise _Unresolved
+        try:
+            doc = _evaluate_locals(_read_hcl(target), target.parent, unit_dir, root, seen | {target})
+            loc = _locals([(target, doc)], {})
+        except ValueError as exc:
+            raise _Unresolved from exc
+        result: dict[str, Any] = {"locals": loc}
+        raw_inputs = doc.get("inputs")
+        if isinstance(raw_inputs, dict):
+            result["inputs"] = {str(_unquote(k)): _resolve(v, {}, loc) for k, v in raw_inputs.items()}
+        return result
 
     def expression() -> Any:
         kind, value = take()
@@ -477,8 +555,17 @@ def _evaluate_terragrunt_expression(text: str, file_dir: Path, unit_dir: Path, r
                 raise _Unresolved from exc
         if value == "file" and len(arguments) == 1:
             return read_file(arguments[0])
+        if value == "read_terragrunt_config" and len(arguments) == 1:
+            return read_config(arguments[0])
+        if value == "dirname" and len(arguments) == 1 and isinstance(arguments[0], str):
+            return str(Path(arguments[0]).parent)
         if value == "get_terragrunt_dir" and not arguments:
             return str(unit_dir)
+        if value == "get_repo_root" and not arguments:
+            repo = _repo_root(unit_dir, root)
+            if repo is None:
+                raise _Unresolved
+            return str(repo)
         if value == "find_in_parent_folders" and len(arguments) <= 1:
             name = arguments[0] if arguments else "terragrunt.hcl"
             if not isinstance(name, str) or "/" in name or "${" in name:
@@ -495,7 +582,9 @@ def _evaluate_terragrunt_expression(text: str, file_dir: Path, unit_dir: Path, r
     return result
 
 
-def _evaluate_locals(document: dict, file_dir: Path, unit_dir: Path, root: Path) -> dict:
+def _evaluate_locals(
+    document: dict, file_dir: Path, unit_dir: Path, root: Path, seen: frozenset[Path] = frozenset(),
+) -> dict:
     """Return the document with supported Terragrunt function calls in its locals evaluated."""
     blocks = document.get("locals")
     if not isinstance(blocks, list):
@@ -507,9 +596,12 @@ def _evaluate_locals(document: dict, file_dir: Path, unit_dir: Path, root: Path)
             continue
         new_block = {}
         for key, value in block.items():
-            if isinstance(value, str) and value.startswith("${") and "(" in value:
+            if isinstance(value, str) and "${" in value and "(" in value:
                 try:
-                    value = _evaluate_terragrunt_expression(value, file_dir, unit_dir, root)
+                    if value.startswith("${") and value.endswith("}"):
+                        value = _evaluate_terragrunt_expression(value, file_dir, unit_dir, root, seen)
+                    else:
+                        value = _evaluate_terragrunt_string(value, file_dir, unit_dir, root, seen)
                 except _Unresolved:
                     pass
             new_block[key] = value
@@ -562,9 +654,103 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
+def _extra_arguments_affect_vars(terraform: Any) -> bool:
+    """True when any extra_arguments block may supply -var/-var-file or cannot be statically checked."""
+    if not isinstance(terraform, list):
+        return False
+    for block in terraform:
+        if not isinstance(block, dict):
+            continue
+        for _, extra in _blocks(block, "extra_arguments"):
+            if extra.get("required_var_files") or extra.get("optional_var_files"):
+                return True
+            args = extra.get("arguments")
+            if args is None:
+                continue
+            if not isinstance(args, list):
+                return True
+            for item in args:
+                val = _unquote(item)
+                if not isinstance(val, str) or "${" in val:
+                    return True
+                if val in {"-var", "-var-file"} or val.startswith(("-var=", "-var-file=")):
+                    return True
+    return False
+
+
+def _interpolate_generated_hcl(body: str, local_values: dict) -> str:
+    """Substitute `${...}` interpolations in a Terragrunt generate heredoc before HCL2 parsing.
+
+    Resolved string values are unquoted before insertion (and JSON-quoted when outside quotes).
+    Unresolved `${...}` expressions that appear outside quotes in value positions (e.g.
+    `[${local.x}]` or `tags = ${local.tags}`) are wrapped in quotes so HCL2 can parse the file
+    while keeping the value unresolved downstream.
+    """
+    if "${" not in body:
+        return body
+    out: list[str] = []
+    pos = 0
+    length = len(body)
+    in_quotes = False
+    while pos < length:
+        ch = body[pos]
+        if ch == "\\" and in_quotes and pos + 1 < length:
+            out.append(body[pos:pos + 2])
+            pos += 2
+            continue
+        if ch == '"':
+            in_quotes = not in_quotes
+            out.append(ch)
+            pos += 1
+            continue
+        if body.startswith("${", pos):
+            depth = 1
+            i = pos + 2
+            inner_str = False
+            while i < length and depth > 0:
+                c = body[i]
+                if inner_str:
+                    if c == "\\" and i + 1 < length:
+                        i += 2
+                        continue
+                    if c == '"':
+                        inner_str = False
+                else:
+                    if c == '"':
+                        inner_str = True
+                    elif c == "{":
+                        depth += 1
+                    elif c == "}":
+                        depth -= 1
+                i += 1
+            if depth != 0:
+                out.append(body[pos:])
+                break
+            expr = body[pos:i]
+            resolved = _resolve(expr, {}, local_values)
+            unquoted = _unquote(resolved) if isinstance(resolved, str) else resolved
+            if isinstance(unquoted, str) and "${" not in unquoted:
+                out.append(unquoted)
+            elif not in_quotes:
+                # Only wrap unresolved interpolations in value position (after `=`, `[`, or `,`),
+                # never standalone block-level lines that could inject arbitrary attributes/blocks.
+                prev = "".join(out).rstrip()
+                if prev.endswith(("=", "[", ",")):
+                    out.append(json.dumps(expr))
+                else:
+                    out.append(expr)
+            else:
+                out.append(expr)
+            pos = i
+            continue
+        out.append(ch)
+        pos += 1
+    return "".join(out)
+
+
 def _terragrunt_document(
     path: Path, stack: set[Path], unit_dir: Path | None = None, root: Path | None = None,
-) -> tuple[dict, list[tuple[Path, dict]], bool]:
+) -> tuple[dict, list[tuple[Path, dict]], tuple[dict, Path, dict] | None, bool]:
     path = path.resolve()
     if path in stack:
         raise ValueError(f"Terragrunt include cycle at {path}.")
@@ -586,7 +772,8 @@ def _terragrunt_document(
         raise ValueError(f"Terragrunt include labels are ambiguous: {path}.")
     inherited: dict = {}
     generated: list[tuple[Path, dict]] = []
-    inherited_terraform = False
+    inherited_terraform: tuple[dict, Path, dict] | None = None
+    unknown_inputs = False
     deep = False
     for _, include in includes:
         strategy = _scalar(include.get("merge_strategy", "shallow"))
@@ -601,24 +788,42 @@ def _terragrunt_document(
         if match:
             name = match.group(1) or "terragrunt.hcl"
             parent = next((p / name for p in path.parent.parents if (p / name).is_file()), None)
+        elif isinstance(include_path, str) and "${" in include_path:
+            try:
+                evaluated_path = _evaluate_terragrunt_string(include_path, path.parent, unit_dir, root)
+                candidate = Path(evaluated_path)
+                if not candidate.is_absolute():
+                    candidate = path.parent / candidate
+                candidate = candidate.resolve()
+                parent = candidate if candidate.is_relative_to(root) and candidate.is_file() else None
+            except _Unresolved:
+                parent = None
         else:
             parent = _local_source(path.parent, include_path)
         if parent is None or not parent.is_file():
             raise ValueError(f"Terragrunt include cannot be resolved: {path}.")
-        parent_inputs, parent_generated, parent_terraform = _terragrunt_document(parent, stack | {path}, unit_dir, root)
+        parent_inputs, parent_generated, parent_terraform, parent_unknown = _terragrunt_document(
+            parent, stack | {path}, unit_dir, root,
+        )
         if generated and parent_generated:
             raise ValueError(f"Terragrunt inherited generate block merging is not supported: {path}.")
         inherited = _deep_merge(inherited, parent_inputs) if strategy == "deep" else {**inherited, **parent_inputs}
         generated.extend(parent_generated)
-        inherited_terraform = inherited_terraform or parent_terraform
+        if parent_terraform is not None:
+            inherited_terraform = parent_terraform
+        unknown_inputs = unknown_inputs or parent_unknown
     local_values = _locals([(path, document)], {})
     inputs = document.get("inputs", {})
     if isinstance(inputs, str):
         inputs = _resolve(inputs, {}, local_values)
-    if not isinstance(inputs, dict):
-        raise ValueError(f"Terragrunt inputs cannot be resolved: {path}.")
-    own = {str(_unquote(key)): _resolve(value, {}, local_values) for key, value in inputs.items()}
-    inherited = _deep_merge(inherited, own) if deep else {**inherited, **own}
+    if isinstance(inputs, dict):
+        own = {str(_unquote(key)): _resolve(value, {}, local_values) for key, value in inputs.items()}
+        inherited = _deep_merge(inherited, own) if deep else {**inherited, **own}
+    else:
+        # Unresolved inputs (e.g. merge() with dynamic/env-dependent locals) could override module
+        # variable defaults; mark unknown_inputs so unmentioned defaults stay unresolved rather than
+        # dropping the entire unit.
+        unknown_inputs = True
     generate_blocks = _blocks(document, "generate")
     if generated and generate_blocks:
         raise ValueError(f"Terragrunt inherited generate block merging is not supported: {path}.")
@@ -642,17 +847,22 @@ def _terragrunt_document(
             or match is None
         ):
             raise ValueError(f"Terragrunt generate block cannot be resolved: {path}.")
+        interpolated = _interpolate_generated_hcl(match.group(2), local_values)
         try:
-            parsed = hcl2.loads(match.group(2))
+            parsed = hcl2.loads(interpolated)
         except (ValueError, LarkError) as exc:
             raise ValueError(f"Terragrunt generated HCL cannot be parsed: {path}: {exc}") from exc
         generated.append((Path(target), _resolve(parsed, {}, local_values)))
     terraform = document.get("terraform", [])
-    if isinstance(terraform, list) and any(
-        isinstance(block, dict) and block.get("extra_arguments") for block in terraform
-    ):
+    if _extra_arguments_affect_vars(terraform):
         raise ValueError(f"Terragrunt extra_arguments are not statically resolved: {path}.")
-    return inherited, generated, inherited_terraform or bool(terraform)
+    resolved_terraform = inherited_terraform
+    if isinstance(terraform, list) and len(terraform) == 1 and isinstance(terraform[0], dict):
+        if "source" in terraform[0] or resolved_terraform is None:
+            resolved_terraform = (terraform[0], path.parent, local_values)
+    elif terraform:
+        raise ValueError(f"Terragrunt terraform source is not resolved: {path}.")
+    return inherited, generated, resolved_terraform, unknown_inputs
 
 
 def _instances(block: dict) -> list[tuple[str, dict]] | None:
@@ -744,7 +954,8 @@ def resolve_static_project(
 
     def visit(directory: Path, prefix: str, supplied: dict, inherited: ProviderRegions,
               stack: tuple[Path, ...], generated: list[tuple[Path, dict]], root_module: bool,
-              key_path: str = "", installed: dict[str, _InstalledModule] | None = None) -> None:
+              key_path: str = "", installed: dict[str, _InstalledModule] | None = None,
+              unknown_defaults: bool = False) -> None:
         directory = directory.resolve()
         if root_module:
             installed = _installed_modules(directory)
@@ -768,7 +979,7 @@ def resolve_static_project(
         documents = [(path, _read_hcl(path)) for path in paths] + generated
         if root_module:
             supplied = {**supplied, **_automatic_tfvars(directory)}
-        variables = _module_variables(documents, supplied)
+        variables = _module_variables(documents, supplied, unknown_defaults=unknown_defaults)
         locals_ = _locals(documents, variables)
         resolved = [(path, _resolve(doc, variables, locals_)) for path, doc in documents]
         providers = {**inherited, **_provider_regions(resolved)}
@@ -849,20 +1060,29 @@ def resolve_static_project(
                     # skip is not inherited by including units; only this file is excluded.
                     continue
                 document = _evaluate_locals(document, unit.parent, unit.parent, root)
-                inputs, generated, has_terraform = _terragrunt_document(unit, set(), unit.parent, root)
-                terraform = document.get("terraform")
-                if terraform is None and not has_terraform:
+                inputs, generated, resolved_terraform, unknown_inputs = _terragrunt_document(
+                    unit, set(), unit.parent, root,
+                )
+                tf_block = resolved_terraform[0] if resolved_terraform is not None else None
+                if tf_block is None or "source" not in tf_block:
                     target = unit.parent.resolve()
                 else:
-                    if not isinstance(terraform, list) or len(terraform) != 1 or not isinstance(terraform[0], dict):
-                        raise ValueError(f"Terragrunt terraform source is not resolved: {unit}.")
-                    local_values = _locals([(unit, document)], {})
-                    source = _unquote(_resolve(terraform[0].get("source"), {}, local_values))
+                    _, tf_dir, tf_locals = resolved_terraform
+                    source = _unquote(_resolve(tf_block.get("source"), {}, tf_locals))
+                    if isinstance(source, str) and "${" in source:
+                        try:
+                            source = _evaluate_terragrunt_string(source, tf_dir, unit.parent, root)
+                        except _Unresolved:
+                            pass
                     if isinstance(source, str) and source.startswith("${get_terragrunt_dir()}/"):
                         # get_terragrunt_dir() is the directory of this unit's terragrunt.hcl.
                         source = "./" + source[len("${get_terragrunt_dir()}/"):]
-                    target = source_directory(unit.parent, source)
-                    if target is None and isinstance(source, str) and _local_source(unit.parent, source) is None:
+                    if isinstance(source, str) and Path(source).is_absolute() and "${" not in source:
+                        candidate = Path(source.replace("//", "/")).resolve()
+                        target = candidate if candidate.is_relative_to(root) else None
+                    else:
+                        target = source_directory(tf_dir, source)
+                    if target is None and isinstance(source, str) and _local_source(tf_dir, source) is None:
                         target, cache_reason = _terragrunt_cached_source(unit.parent.resolve(), source)
                         if cache_reason is not None:
                             raise ValueError(f"{cache_reason} {unit}.")
@@ -885,18 +1105,21 @@ def resolve_static_project(
                                     "*.auto.tfvars", "*.auto.tfvars.json")
                 ):
                     raise ValueError(f"Terragrunt unit-local Terraform files are not statically merged: {unit}.")
-                if terraform is not None and any(key in terraform[0] for key in ("include_in_copy", "exclude_from_copy")):
+                if tf_block is not None and any(key in tf_block for key in ("include_in_copy", "exclude_from_copy")):
                     raise ValueError(f"Terragrunt source copy options are not statically resolved: {unit}.")
             except ValueError as exc:
                 unknown(prefix or ".", str(exc))
                 continue
             overlays.clear()
-            if terraform is not None:
-                copies = _hook_copies(terraform[0], unit.parent.resolve(), root)
+            if tf_block is not None:
+                copies = _hook_copies(tf_block, unit.parent.resolve(), root)
                 if copies is None:
                     unknown(prefix or ".", f"Terragrunt before_hook cannot be statically resolved: {unit}.")
                     continue
                 overlays.update({target / origin.name: origin for origin in copies})
             # A cached working directory already contains the files Terragrunt generated.
-            visit(target, prefix, inputs, {}, (), [] if from_cache else generated, True)
+            visit(
+                target, prefix, inputs, {}, (), [] if from_cache else generated, True,
+                unknown_defaults=unknown_inputs,
+            )
     return modules, unresolved, warnings
