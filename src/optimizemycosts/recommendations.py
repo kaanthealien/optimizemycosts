@@ -203,7 +203,7 @@ def _rds_alternatives(ctx: Context) -> list[dict]:
     if ctx.values.get("multi_az") is True and evidence is not None:
         results.append(_priced(
             ctx, "rds-non-production-multi-az", "conditional", "Single-AZ", {**ctx.values, "multi_az": False},
-            "This looks like a non-production database; Single-AZ halves the instance charge.",
+            "This looks like a non-production database; switching to Single-AZ removes the standby instance charge.",
             "Single-AZ has no standby for failover; keep Multi-AZ where availability matters.",
             DOC_RDS_PRICING, evidence,
         ))
@@ -271,9 +271,10 @@ def _ebs_configuration(ctx: Context) -> list[dict]:
         return []
     return [_recommendation(
         "ebs-io1", "configuration", "gp3 or io2",
-        "io1 volumes cost the same or more than io2 for the same IOPS; gp3 is cheaper when its "
-        "performance limits are enough.",
-        "io1 is not priced here; compare IOPS and throughput needs before changing.", DOC_EBS_PRICING,
+        "Consider gp3 if your workload fits within 16,000 IOPS and 1,000 MiB/s, or io2 if you need "
+        "higher provisioned IOPS or higher durability than gp3.",
+        "io1 is not priced here; verify IOPS, throughput, Multi-Attach and durability requirements "
+        "before changing.", DOC_EBS_PRICING,
     )]
 
 
