@@ -48,6 +48,36 @@ def test_plan_completeness_is_complete_only_without_unknowns():
     assert result["is_complete"] is True
 
 
+def test_partial_plan_cost_and_manual_scenario_are_not_complete():
+    partial = _finding("aws_instance.partial", 0.0, 10.0)
+    partial.meta["excluded_components"] = [{"name": "data_transfer"}]
+    scenario = _finding("aws_instance.scenario", 0.0, 5.0, "manual-scenario")
+    result = plan_completeness([partial, scenario])
+    assert result["known_monthly_change_usd"] == 15.0
+    assert result["known_monthly_increase_usd"] == 10.0
+    assert result["counts"]["unknown"] == 0
+    assert result["partial_resources"] == ["aws_instance.partial", "aws_instance.scenario"]
+    assert result["is_complete"] is False
+    assert "excluded" in result["gate_notice"]
+    payload = json.loads(render_report([partial, scenario], json_output=True))
+    markdown = render_markdown(payload)
+    assert "Complete: **no**" in markdown
+    assert "partial or scenario: `aws_instance.partial`" in markdown
+
+
+def test_partial_static_cost_and_scenarios_are_not_complete():
+    rows = [
+        {"address": "partial", "status": "partial", "monthly_usd": 10.0},
+        {"address": "scenario", "status": "scenario", "monthly_usd": 5.0},
+        {"address": "manual", "status": "manual-scenario", "monthly_usd": 2.0},
+    ]
+    result = static_completeness(rows)
+    assert result["known_subtotal_monthly_usd"] == 17.0
+    assert result["counts"]["unknown"] == 0
+    assert result["partial_resources"] == ["manual", "partial", "scenario"]
+    assert result["is_complete"] is False
+
+
 def test_static_completeness_counts_each_status():
     rows = [
         {"address": "a", "status": "partial", "monthly_usd": 10.5},
@@ -119,6 +149,19 @@ def test_cli_static_estimate_reports_unknown_count_and_incomplete(tmp_path):
     assert completeness["counts"]["no_direct_charge"] == 1
     assert completeness["unknown_resources"] == ["aws_unmodeled_thing.u"]
     assert completeness["unknown_breakdown"] == {"usage_based": 0, "unresolved": 0, "unsupported": 1}
+    assert completeness["is_complete"] is False
+
+
+def test_cli_static_estimate_reports_a_priced_partial_resource_as_incomplete(tmp_path):
+    (tmp_path / "main.tf").write_text(
+        'provider "aws" { region = "us-east-1" }\nresource "aws_kms_key" "key" {}\n'
+    )
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    completeness = json.loads(result.output)["cost_completeness"]
+    assert completeness["known_subtotal_monthly_usd"] > 0
+    assert completeness["counts"]["unknown"] == 0
+    assert completeness["partial_resources"] == ["aws_kms_key.key"]
     assert completeness["is_complete"] is False
 
 

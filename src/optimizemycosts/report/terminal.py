@@ -204,6 +204,8 @@ def _render_completeness(console: Console, completeness: dict) -> None:
     )
     for resource_type, names in completeness.get("excluded_components", {}).items():
         console.print(f"[dim]Not included for {resource_type}: {', '.join(names)}[/dim]")
+    for address in completeness.get("partial_resources", []):
+        console.print(f"[yellow]Partial or scenario: {address}[/yellow]")
     for assumption in completeness.get("assumptions", []):
         console.print(
             f"[yellow]Assumption ({assumption['id']} = {assumption['value']}, {assumption['source']}, "
@@ -403,6 +405,8 @@ def render_markdown(payload: dict) -> str:
         ])
         for name in completeness.get("unknown_resources", []):
             lines.append(f"  - unknown: `{name}`")
+        for name in completeness.get("partial_resources", []):
+            lines.append(f"  - partial or scenario: `{name}`")
         for resource_type, names in completeness.get("excluded_components", {}).items():
             lines.append(f"- Not included for `{resource_type}`: {', '.join(names)}")
         for assumption in completeness.get("assumptions", []):
