@@ -118,4 +118,27 @@ def test_cli_static_estimate_reports_unknown_count_and_incomplete(tmp_path):
     assert completeness["counts"]["unknown"] == 1
     assert completeness["counts"]["no_direct_charge"] == 1
     assert completeness["unknown_resources"] == ["aws_unmodeled_thing.u"]
+    assert completeness["unknown_breakdown"] == {"usage_based": 0, "unresolved": 0, "unsupported": 1}
     assert completeness["is_complete"] is False
+
+
+def test_cli_static_estimate_classifies_usage_based_unresolved_and_unsupported_unknowns(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { region = var.region }
+        resource "aws_s3_bucket" "data" {}
+        resource "aws_route53_record" "dns" {}
+        resource "aws_instance" "server" { instance_type = "t3.micro" }
+        resource "aws_unmodeled_thing" "u" {}
+    """)
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    rows = {r["address"]: r for r in payload["resources"]}
+    # Usage-based types keep their usage-based classification even when provider region is unresolved.
+    assert rows["aws_s3_bucket.data"]["unknown_category"] == "usage-based"
+    assert rows["aws_route53_record.dns"]["unknown_category"] == "usage-based"
+    assert rows["aws_instance.server"]["unknown_category"] == "unresolved"
+    assert rows["aws_unmodeled_thing.u"]["unknown_category"] == "unresolved"
+    assert payload["cost_completeness"]["unknown_breakdown"] == {
+        "usage_based": 2, "unresolved": 2, "unsupported": 0,
+    }

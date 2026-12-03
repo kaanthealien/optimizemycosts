@@ -343,6 +343,52 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "https://aws.amazon.com/cloudwatch/pricing/",
         ("aws_cloudwatch_log_resource_policy",),
     ),
+    (
+        "AWS Organizations policies, accounts, organizational units and delegations are offered at no "
+        "additional charge; services used inside member accounts are billed separately.",
+        "https://aws.amazon.com/organizations/pricing/",
+        (
+            "aws_organizations_policy", "aws_organizations_policy_attachment",
+            "aws_organizations_organizational_unit", "aws_organizations_account",
+            "aws_organizations_delegated_administrator", "aws_organizations_resource_policy",
+        ),
+    ),
+    (
+        "AWS IAM Identity Center permission sets, assignments and Identity Store directory objects "
+        "are available at no additional charge.",
+        "https://aws.amazon.com/iam/identity-center/pricing/",
+        (
+            "aws_ssoadmin_permission_set", "aws_ssoadmin_managed_policy_attachment",
+            "aws_ssoadmin_customer_managed_policy_attachment", "aws_ssoadmin_permission_set_inline_policy",
+            "aws_ssoadmin_account_assignment", "aws_ssoadmin_permissions_boundary_attachment",
+            "aws_identitystore_group", "aws_identitystore_user", "aws_identitystore_group_membership",
+        ),
+    ),
+    (
+        "AWS Resource Access Manager (RAM) shares and associations have no additional charge; "
+        "shared AWS resources remain billed by their respective services.",
+        "https://aws.amazon.com/ram/pricing/",
+        (
+            "aws_ram_resource_share", "aws_ram_principal_association",
+            "aws_ram_resource_share_accepter",
+        ),
+    ),
+    (
+        "AWS Backup vaults, plans, selections, lock configurations, policies and notifications have "
+        "no direct charge; backup storage, cross-region copy and restores are billed by usage.",
+        "https://aws.amazon.com/backup/pricing/",
+        (
+            "aws_backup_vault", "aws_backup_plan", "aws_backup_selection",
+            "aws_backup_vault_lock_configuration", "aws_backup_vault_policy",
+            "aws_backup_vault_notifications",
+        ),
+    ),
+    (
+        "AWS Cost Anomaly Detection monitors and subscriptions are free to use; SNS notifications "
+        "are billed by SNS if configured.",
+        "https://aws.amazon.com/aws-cost-management/aws-cost-anomaly-detection/pricing/",
+        ("aws_ce_anomaly_monitor", "aws_ce_anomaly_subscription"),
+    ),
 )
 
 FAMILY_NO_DIRECT_CHARGE_RESOURCES: dict[str, tuple[str, str]] = {

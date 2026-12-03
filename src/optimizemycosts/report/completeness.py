@@ -67,6 +67,7 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
     known = 0.0
     priced = no_direct = not_created = 0
     unknown: list[str] = []
+    breakdown = {"usage_based": 0, "unresolved": 0, "unsupported": 0}
     excluded: dict[str, list[str]] = {}
     applied: list[dict[str, Any]] = []
     for row in resources:
@@ -77,16 +78,25 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
             no_direct += 1
         elif amount is None:
             unknown.append(str(row.get("address")))
+            category = row.get("unknown_category")
+            if category == "usage-based":
+                breakdown["usage_based"] += 1
+            elif category == "unsupported":
+                breakdown["unsupported"] += 1
+            else:
+                breakdown["unresolved"] += 1
         else:
             priced += 1
             known += amount
             if row.get("excluded_components"):
                 excluded[str(row["resource_type"])] = [item["name"] for item in row["excluded_components"]]
             applied.extend(row.get("applied_assumptions") or [])
-    return _summary(
+    result = _summary(
         "known_subtotal_monthly_usd", known, priced, no_direct, not_created, unknown, 0,
         excluded=excluded, assumptions=applied,
     )
+    result["unknown_breakdown"] = breakdown
+    return result
 
 
 def finding_pricing_status(finding: Finding | dict) -> str | None:
