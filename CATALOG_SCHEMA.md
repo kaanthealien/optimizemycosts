@@ -114,7 +114,8 @@ in-use and idle rates to be equal and reports the in-use SKU.
 `cost_completeness.assumptions` lists each applied assumption (`id`, `value`, `source` of `default` or
 `--assume-os`, `effect`, `applies_to_resources`). The operating system is the only assumption today.
 Catalog rows: `rds_instance` holds Single-AZ and Multi-AZ rows (`UnusedBox`, readable-standby and Aurora
-usage types are excluded), `elasticache_instance` only plain `NodeUsage` (Outposts, Extended Support and
+usage types are excluded), `aurora_instance` and `aurora_instance_io_optimized` hold the Aurora MySQL and
+Aurora PostgreSQL `InstanceUsage` and `InstanceUsageIOOptimized` Single-AZ rows (`UnusedBox` is excluded), `elasticache_instance` only plain `NodeUsage` (Outposts, Extended Support and
 SyncDurability products are different), and `ec2_instance` only AWS Region rows.
 `model_evidence` distinguishes `service_pricing_reviewed` from `unassessed`;
 neither indicates that the model, a catalog SKU, or all lifecycle cases were

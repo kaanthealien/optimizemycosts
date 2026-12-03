@@ -37,6 +37,16 @@ DOC_EBS_VOLUME = (
 PRICING_ELB = "https://aws.amazon.com/elasticloadbalancing/pricing/"
 PRICING_EC2 = "https://aws.amazon.com/ec2/pricing/on-demand/"
 PRICING_RDS = "https://aws.amazon.com/rds/pricing/"
+PRICING_AURORA = "https://aws.amazon.com/rds/aurora/pricing/"
+DOC_RDS_CLUSTER = (
+    "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
+    "website/docs/r/rds_cluster.html.markdown"
+)
+DOC_RDS_CLUSTER_INSTANCE = (
+    "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
+    "website/docs/r/rds_cluster_instance.html.markdown"
+)
+DOC_AURORA_CREATE_CLUSTER = "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_CreateDBCluster.html"
 PRICING_ELASTICACHE = "https://aws.amazon.com/elasticache/pricing/"
 PRICING_REDSHIFT = "https://aws.amazon.com/redshift/pricing/"
 PRICING_OPENSEARCH = "https://aws.amazon.com/opensearch-service/pricing/"
@@ -44,6 +54,8 @@ PRICING_KMS = "https://aws.amazon.com/kms/pricing/"
 PRICING_SECRETS_MANAGER = "https://aws.amazon.com/secrets-manager/pricing/"
 PRICING_CLOUDWATCH = "https://aws.amazon.com/cloudwatch/pricing/"
 PRICING_PRIVATELINK = "https://aws.amazon.com/privatelink/pricing/"
+PRICING_VPN = "https://aws.amazon.com/vpn/pricing/"
+PRICING_TRANSIT_GATEWAY = "https://aws.amazon.com/transit-gateway/pricing/"
 DOC_GATEWAY_ENDPOINTS = "https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html"
 _TF = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
 DOC_INSTANCE = _TF + "website/docs/r/instance.html.markdown"
@@ -61,6 +73,8 @@ DOC_EIP = (
     "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
     "website/docs/r/eip.html.markdown"
 )
+DOC_VPN_CONNECTION = _TF + "website/docs/r/vpn_connection.html.markdown"
+DOC_TRANSIT_GATEWAY_VPC_ATTACHMENT = _TF + "website/docs/r/ec2_transit_gateway_vpc_attachment.html.markdown"
 
 
 @dataclass(frozen=True)
@@ -68,6 +82,21 @@ class Component:
     name: str
     kind: str  # priced | usage | external | unmodeled-configuration
     note: str = ""
+
+
+@dataclass(frozen=True)
+class LinkedReview:
+    """Attribute review of a resource whose configuration selects the price of the modeled resource.
+
+    An Aurora instance is priced from its cluster's storage type, so a new cluster attribute must force
+    a new review exactly like a new attribute of the instance itself."""
+    resource_type: str
+    priced_attributes: frozenset[str]
+    guard_attributes: frozenset[str]
+    neutral_attributes: frozenset[str]
+
+    def classified(self) -> frozenset[str]:
+        return self.priced_attributes | self.guard_attributes | self.neutral_attributes
 
 
 @dataclass(frozen=True)
@@ -84,6 +113,7 @@ class ModelSpec:
     limitations: tuple[str, ...]
     # Arguments whose effect is covered by an explicit, reported assumption (for example the AMI and the OS).
     assumed_attributes: frozenset[str] = frozenset()
+    linked: tuple[LinkedReview, ...] = ()
 
     def classified(self) -> frozenset[str]:
         return (
@@ -97,8 +127,8 @@ class ModelSpec:
         ]
 
 
-def _doc(source: str, claim: str) -> dict[str, str]:
-    return {"source": source, "checked_at": CHECKED_AT, "claim": claim}
+def _doc(source: str, claim: str, checked_at: str = CHECKED_AT) -> dict[str, str]:
+    return {"source": source, "checked_at": checked_at, "claim": claim}
 
 
 MODELS: dict[str, ModelSpec] = {
@@ -171,6 +201,94 @@ MODELS: dict[str, ModelSpec] = {
         limitations=(
             "Public IPv4 free-tier eligibility depends on the account and is not applied.",
         ),
+    ),
+    "aws_vpn_connection": ModelSpec(
+        resource_type="aws_vpn_connection",
+        components=(
+            Component("standard_ipsec_connection_hours", "priced", "730 hours per month"),
+            Component("high_bandwidth_and_concentrator_connections", "unmodeled-configuration", "different rates; unknown"),
+            Component("transit_gateway_attachment", "external", "separately billed; not estimated here"),
+            Component("data_transfer_and_acceleration", "external", "usage and Global Accelerator charges"),
+            Component("tunnel_public_ipv4_addresses", "external", "charged separately"),
+            Component("tunnel_logs_and_secrets", "external", "CloudWatch and Secrets Manager charges"),
+        ),
+        priced_attributes=frozenset({"type"}),
+        guard_attributes=frozenset(guard_attributes("aws_vpn_connection")),
+        neutral_attributes=frozenset({
+            "arn", "core_network_arn", "core_network_attachment_arn", "customer_gateway_configuration",
+            "customer_gateway_id",
+            "enable_acceleration", "id", "local_ipv4_network_cidr", "local_ipv6_network_cidr",
+            "outside_ip_address_type", "preshared_key_arn", "preshared_key_storage", "region",
+            "remote_ipv4_network_cidr", "remote_ipv6_network_cidr", "routes", "static_routes_only",
+            "tags", "tags_all", "transit_gateway_attachment_id", "transit_gateway_id",
+            "transport_transit_gateway_attachment_id", "tunnel1_address", "tunnel1_bgp_asn",
+            "tunnel1_bgp_holdtime", "tunnel1_cgw_inside_address", "tunnel1_dpd_timeout_action",
+            "tunnel1_dpd_timeout_seconds", "tunnel1_enable_tunnel_lifecycle_control",
+            "tunnel1_ike_versions", "tunnel1_inside_cidr", "tunnel1_inside_ipv6_cidr",
+            "tunnel1_log_options", "tunnel1_phase1_dh_group_numbers",
+            "tunnel1_phase1_encryption_algorithms", "tunnel1_phase1_integrity_algorithms",
+            "tunnel1_phase1_lifetime_seconds", "tunnel1_phase2_dh_group_numbers",
+            "tunnel1_phase2_encryption_algorithms", "tunnel1_phase2_integrity_algorithms",
+            "tunnel1_phase2_lifetime_seconds", "tunnel1_preshared_key",
+            "tunnel1_rekey_fuzz_percentage", "tunnel1_rekey_margin_time_seconds",
+            "tunnel1_replay_window_size", "tunnel1_startup_action", "tunnel1_vgw_inside_address",
+            "tunnel2_address", "tunnel2_bgp_asn", "tunnel2_bgp_holdtime",
+            "tunnel2_cgw_inside_address", "tunnel2_dpd_timeout_action",
+            "tunnel2_dpd_timeout_seconds", "tunnel2_enable_tunnel_lifecycle_control",
+            "tunnel2_ike_versions", "tunnel2_inside_cidr", "tunnel2_inside_ipv6_cidr",
+            "tunnel2_log_options", "tunnel2_phase1_dh_group_numbers",
+            "tunnel2_phase1_encryption_algorithms", "tunnel2_phase1_integrity_algorithms",
+            "tunnel2_phase1_lifetime_seconds", "tunnel2_phase2_dh_group_numbers",
+            "tunnel2_phase2_encryption_algorithms", "tunnel2_phase2_integrity_algorithms",
+            "tunnel2_phase2_lifetime_seconds", "tunnel2_preshared_key",
+            "tunnel2_rekey_fuzz_percentage", "tunnel2_rekey_margin_time_seconds",
+            "tunnel2_replay_window_size", "tunnel2_startup_action", "tunnel2_vgw_inside_address",
+            "tunnel_inside_ip_version", "vgw_telemetry", "vpn_gateway_id",
+        }),
+        evidence_components=("vpn_connection_hours",),
+        documents=(
+            _doc(PRICING_VPN, "Standard Site-to-Site VPN connections are billed per connection-hour; "
+                 "high-bandwidth and concentrator connections have different rates, and transfer, acceleration "
+                 "and public IPv4 charges are separate.", checked_at="2026-12-03"),
+            _doc(DOC_VPN_CONNECTION, "The Terraform resource requires a connection type; a configured VPN "
+                 "concentrator selects a distinct pricing model.", checked_at="2026-12-03"),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_fixed_fee_unmodeled_variants_stay_unknown",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=(
+            "Only type ipsec.1 is priced. Transit Gateway attachment, data transfer, acceleration, tunnel IPv4, "
+            "logs, Secrets Manager storage, high-bandwidth and concentrator charges are excluded or unknown.",
+        ),
+    ),
+    "aws_ec2_transit_gateway_vpc_attachment": ModelSpec(
+        resource_type="aws_ec2_transit_gateway_vpc_attachment",
+        components=(
+            Component("transit_gateway_vpc_attachment_hours", "priced", "730 hours per month"),
+            Component("data_processing_and_transfer", "external", "billed separately; usage is unknown"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "appliance_mode_support", "arn", "dns_support", "id", "ipv6_support", "region",
+            "security_group_referencing_support", "subnet_ids", "tags", "tags_all",
+            "transit_gateway_default_route_table_association", "transit_gateway_default_route_table_propagation",
+            "transit_gateway_id", "vpc_id", "vpc_owner_id",
+        }),
+        evidence_components=("transit_gateway_vpc_attachment_hours",),
+        documents=(
+            _doc(PRICING_TRANSIT_GATEWAY, "Transit Gateway VPC attachments incur an hourly attachment charge; "
+                 "data processing and data transfer are separate.", checked_at="2026-12-03"),
+            _doc(DOC_TRANSIT_GATEWAY_VPC_ATTACHMENT, "The Terraform resource creates one Transit Gateway VPC "
+                 "attachment; subnet count does not multiply the attachment-hour component.", checked_at="2026-12-03"),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Only the VPC attachment hourly component is priced; data processing and transfer are excluded.",),
     ),
     "aws_ebs_volume": ModelSpec(
         resource_type="aws_ebs_volume",
@@ -347,6 +465,89 @@ MODELS: dict[str, ModelSpec] = {
             "tests/test_compute_models.py::test_db_instance_static_estimate",
         ),
         limitations=("Only MySQL, PostgreSQL and MariaDB with no license model are priced.",),
+    ),
+    "aws_rds_cluster_instance": ModelSpec(
+        resource_type="aws_rds_cluster_instance",
+        components=(
+            Component("aurora_provisioned_instance_hours", "priced",
+                      "730 hours per month; Standard or I/O-Optimized rate from the cluster's storage type"),
+            Component("aurora_storage_and_io", "usage", "storage consumed and, on Standard, I/O requests"),
+            Component("serverless_v2_capacity", "unmodeled-configuration",
+                      "db.serverless instances are billed per ACU-hour; unknown"),
+            Component("backup_storage_and_backtrack", "usage", "backups beyond the free allocation, Backtrack"),
+            Component("extended_support", "usage", "per-vCPU-hour fee for engine versions past standard support"),
+            Component("performance_and_database_insights", "usage", "retention beyond the free tier, advanced mode"),
+            Component("enhanced_monitoring_and_log_exports", "usage", "CloudWatch charges"),
+            Component("global_database_replicated_write_io", "usage", "billed per replicated write I/O"),
+            Component("public_ipv4_addresses", "external", "billed when publicly_accessible"),
+            Component("serverless_v1_limitless_and_multi_az_clusters", "unmodeled-configuration",
+                      "other cluster types are unknown"),
+        ),
+        priced_attributes=frozenset({"instance_class", "engine", "cluster_identifier"}),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "apply_immediately", "arn", "auto_minor_version_upgrade", "availability_zone", "ca_cert_identifier",
+            "copy_tags_to_snapshot", "custom_iam_instance_profile", "db_parameter_group_name",
+            "db_subnet_group_name", "dbi_resource_id", "endpoint", "engine_version", "engine_version_actual",
+            "force_destroy", "id", "identifier", "identifier_prefix", "kms_key_id", "monitoring_interval",
+            "monitoring_role_arn", "network_type", "performance_insights_enabled",
+            "performance_insights_kms_key_id", "performance_insights_retention_period", "port",
+            "preferred_backup_window", "preferred_maintenance_window", "promotion_tier", "publicly_accessible",
+            "region", "storage_encrypted", "tags", "tags_all", "warning_event_categories", "writer", "timeouts",
+        }),
+        evidence_components=("aurora_standard_instance", "aurora_io_optimized_instance"),
+        linked=(
+            LinkedReview(
+                "aws_rds_cluster",
+                priced_attributes=frozenset({"engine", "storage_type"}),
+                guard_attributes=frozenset(guard_attributes("aws_rds_cluster")),
+                neutral_attributes=frozenset({
+                    "allocated_storage", "allow_major_version_upgrade", "apply_immediately", "arn",
+                    "auto_minor_version_upgrade", "availability_zones", "backtrack_window",
+                    "backup_retention_period", "ca_certificate_identifier", "ca_certificate_valid_till",
+                    "cluster_identifier", "cluster_identifier_prefix", "cluster_members", "cluster_resource_id",
+                    "copy_tags_to_snapshot", "database_insights_mode", "database_name",
+                    "db_cluster_parameter_group_name", "db_instance_parameter_group_name", "db_subnet_group_name",
+                    "db_system_id", "delete_automated_backups", "deletion_protection", "domain",
+                    "domain_iam_role_name", "enable_global_write_forwarding", "enable_http_endpoint",
+                    "enable_local_write_forwarding", "enabled_cloudwatch_logs_exports", "endpoint",
+                    "engine_lifecycle_support", "engine_version", "engine_version_actual",
+                    "final_snapshot_identifier", "global_cluster_identifier", "hosted_zone_id",
+                    "iam_database_authentication_enabled", "iam_roles", "id", "iops", "kms_key_id",
+                    "manage_master_user_password", "master_password", "master_password_wo",
+                    "master_password_wo_version", "master_user_secret", "master_user_secret_kms_key_id",
+                    "master_username", "monitoring_interval", "monitoring_role_arn", "network_type",
+                    "performance_insights_enabled", "performance_insights_kms_key_id",
+                    "performance_insights_retention_period", "port", "preferred_backup_window",
+                    "preferred_maintenance_window", "publicly_accessible", "reader_endpoint", "region",
+                    "replication_source_identifier", "skip_final_snapshot", "snapshot_identifier",
+                    "source_region", "storage_encrypted", "tags", "tags_all", "upgrade_rollout_order",
+                    "vpc_security_group_ids", "warning_event_categories",
+                    "restore_to_point_in_time", "s3_import", "serverlessv2_scaling_configuration", "timeouts",
+                }),
+            ),
+        ),
+        documents=(
+            _doc(PRICING_AURORA, "Aurora provisioned instances are billed per DB instance-hour; instance charges "
+                 "apply to primary instances and replicas; Standard and I/O-Optimized have different instance, "
+                 "storage and I/O charges."),
+            _doc(DOC_AURORA_CREATE_CLUSTER, "Aurora DB cluster storage types are aurora and aurora-iopt1; the "
+                 "default is aurora."),
+            _doc(DOC_RDS_CLUSTER, "storage_type is empty (Standard) or aurora-iopt1 for Aurora DB clusters; "
+                 "engine_mode defaults to provisioned; cluster_scalability_type limitless is Aurora Limitless."),
+            _doc(DOC_RDS_CLUSTER_INSTANCE, "cluster_identifier names the aws_rds_cluster the instance belongs to; "
+                 "engine must match the cluster; instance_class db.serverless selects Serverless v2 capacity."),
+        ),
+        tests=(
+            "tests/test_aurora_model.py::test_aurora_static_prices_instances_by_cluster_storage_tier",
+            "tests/test_aurora_model.py::test_aurora_static_unmodeled_and_unlinked_instances_stay_unknown",
+            "tests/test_aurora_model.py::test_aurora_plan_prices_instances_by_cluster_storage_tier",
+            "tests/test_aurora_model.py::test_aurora_plan_unlinked_unknown_and_unmodeled_stay_unknown",
+        ),
+        limitations=(
+            "Only provisioned Aurora MySQL and Aurora PostgreSQL instances in a cluster of the same plan or "
+            "module are priced; storage, I/O, backups and Serverless v2 capacity are usage-based.",
+        ),
     ),
     "aws_elasticache_replication_group": ModelSpec(
         resource_type="aws_elasticache_replication_group",
@@ -648,6 +849,10 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
             "cloudwatch_alarm_high_resolution", region,
         ),
         "vpc_interface_endpoint_hours": lambda: pricing.fixed_fee_quote("vpc_interface_endpoint", region),
+        "vpn_connection_hours": lambda: pricing.fixed_fee_quote("vpn_connection", region),
+        "transit_gateway_vpc_attachment_hours": lambda: pricing.fixed_fee_quote(
+            "transit_gateway_vpc_attachment", region,
+        ),
     }
     return quotes[name]()
 
@@ -657,6 +862,12 @@ _TABLE_CATALOG = {
     "ec2_linux_shared": ("ec2_instance", lambda a: a["instanceType"]),
     "rds_open_source": (
         "rds_instance", lambda a: "|".join([a["instanceType"], a["databaseEngine"], a["deploymentOption"]]),
+    ),
+    "aurora_standard_instance": (
+        "aurora_instance", lambda a: "|".join([a["instanceType"], a["databaseEngine"]]),
+    ),
+    "aurora_io_optimized_instance": (
+        "aurora_instance_io_optimized", lambda a: "|".join([a["instanceType"], a["databaseEngine"]]),
     ),
     "elasticache_node": ("elasticache_instance", lambda a: "|".join([a["instanceType"], a["cacheEngine"]])),
     "redshift_node": ("redshift_node", lambda a: a["instanceType"]),
@@ -672,6 +883,11 @@ def _table_quote(pricing: Any, name: str, region: str, key: str) -> Any:
     if name == "rds_open_source":
         engine = {"MySQL": "mysql", "PostgreSQL": "postgres", "MariaDB": "mariadb"}[parts[1]]
         return pricing.rds_on_demand_hourly_quote(parts[0], region, multi_az=parts[2] == "Multi-AZ", engine=engine)
+    if name in ("aurora_standard_instance", "aurora_io_optimized_instance"):
+        engine = {"Aurora MySQL": "aurora-mysql", "Aurora PostgreSQL": "aurora-postgresql"}[parts[1]]
+        return pricing.aurora_instance_hourly_quote(
+            parts[0], region, engine=engine, io_optimized=name == "aurora_io_optimized_instance",
+        )
     if name == "elasticache_node":
         return pricing.elasticache_on_demand_hourly_quote(parts[0], parts[1].lower(), region)
     if name == "redshift_node":
@@ -753,6 +969,7 @@ def evaluate_model(
     schema_attributes: set[str] | None,
     provider_version: str | None,
     pricing: Any | None,
+    linked_schema_attributes: dict[str, set[str]] | None = None,
 ) -> dict[str, Any] | None:
     """Return the verification result for a registered model, or None when unregistered."""
     spec = MODELS.get(resource_type)
@@ -771,6 +988,17 @@ def evaluate_model(
             "unreviewed_attributes": unreviewed,
             "attributes_not_in_schema": retired,
         }
+    if spec.linked:
+        problems = []
+        for review in spec.linked:
+            attributes = (linked_schema_attributes or {}).get(review.resource_type)
+            if attributes is None:
+                problems.append(f"{review.resource_type}: no provider schema was supplied")
+                continue
+            unreviewed = sorted(attributes - review.classified())
+            if unreviewed:
+                problems.append(f"{review.resource_type}: unreviewed attributes {', '.join(unreviewed)}")
+        gates["linked_attribute_review"] = {"passed": not problems, "problems": problems}
     gates["provider_version"] = {
         "passed": provider_version == REVIEWED_PROVIDER_VERSION,
         "reviewed": REVIEWED_PROVIDER_VERSION, "reported": provider_version,

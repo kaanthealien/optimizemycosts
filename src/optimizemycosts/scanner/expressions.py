@@ -12,7 +12,9 @@ evaluated, matching Terraform.
 from __future__ import annotations
 
 import json
+import ipaddress
 import re
+from itertools import islice
 from typing import Any, Callable
 
 __all__ = ["Unresolved", "evaluate"]
@@ -27,20 +29,66 @@ class _EvaluationError(Exception):
 
 
 _TOKEN = re.compile(
-    r'\s*(?:(?P<number>\d+(?:\.\d+)?)|"(?P<string>(?:[^"\\$%]|\\.)*)"'
+    r"\s*(?:(?P<number>\d+(?:\.\d+)?)"
     r"|(?P<name>[A-Za-z_][A-Za-z0-9_-]*)"
-    r"|(?P<op>==|!=|<=|>=|&&|\|\||=>|\.\.\.|[!<>?:()\[\]{},.+\-*/%]))"
+    r"|(?P<op>==|!=|<=|>=|&&|\|\||=>|\.\.\.|[!<>?:()\[\]{},.+\-*/%=]))"
 )
 _KEYWORDS = {"true": True, "false": False, "null": None}
-_ROOTS = {"var", "local", "each", "count"}
+_ROOTS = {"var", "local", "each", "count", "module"}
 
 Node = tuple
+
+
+def _scan_string(source: str, start: int) -> tuple[int, list[tuple[bool, str]]]:
+    """End of the string literal opened at ``start`` and its (is_interpolation, text) segments.
+
+    Interpolations may contain nested braces and nested string literals.
+    """
+    segments: list[tuple[bool, str]] = []
+    position = start + 1
+    text_start = position
+    while position < len(source):
+        char = source[position]
+        if char == "\\":
+            position += 2
+        elif char == '"':
+            if position > text_start:
+                segments.append((False, source[text_start:position]))
+            return position + 1, segments
+        elif source.startswith("${", position):
+            if position > text_start:
+                segments.append((False, source[text_start:position]))
+            depth, cursor = 1, position + 2
+            while cursor < len(source) and depth:
+                if source[cursor] == '"':
+                    cursor, _ = _scan_string(source, cursor)
+                    continue
+                depth += {"{": 1, "}": -1}.get(source[cursor], 0)
+                cursor += 1
+            if depth:
+                raise Unresolved
+            segments.append((True, source[position:cursor]))
+            position = text_start = cursor
+        else:
+            position += 1
+    raise Unresolved
 
 
 def _tokenize(source: str) -> list[tuple[str, Any]]:
     tokens = []
     position = 0
     while source[position:].strip():
+        while source[position].isspace():
+            position += 1
+        if source[position] == '"':
+            end, segments = _scan_string(source, position)
+            try:
+                text = "".join(part if interpolation else json.loads(f'"{part}"') for interpolation, part in segments)
+            except ValueError:
+                raise Unresolved from None
+            tokens.append(("value", text))
+            position = end
+            continue
         match = _TOKEN.match(source, position)
         if match is None:
             raise Unresolved
@@ -48,8 +96,6 @@ def _tokenize(source: str) -> list[tuple[str, Any]]:
         raw = match.group(kind)
         if kind == "number":
             tokens.append(("value", float(raw) if "." in raw else int(raw)))
-        elif kind == "string":
-            tokens.append(("value", json.loads(f'"{raw}"')))
         else:
             tokens.append((kind, raw))
         position = match.end()
@@ -143,6 +189,28 @@ class _Parser:
             self.expect(")")
             return node
         if (kind, value) == ("op", "["):
+            if self.peek() == ("name", "for"):
+                self.index += 1
+                key_name = self.take()
+                value_name = None
+                if self.accept(","):
+                    value_name = self.take()
+                if key_name[0] != "name":
+                    raise Unresolved
+                if value_name is not None and value_name[0] != "name":
+                    raise Unresolved
+                if self.take() != ("name", "in"):
+                    raise Unresolved
+                collection = self.expression()
+                self.expect(":")
+                result = self.expression()
+                condition = None
+                if self.peek() == ("name", "if"):
+                    self.index += 1
+                    condition = self.expression()
+                self.expect("]")
+                return ("list_for", key_name[1], value_name[1] if value_name is not None else None,
+                        collection, result, condition)
             items = []
             if not self.accept("]"):
                 while True:
@@ -154,28 +222,50 @@ class _Parser:
         if (kind, value) == ("op", "{"):
             if self.accept("}"):
                 return ("literal", {})
-            return self.for_filter()
+            if self.peek() == ("name", "for"):
+                return self.for_map()
+            return self.object_literal()
         raise Unresolved
 
-    def for_filter(self) -> Node:
-        # Only the identity filter {for k, v in X : k => v if COND} is supported.
-        if self.take() != ("name", "for"):
-            raise Unresolved
+    def object_literal(self) -> Node:
+        entries = []
+        while True:
+            key = self.take()
+            if key[0] not in {"name", "value"} or not isinstance(key[1], str):
+                raise Unresolved
+            if not (self.accept("=") or self.accept(":")):
+                raise Unresolved
+            entries.append((key[1], self.expression()))
+            if self.accept("}"):
+                return ("object", entries)
+            self.expect(",")
+            if self.accept("}"):
+                return ("object", entries)
+
+    def for_map(self) -> Node:
+        self.index += 1
         key_name = self.take()
-        self.expect(",")
-        value_name = self.take()
-        if self.take() != ("name", "in") or key_name[0] != "name" or value_name[0] != "name":
+        value_name = None
+        if self.accept(","):
+            value_name = self.take()
+        if key_name[0] != "name" or (value_name is not None and value_name[0] != "name"):
+            raise Unresolved
+        if self.take() != ("name", "in"):
             raise Unresolved
         collection = self.expression()
         self.expect(":")
-        if self.take() != ("name", key_name[1]) or self.take() != ("op", "=>") or self.take() != ("name", value_name[1]):
-            raise Unresolved
+        key_node = self.expression()
+        self.expect("=>")
+        value_node = self.expression()
         condition = None
         if self.peek() == ("name", "if"):
             self.index += 1
             condition = self.expression()
         self.expect("}")
-        return ("for", key_name[1], value_name[1], collection, condition)
+        if value_name is not None and key_node == ("name", key_name[1]) and value_node == ("name", value_name[1]):
+            return ("for", key_name[1], value_name[1], collection, condition)
+        return ("map_for", key_name[1], value_name[1] if value_name is not None else None,
+                collection, key_node, value_node, condition)
 
 
 def _is_number(value: Any) -> bool:
@@ -203,7 +293,21 @@ def _number(value: Any) -> int | float:
 def _evaluate(node: Node, lookup: Callable[[str], Any], scope: dict[str, Any]) -> Any:
     kind = node[0]
     if kind == "literal":
-        return node[1]
+        value = node[1]
+        if isinstance(value, str) and "${" in value:
+            def replace(match: re.Match[str]) -> str:
+                try:
+                    replacement = _evaluate(_Parser(_tokenize(match.group(1))).expression(), lookup, scope)
+                except (Unresolved, RecursionError):
+                    raise Unresolved
+                if isinstance(replacement, (dict, list)):
+                    raise Unresolved
+                return str(replacement).lower() if isinstance(replacement, bool) else str(replacement)
+            try:
+                return re.sub(r"\$\{([^{}]+)\}", replace, value)
+            except re.error:
+                raise Unresolved
+        return value
     if kind == "name":
         name = node[1]
         if name in scope:
@@ -255,14 +359,69 @@ def _evaluate(node: Node, lookup: Callable[[str], Any], scope: dict[str, Any]) -
     if kind == "for":
         _, key_name, value_name, collection_node, condition = node
         collection = _evaluate(collection_node, lookup, scope)
-        if not isinstance(collection, dict):
+        if isinstance(collection, list):
+            items = list(enumerate(collection))
+        elif isinstance(collection, dict):
+            items = list(collection.items())
+        else:
             raise Unresolved
         result = {}
-        for key, value in collection.items():
+        for key, value in items:
             inner = {**scope, key_name: key, value_name: value}
             if condition is None or _boolean(_known(_evaluate(condition, lookup, inner))):
-                result[key] = value
+                # Object keys are strings, so a list is keyed by its stringified position.
+                result[str(key)] = value
         return result
+    if kind == "object":
+        result = {}
+        for key, value_node in node[1]:
+            result[key] = _evaluate(value_node, lookup, scope)
+        return result
+    if kind == "map_for":
+        _, key_name, value_name, collection_node, key_node, value_node, condition = node
+        collection = _evaluate(collection_node, lookup, scope)
+        if isinstance(collection, list):
+            items = [(index, value) for index, value in enumerate(collection)]
+        elif isinstance(collection, dict):
+            items = list(collection.items())
+        else:
+            raise Unresolved
+        result = {}
+        for key, value in items:
+            inner = {**scope, key_name: key}
+            if value_name is not None:
+                inner[value_name] = value
+            else:
+                inner[key_name] = value
+            if condition is not None and not _boolean(_known(_evaluate(condition, lookup, inner))):
+                continue
+            result_key = _known(_evaluate(key_node, lookup, inner))
+            if not isinstance(result_key, str) or result_key in result:
+                raise Unresolved
+            result[result_key] = _evaluate(value_node, lookup, inner)
+        return result
+    if kind == "list_for":
+        _, key_name, value_name, collection_node, result_node, condition = node
+        collection = _evaluate(collection_node, lookup, scope)
+        if isinstance(collection, list):
+            if value_name is not None:
+                raise Unresolved
+            result = []
+            for index, value in enumerate(collection):
+                inner = {**scope, key_name: value}
+                if condition is None or _boolean(_known(_evaluate(condition, lookup, inner))):
+                    result.append(_evaluate(result_node, lookup, inner))
+            return result
+        if isinstance(collection, dict):
+            result = []
+            for key, value in collection.items():
+                inner = {**scope, key_name: key}
+                if value_name is not None:
+                    inner[value_name] = value
+                if condition is None or _boolean(_known(_evaluate(condition, lookup, inner))):
+                    result.append(_evaluate(result_node, lookup, inner))
+            return result
+        raise Unresolved
     raise Unresolved
 
 
@@ -353,6 +512,50 @@ def _call(name: str, arguments: list[Node], lookup, scope) -> Any:
         if any(isinstance(item, (dict, list)) or (isinstance(item, str) and "${" in item) for item in items):
             raise Unresolved
         return list(dict.fromkeys(items))
+    elif name == "toset" and len(values) == 1 and isinstance(values[0], list):
+        items = values[0]
+        if any(isinstance(item, (dict, list)) or (isinstance(item, str) and "${" in item) for item in items):
+            raise Unresolved
+        return list(dict.fromkeys(items))
+    elif name == "merge" and values and all(isinstance(value, dict) for value in values):
+        merged: dict = {}
+        for value in values:
+            merged.update(value)
+        return merged
+    elif name == "flatten" and len(values) == 1 and isinstance(values[0], list):
+        flat: list = []
+
+        def spread(items: list) -> None:
+            for item in items:
+                spread(item) if isinstance(item, list) else flat.append(item)
+
+        spread(values[0])
+        return flat
+    elif name in {"tolist", "tomap"} and len(values) == 1 and isinstance(values[0], list if name == "tolist" else dict):
+        return values[0]
+    elif name == "replace" and len(values) == 3 and all(isinstance(value, str) for value in values):
+        if any("${" in value for value in values) or (values[1].startswith("/") and values[1].endswith("/")):
+            raise Unresolved
+        return values[0].replace(values[1], values[2])
+    elif name == "join" and len(values) == 2 and isinstance(values[0], str) and isinstance(values[1], list):
+        if "${" in values[0] or not all(isinstance(item, str) and "${" not in item for item in values[1]):
+            raise Unresolved
+        return values[0].join(values[1])
+    elif name == "trimsuffix" and len(values) == 2 and all(isinstance(value, str) for value in values):
+        return values[0][:-len(values[1])] if values[1] and values[0].endswith(values[1]) else values[0]
+    elif name == "coalesce" and values:
+        # The first argument that is neither null nor an empty string; an unresolved argument stays unresolved
+        # (above) because it could be the one that is returned. No such argument is a Terraform error.
+        for value in values:
+            known = _known(value)
+            if known is not None and known != "":
+                return value
+        raise _EvaluationError
+    elif name == "coalescelist" and values and all(isinstance(value, list) for value in values):
+        for value in values:
+            if value:
+                return value
+        raise _EvaluationError
     elif name == "tostring" and len(values) == 1:
         value = _known(values[0])
         if isinstance(value, str):
@@ -372,16 +575,34 @@ def _call(name: str, arguments: list[Node], lookup, scope) -> Any:
                 raise Unresolved from None
             if number == number and number not in (float("inf"), float("-inf")):
                 return int(number) if number.is_integer() else number
+    elif name == "cidrsubnet" and len(values) == 3:
+        prefix = _known(values[0])
+        newbits = _known(values[1])
+        netnum = _known(values[2])
+        if not isinstance(prefix, str) or type(newbits) is not int or type(netnum) is not int:
+            raise Unresolved
+        if newbits < 0 or netnum < 0:
+            raise Unresolved
+        try:
+            network = ipaddress.ip_network(prefix, strict=False)
+            if netnum >= 1 << newbits:
+                raise Unresolved
+            subnet = next(islice(network.subnets(new_prefix=newbits + network.prefixlen), netnum, netnum + 1))
+            return str(subnet)
+        except (ValueError, StopIteration):
+            raise Unresolved from None
     raise Unresolved
 
 
 def evaluate(source: str, lookup: Callable[[str], Any]) -> Any:
     """Evaluate the text inside ``${...}``; ``lookup`` resolves var/local/each/count paths."""
-    parser = _Parser(_tokenize(source))
-    node = parser.expression()
-    if parser.index != len(parser.tokens):
-        raise Unresolved
     try:
+        parser = _Parser(_tokenize(source))
+        node = parser.expression()
+        if parser.index != len(parser.tokens):
+            raise Unresolved
         return _evaluate(node, lookup, {})
     except _EvaluationError:
+        raise Unresolved from None
+    except RecursionError:
         raise Unresolved from None

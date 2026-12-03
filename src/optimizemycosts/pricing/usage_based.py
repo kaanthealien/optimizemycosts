@@ -9,6 +9,13 @@ USAGE_BASED: dict[str, str] = {
     "aws_cloudwatch_log_metric_filter": "the custom metrics it publishes",
     "aws_cloudwatch_log_subscription_filter": "the log data it delivers to the destination",
     "aws_cloudwatch_event_bus": "the events published to the bus",
+    "aws_cloudwatch_event_api_destination": "the API destination invocations",
+    "aws_apigatewayv2_api": "the API requests and data transferred",
+    "aws_apigatewayv2_stage": "the API requests and data transferred",
+    "aws_scheduler_schedule": "the schedule invocations",
+    "aws_pipes_pipe": "the requests processed by the pipe",
+    "aws_cloudfront_function": "the function invocations",
+    "aws_cloudwatch_event_archive": "the archived event data stored and processed",
     "aws_flow_log": "the volume of flow log data delivered",
     "aws_route53_record": "the DNS queries it serves (alias queries to AWS resources are free)",
     "aws_s3_object": "the stored object size, storage class and requests",
@@ -18,6 +25,7 @@ USAGE_BASED: dict[str, str] = {
     "aws_s3_bucket_inventory": "the number of objects listed",
     "aws_s3_bucket_analytics_configuration": "the number of objects monitored",
     "aws_s3_bucket_intelligent_tiering_configuration": "the objects monitored and archive tier usage",
+    "aws_rds_cluster": "the Aurora storage consumed, I/O requests, backups and other usage; its instances are priced separately",
     "aws_s3_bucket_accelerate_configuration": "the data transferred with Transfer Acceleration",
 }
 
