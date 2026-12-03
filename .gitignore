@@ -17,3 +17,4 @@ htmlcov/
 .env
 .DS_Store
 .kiro
+copilot-instructions.md
