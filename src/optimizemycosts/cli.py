@@ -581,17 +581,33 @@ def estimate(
                     f"\n{comparison['region']}: ${region_amount:.2f}/month "
                     f"({comparison['difference_usd']:+.2f} USD). {comparison['reason']}"
                 )
+        status_label = (
+            "usage-based"
+            if resource["status"] == "unknown" and resource.get("unknown_category") == "usage-based"
+            else resource["status"]
+        )
         table.add_row(
-            resource["address"], f"${amount:.2f}" if amount is not None else "unknown",
-            resource["status"], reason
+            resource["address"], f"${amount:.2f}" if amount is not None else status_label,
+            status_label, reason
         )
     console.print(table)
     completeness = result["cost_completeness"]
     counts = completeness["counts"]
+    breakdown = completeness.get("unknown_breakdown") or {}
+    unknown_parts = [
+        f"{breakdown[key]} {label}"
+        for key, label in (
+            ("usage_based", "usage-based"),
+            ("unresolved", "unresolved"),
+            ("unsupported", "unsupported"),
+        )
+        if breakdown.get(key)
+    ]
+    unknown_detail = f" ({', '.join(unknown_parts)})" if unknown_parts else ""
     console.print(
         f"Known subtotal (modeled components only): ${completeness['known_subtotal_monthly_usd']:,.2f}/month  ·  "
         f"priced {counts['priced']}  ·  no direct charge {counts['no_direct_charge']}  ·  "
-        f"unknown {counts['unknown']}"
+        f"unknown {counts['unknown']}{unknown_detail}"
     )
     summary = result.get("recommendation_summary") or {}
     if summary.get("count"):

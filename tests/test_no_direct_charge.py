@@ -82,6 +82,10 @@ def test_plan_scan_still_marks_reviewed_iam_type_no_direct_charge(tmp_path):
     "aws_ecr_pull_through_cache_rule", "aws_cloudfront_origin_access_control",
     "aws_cloudfront_response_headers_policy", "aws_cloudwatch_event_permission",
     "aws_networkfirewall_logging_configuration", "aws_globalaccelerator_listener",
+    "aws_organizations_policy", "aws_ssoadmin_permission_set", "aws_identitystore_group",
+    "aws_ram_resource_share", "aws_ram_principal_association",
+    "aws_backup_vault", "aws_backup_plan", "aws_backup_selection",
+    "aws_ce_anomaly_monitor", "aws_ce_anomaly_subscription",
 ])
 def test_plan_scan_marks_remaining_explicit_free_families_no_direct_charge(tmp_path, resource_type):
     findings = TerraformPlanScanner().scan([_plan(tmp_path, resource_type, f"{resource_type}.x")])

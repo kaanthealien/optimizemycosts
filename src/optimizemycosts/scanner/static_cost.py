@@ -670,12 +670,25 @@ def estimate_root_module(
                 _apply_free(row, resource_type, zero_cost_categories, attributes)
             elif "for_each" in attributes or type(count) is not int or count < 0:
                 row["reason"] = "Resource count or for_each cannot be resolved."
-            elif region_error or resource_region is None:
-                row["reason"] = region_error or "Resource region cannot be resolved."
+                row["unknown_category"] = "unresolved"
             elif count == 0:
                 row["status"] = "not-created"
                 row["monthly_usd"] = 0.0
                 row["reason"] = "Literal count is zero."
+            elif resource_type in _USAGE_FIELDS and resource_type not in STATIC_MODELS and not (specs and resource_type in specs):
+                # A fixed-fee model (KMS keys, secrets) prices the configured part without usage;
+                # an explicit --usage-file entry above still takes precedence. Usage-based resources
+                # without a usage scenario stay usage-based even when the provider region is unresolved.
+                row["reason"] = (
+                    "Usage quantities are unknown; provide supported fields in --usage-file: "
+                    + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
+                )
+                row["unknown_category"] = "usage-based"
+            elif usage_reason(resource_type) is not None and resource_type not in _PRICED_TYPES and not (specs and resource_type in specs):
+                row["unknown_category"] = "usage-based"
+            elif region_error or resource_region is None:
+                row["reason"] = region_error or "Resource region cannot be resolved."
+                row["unknown_category"] = "unresolved"
             elif specs and resource_type in specs:
                 if usage_catalog is None:
                     raise ValueError("Pricing specs require a regional or distributed catalog.")
@@ -707,13 +720,6 @@ def estimate_root_module(
                         )
                         if recs:
                             row["recommendations"] = recs
-            elif resource_type in _USAGE_FIELDS and resource_type not in STATIC_MODELS:
-                # A fixed-fee model (KMS keys, secrets) prices the configured part without usage;
-                # an explicit --usage-file entry above still takes precedence.
-                row["reason"] = (
-                    "Usage quantities are unknown; provide supported fields in --usage-file: "
-                    + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
-                )
             elif resource_type == "aws_ecs_service":
                 _price_ecs_service(row, attributes, siblings, prefix, pricing, resource_region, count)
             elif resource_type in STATIC_MODELS:
@@ -745,6 +751,8 @@ def estimate_root_module(
                         }
                     else:
                         row["reason"] = "No matching EKS standard-support price is available."
+            if row["status"] == "unknown" and "unknown_category" not in row:
+                row["unknown_category"] = "unresolved" if resource_type in _PRICED_TYPES else "unsupported"
             # Resources that are not created (count = 0) or whose count is unresolved get no advice.
             if resource_region is not None and row["status"] != "not-created" and (
                 row["monthly_usd"] is not None or (type(count) is int and count > 0 and "for_each" not in attributes)
