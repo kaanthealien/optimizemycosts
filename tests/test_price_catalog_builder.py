@@ -574,8 +574,18 @@ def test_builder_keeps_single_and_multi_az_rds_and_drops_other_deployment_produc
     ]
     for deployment, usage in drop:
         assert _kind("Database Instance", {**base, "deploymentOption": deployment, "usagetype": usage}) is None, usage
-    assert _kind("Database Instance", {**base, "databaseEngine": "Aurora PostgreSQL",
-                                       "deploymentOption": "Single-AZ", "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
+    # Aurora is a separate product with its own Standard and I/O-Optimized kinds; it never becomes rds_instance.
+    aurora = {**base, "databaseEngine": "Aurora PostgreSQL", "deploymentOption": "Single-AZ"}
+    assert _kind("Database Instance", {**aurora, "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) == "aurora_instance"
+    assert _kind("Database Instance", {**aurora, "usagetype": "EUC1-InstanceUsageIOOptimized:db.m6i.2xl"}) == (
+        "aurora_instance_io_optimized"
+    )
+    for usage in ("EUC1-UnusedBox:db.m6i.2xl", "EUC1-Multi-AZUsage:db.m6i.2xl", "EUC1-InstanceUsage:db.serverless:x"):
+        assert _kind("Database Instance", {**aurora, "usagetype": usage}) is None, usage
+    assert _kind("Database Instance", {**aurora, "deploymentOption": "Multi-AZ",
+                                       "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
+    assert _kind("Database Instance", {**aurora, "licenseModel": "Bring your own license",
+                                       "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
     assert _kind("Database Instance", {**base, "licenseModel": "Bring your own license",
                                        "deploymentOption": "Single-AZ", "usagetype": "EUC1-InstanceUsage:db.m6i.2xl"}) is None
     assert _kind("Database Instance", {**base, "locationType": "AWS Outposts",

@@ -17,12 +17,14 @@ _STATIC_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+    "aws_rds_cluster_instance",
 })
 _PLAN_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_elasticache_replication_group", "aws_ecs_service",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+    "aws_rds_cluster_instance",
 })
 _STATIC_SCENARIO = frozenset({"aws_eks_cluster"})
 _PLAN_USAGE_UNKNOWN = frozenset({
@@ -337,9 +339,14 @@ def resource_model_coverage(
     format_version, resources = provider_resource_types(schema)
     from optimizemycosts.pricing.model_validation import MODELS
 
-    attributes_by_resource = _resource_attributes(schema, set(MODELS) & set(resources))
+    linked_types = {review.resource_type for spec in MODELS.values() for review in spec.linked}
+    attributes_by_resource = _resource_attributes(schema, (set(MODELS) | linked_types) & set(resources))
     validations = {
-        name: evaluate_model(name, attributes_by_resource.get(name), provider_version, pricing)
+        name: evaluate_model(
+            name, attributes_by_resource.get(name), provider_version, pricing,
+            {review.resource_type: attributes_by_resource[review.resource_type]
+             for review in MODELS[name].linked if review.resource_type in attributes_by_resource},
+        )
         for name in MODELS if name in resources
     }
     specs = load_resource_specs_dir(specs_dir)

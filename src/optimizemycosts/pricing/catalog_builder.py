@@ -29,6 +29,8 @@ ATTRIBUTES_BY_KIND = {
         "databaseEngine",
         "deploymentOption",
     ),
+    "aurora_instance": ("instanceType", "regionCode", "databaseEngine", "deploymentOption"),
+    "aurora_instance_io_optimized": ("instanceType", "regionCode", "databaseEngine", "deploymentOption"),
     "elasticache_instance": ("instanceType", "regionCode", "cacheEngine"),
     "fargate_x86_vcpu": ("regionCode",),
     "fargate_x86_memory": ("regionCode",),
@@ -62,6 +64,8 @@ REQUIRED_CATALOG_KINDS = frozenset(
     {
         "ec2_instance",
         "rds_instance",
+        "aurora_instance",
+        "aurora_instance_io_optimized",
         "elasticache_instance",
         "fargate_x86_vcpu",
         "fargate_x86_memory",
@@ -172,6 +176,22 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         and attributes.get("locationType") == "AWS Region"
     ):
         return "ec2_instance"
+    if (
+        family == "Database Instance"
+        and attributes.get("instanceType")
+        and attributes.get("databaseEngine") in {"Aurora MySQL", "Aurora PostgreSQL"}
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("licenseModel") == "No license required"
+        and attributes.get("deploymentOption") == "Single-AZ"
+    ):
+        # Standard and I/O-Optimized instance hours are separate products; UnusedBox (capacity
+        # reservations) shares the family and stays out.
+        usage_type = str(attributes.get("usagetype", ""))
+        if re.fullmatch(r"(?:[A-Z0-9]+-)?InstanceUsage:db\.[a-z0-9]+\.[a-z0-9]+", usage_type):
+            return "aurora_instance"
+        if re.fullmatch(r"(?:[A-Z0-9]+-)?InstanceUsageIOOptimized:db\.[a-z0-9]+\.[a-z0-9]+", usage_type):
+            return "aurora_instance_io_optimized"
+        return None
     if (
         family == "Database Instance"
         and attributes.get("instanceType")

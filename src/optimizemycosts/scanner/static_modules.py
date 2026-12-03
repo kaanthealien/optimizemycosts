@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +95,10 @@ class StaticModule:
     prefix: str
     documents: list[tuple[Path, dict]]
     providers: ProviderRegions
+    # Scopes of the module, so an expression that mixes var/local with each/count can still be resolved
+    # when its instance context is known.
+    variables: dict = field(default_factory=dict)
+    locals: dict = field(default_factory=dict)
 
 
 def _blocks(document: dict, kind: str) -> list[tuple[str, dict]]:
@@ -860,7 +864,7 @@ def resolve_static_project(
         locals_ = _locals(documents, variables, scope)
         resolved = [(path, _resolve(doc, variables, locals_, scope)) for path, doc in documents]
         providers = {**inherited, **_provider_regions(resolved)}
-        modules.append(StaticModule(prefix, resolved, providers))
+        modules.append(StaticModule(prefix, resolved, providers, variables, locals_))
         for _, document in resolved:
             for name, block in _blocks(document, "module"):
                 key = f"{key_path}.{name}" if key_path else name

@@ -37,6 +37,7 @@ def test_registry_entries_are_complete_and_their_tests_exist():
         "aws_nat_gateway", "aws_eip", "aws_ebs_volume", "aws_lb", "aws_instance", "aws_db_instance",
         "aws_elasticache_replication_group", "aws_redshift_cluster", "aws_opensearch_domain",
         "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+        "aws_rds_cluster_instance",
     }
     for name, spec in MODELS.items():
         assert spec.documents and all(
@@ -74,10 +75,16 @@ def test_price_evidence_covers_every_bundled_region_with_unique_references():
                                 found[name]["candidates"][0]["usage_type"]), (region, name)
 
 
-def evaluate(name="aws_nat_gateway", attributes=None, version=REVIEWED_PROVIDER_VERSION, pricing="evidence"):
+def linked_attributes(name):
+    return {review.resource_type: set(review.classified()) for review in MODELS[name].linked}
+
+
+def evaluate(name="aws_nat_gateway", attributes=None, version=REVIEWED_PROVIDER_VERSION, pricing="evidence",
+             linked=None):
     return evaluate_model(
         name, full_attributes(name) if attributes is None else attributes, version,
         EvidencePricing(region="us-east-1", offline=True) if pricing == "evidence" else pricing,
+        linked_attributes(name) if linked is None else linked,
     )
 
 
@@ -86,7 +93,8 @@ def test_all_gates_pass_for_reviewed_inputs(name):
     result = evaluate(name)
     assert result["verified"] is True
     assert {gate: item["passed"] for gate, item in result["gates"].items()} == dict.fromkeys(
-        ["documents", "attribute_review", "provider_version", "price_evidence"], True
+        ["documents", "attribute_review", "provider_version", "price_evidence"]
+        + (["linked_attribute_review"] if MODELS[name].linked else []), True
     )
     assert result["excluded_components"] and result["limitations"]
 
@@ -210,6 +218,7 @@ def test_coverage_marks_only_fully_reviewed_models_verified(tmp_path):
     schema = tmp_path / "schema.json"
     # A resource with no registered model stays unsupported even when it is in the schema.
     resources = {name: full_attributes(name) for name in MODELS} | {"aws_eks_cluster": {"name"}}
+    resources |= linked_attributes("aws_rds_cluster_instance")
     write_schema(schema, resources)
     specs = ROOT / "specs"
     report = resource_model_coverage(schema, specs, REVIEWED_PROVIDER_VERSION, pricing=EvidencePricing(offline=True))
@@ -324,3 +333,17 @@ def model_validation_tables():
     from optimizemycosts.pricing.model_validation import load_evidence_tables
 
     return load_evidence_tables()
+
+
+def test_linked_cluster_attribute_drift_and_missing_schema_drop_the_aurora_model():
+    name = "aws_rds_cluster_instance"
+    healthy = evaluate(name)
+    assert healthy["verified"] is True
+    drifted = evaluate(name, linked={"aws_rds_cluster": linked_attributes(name)["aws_rds_cluster"] | {"new_tier"}})
+    assert drifted["verified"] is False
+    assert drifted["gates"]["linked_attribute_review"]["problems"] == [
+        "aws_rds_cluster: unreviewed attributes new_tier"
+    ]
+    absent = evaluate(name, linked={})
+    assert absent["verified"] is False
+    assert absent["gates"]["linked_attribute_review"]["problems"] == ["aws_rds_cluster: no provider schema was supplied"]

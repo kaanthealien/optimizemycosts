@@ -101,6 +101,24 @@ TABLES: dict[str, dict] = {
         # RDS usage types abbreviate "xlarge" as "xl" for most, but not all, instance classes.
         "abbreviate_xlarge": True,
     },
+    "aurora_standard_instance": {
+        "offer": "AmazonRDS", "family": "Database Instance", "unit": "Hrs",
+        "attributes": {
+            "locationType": "AWS Region", "licenseModel": "No license required", "deploymentOption": "Single-AZ",
+        },
+        "engines": ("Aurora MySQL", "Aurora PostgreSQL"),
+        "usage": {"Single-AZ": "InstanceUsage"}, "key": ("instanceType", "databaseEngine"),
+        "abbreviate_xlarge": True,
+    },
+    "aurora_io_optimized_instance": {
+        "offer": "AmazonRDS", "family": "Database Instance", "unit": "Hrs",
+        "attributes": {
+            "locationType": "AWS Region", "licenseModel": "No license required", "deploymentOption": "Single-AZ",
+        },
+        "engines": ("Aurora MySQL", "Aurora PostgreSQL"),
+        "usage": {"Single-AZ": "InstanceUsageIOOptimized"}, "key": ("instanceType", "databaseEngine"),
+        "abbreviate_xlarge": True,
+    },
     "elasticache_node": {
         "offer": "AmazonElastiCache", "family": "Cache Instance", "unit": "Hrs",
         "attributes": {"locationType": "AWS Region"},
@@ -304,16 +322,20 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
     return result
 
 
-def verify_region(region: str, workdir: str) -> dict:
+def verify_region(region: str, workdir: str, input_dir: str | None = None) -> dict:
     offers: list[dict] = []
     prefixes: tuple[str, ...] | None = None
     for offer in OFFERS:  # EC2 first: it provides the region prefix for the others
-        target = Path(workdir) / f"{offer}-{region}.json"
-        _download(f"{BASE}/{offer}/current/{region}/index.json", target)
-        try:
-            scanned = _scan_offer(target, offer, prefixes, region)
-        finally:
-            target.unlink(missing_ok=True)
+        if input_dir is not None:
+            # Offer files that were already downloaded (<input-dir>/<region>/<offer>.json) are read, not removed.
+            scanned = _scan_offer(Path(input_dir) / region / f"{offer}.json", offer, prefixes, region)
+        else:
+            target = Path(workdir) / f"{offer}-{region}.json"
+            _download(f"{BASE}/{offer}/current/{region}/index.json", target)
+            try:
+                scanned = _scan_offer(target, offer, prefixes, region)
+            finally:
+                target.unlink(missing_ok=True)
         if prefixes is None:
             prefixes = (scanned["prefixes"][0],)
         offers.append(scanned)
@@ -362,12 +384,14 @@ def main() -> None:
     parser.add_argument("--tables-out", type=Path, help="Defaults to price-evidence-tables.json.gz next to --out.")
     parser.add_argument("--region", action="append", dest="regions")
     parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--input-dir", type=Path, help="Read already downloaded offer files instead of downloading.")
     args = parser.parse_args()
     regions = tuple(args.regions or DEFAULT_REGIONS)
     with tempfile.TemporaryDirectory(prefix="omc-evidence-") as workdir, ProcessPoolExecutor(
         max_workers=args.workers
     ) as pool:
-        results = list(pool.map(verify_region, regions, [workdir] * len(regions)))
+        input_dir = str(args.input_dir) if args.input_dir else None
+        results = list(pool.map(verify_region, regions, [workdir] * len(regions), [input_dir] * len(regions)))
     document, side = build_documents(results)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
