@@ -22,6 +22,7 @@ _PLAN_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_elasticache_replication_group", "aws_ecs_service",
+    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
 })
 _STATIC_SCENARIO = frozenset({"aws_eks_cluster"})
 _PLAN_USAGE_UNKNOWN = frozenset({
