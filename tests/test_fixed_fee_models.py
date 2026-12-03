@@ -9,8 +9,12 @@ from pathlib import Path
 
 import pytest
 
+from optimizemycosts.enrich import enrich_findings
+from optimizemycosts.models import Category
 from optimizemycosts.pricing.aws import PublicCatalogPricing
+from optimizemycosts.report.completeness import plan_completeness
 from optimizemycosts.scanner.static_cost import estimate_root_module
+from optimizemycosts.scanner.terraform import TerraformPlanScanner
 
 EVIDENCE = json.loads(
     (Path(__file__).resolve().parents[1] / "src/optimizemycosts/data/price-evidence.json").read_text()
@@ -177,3 +181,112 @@ def test_vpc_endpoint_gateway_is_free_and_interface_bills_per_subnet(tmp_path):
         "aws_vpc_endpoint.gwlb", "aws_vpc_endpoint.resource",
     ):
         assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
+
+
+# ------------------------------------------------------------------ plan path
+
+PLAN_REGION = "eu-central-1"
+
+
+def plan_change(resource_type, name, actions, before, after, **flags):
+    change = {"actions": actions, "before": before, "after": after, **flags}
+    return {"address": f"{resource_type}.{name}", "mode": "managed", "type": resource_type, "change": change}
+
+
+def plan_findings(tmp_path, changes):
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps({"format_version": "1.2", "resource_changes": changes}))
+    findings = TerraformPlanScanner(region=PLAN_REGION).scan([path])
+    enrich_findings(findings, PublicCatalogPricing(region=PLAN_REGION, offline=True))
+    return {f.resource_name: f for f in findings if f.category == Category.COST_CHANGE}, findings
+
+
+def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
+    kms, secret = {"enable_key_rotation": True}, {"name": "db", "replica": [], "type": None}
+    alarm = {"metric_name": "CPUUtilization", "period": 300, "metric_query": [], "threshold_metric_id": None}
+    fast = {**alarm, "period": 10}
+    interface = {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a", "subnet-b"]}
+    by_name, findings = plan_findings(tmp_path, [
+        plan_change("aws_kms_key", "k", ["create"], None, kms),
+        plan_change("aws_secretsmanager_secret", "s", ["delete"], secret, None),
+        plan_change("aws_cloudwatch_metric_alarm", "a", ["update"], alarm, fast),
+        plan_change("aws_vpc_endpoint", "e", ["create"], None, interface),
+        plan_change("aws_vpc_endpoint", "grow", ["update"], interface,
+                    {**interface, "subnet_ids": ["subnet-a", "subnet-b", "subnet-c"]}),
+    ])
+    hours = float(rate(PLAN_REGION, "vpc_interface_endpoint_hours"))
+    assert by_name["aws_kms_key.k"].optimized_monthly_cost == round(float(rate(PLAN_REGION, "kms_key_month")), 2)
+    assert by_name["aws_secretsmanager_secret.s"].current_monthly_cost == round(
+        float(rate(PLAN_REGION, "secretsmanager_secret_month")), 2)
+    assert by_name["aws_secretsmanager_secret.s"].optimized_monthly_cost == 0.0
+    alarm_finding = by_name["aws_cloudwatch_metric_alarm.a"]
+    assert alarm_finding.current_monthly_cost == round(float(rate(PLAN_REGION, "cloudwatch_alarm_standard_month")), 2)
+    assert alarm_finding.optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "cloudwatch_alarm_high_resolution_month")), 2)
+    assert by_name["aws_vpc_endpoint.e"].optimized_monthly_cost == round(hours * 730 * 2, 2)
+    grow = by_name["aws_vpc_endpoint.grow"]
+    assert (grow.current_monthly_cost, grow.optimized_monthly_cost) == (round(hours * 730 * 2, 2), round(hours * 730 * 3, 2))
+    # Quote metadata and excluded components are recorded, and nothing is reported as unknown.
+    assert by_name["aws_kms_key.k"].meta["catalog_pricing"]["after"]["sku"]
+    assert by_name["aws_kms_key.k"].meta["excluded_components"]
+    assert plan_completeness(findings)["counts"]["unknown"] == 0
+
+
+def test_plan_ignores_changes_that_do_not_move_the_price(tmp_path):
+    interface = {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a"]}
+    by_name, _ = plan_findings(tmp_path, [
+        plan_change("aws_kms_key", "k", ["update"], {"description": "a"}, {"description": "b"}),
+        plan_change("aws_vpc_endpoint", "swap", ["update"], interface, {**interface, "subnet_ids": ["subnet-b"]}),
+    ])
+    assert by_name == {}
+
+
+def test_plan_unmodeled_unknown_and_sensitive_inputs_stay_unknown(tmp_path):
+    interface = {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a"]}
+    alarm = {"metric_name": "CPUUtilization", "period": 60, "metric_query": []}
+    by_name, findings = plan_findings(tmp_path, [
+        plan_change("aws_secretsmanager_secret", "replica", ["create"], None,
+                    {"name": "x", "replica": [{"region": "us-west-2"}], "type": None}),
+        plan_change("aws_cloudwatch_metric_alarm", "math", ["create"], None,
+                    {"metric_name": None, "period": None, "metric_query": [{"id": "e1"}]}),
+        plan_change("aws_cloudwatch_metric_alarm", "unknown_period", ["create"], None,
+                    {**alarm, "period": None}, after_unknown={"period": True}),
+        plan_change("aws_vpc_endpoint", "unknown_subnets", ["create"], None,
+                    {"vpc_endpoint_type": "Interface", "subnet_ids": None}, after_unknown={"subnet_ids": True}),
+        plan_change("aws_vpc_endpoint", "partial_subnets", ["create"], None,
+                    {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a"]},
+                    after_unknown={"subnet_ids": [True]}),
+        plan_change("aws_vpc_endpoint", "sensitive_type", ["create"], None,
+                    {"vpc_endpoint_type": "Gateway", "subnet_ids": None}, after_sensitive={"vpc_endpoint_type": True}),
+        plan_change("aws_vpc_endpoint", "lattice", ["create"], None,
+                    {**interface, "resource_configuration_arn": "arn:aws:vpc-lattice:x"}),
+        plan_change("aws_vpc_endpoint", "gwlb", ["create"], None,
+                    {"vpc_endpoint_type": "GatewayLoadBalancer", "subnet_ids": ["subnet-a"]}),
+    ])
+    for name in (
+        "aws_secretsmanager_secret.replica", "aws_cloudwatch_metric_alarm.math",
+        "aws_cloudwatch_metric_alarm.unknown_period", "aws_vpc_endpoint.unknown_subnets",
+        "aws_vpc_endpoint.partial_subnets", "aws_vpc_endpoint.sensitive_type",
+        "aws_vpc_endpoint.lattice", "aws_vpc_endpoint.gwlb",
+    ):
+        assert by_name[name].optimized_monthly_cost is None, name
+        assert by_name[name].meta.get("pricing_support") != "no-direct-charge", name
+    assert plan_completeness(findings)["counts"]["unknown"] == 8
+
+
+def test_plan_gateway_endpoint_has_no_direct_charge_and_mixed_changes_stay_unknown(tmp_path):
+    gateway = {"vpc_endpoint_type": "Gateway", "subnet_ids": None}
+    interface = {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a"]}
+    by_name, findings = plan_findings(tmp_path, [
+        plan_change("aws_vpc_endpoint", "s3", ["create"], None, gateway),
+        plan_change("aws_vpc_endpoint", "gone", ["delete"], gateway, None),
+        plan_change("aws_vpc_endpoint", "switch", ["update"], gateway, interface),
+    ])
+    assert by_name["aws_vpc_endpoint.s3"].meta["pricing_support"] == "no-direct-charge"
+    assert by_name["aws_vpc_endpoint.gone"].meta["pricing_support"] == "no-direct-charge"
+    switch = by_name["aws_vpc_endpoint.switch"]
+    assert switch.meta.get("pricing_support") != "no-direct-charge"
+    assert (switch.current_monthly_cost, switch.optimized_monthly_cost) == (None, round(
+        float(rate(PLAN_REGION, "vpc_interface_endpoint_hours")) * 730, 2))
+    counts = plan_completeness(findings)["counts"]
+    assert counts["no_direct_charge"] == 2 and counts["unknown"] == 1

@@ -59,6 +59,15 @@ def _fixed_fee_price(
     return round(quote.amount * quantity, 2), quote, quantity
 
 
+def _fixed_fee_plan_values(stored: dict | None) -> dict:
+    """Rebuild pricing values from the plan scanner's record; subnet IDs were reduced to a count."""
+    values = dict(stored or {})
+    count = values.pop("subnet_count", None)
+    if "vpc_endpoint_type" in values:
+        values["subnet_ids"] = [None] * count if isinstance(count, int) and count > 0 else None
+    return values
+
+
 def _monthly_plan_price(
     pricing: AWSPricing,
     resource_type: str,
@@ -527,6 +536,10 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                 if after_values is not None:
                     after_values["cluster_config"] = f.meta["after_opensearch_config"]
                     after_values["node_roles"] = f.meta.get("after_opensearch_roles")
+            elif f.resource_type in FIXED_FEE_RESOURCES:
+                for side, side_values in (("before", before_values), ("after", after_values)):
+                    if side_values is not None:
+                        side_values.update(_fixed_fee_plan_values(f.meta.get(f"{side}_fixed_fee_values")))
             elif f.resource_type == "aws_ecs_task_definition":
                 if before_values is not None:
                     before_values.update(

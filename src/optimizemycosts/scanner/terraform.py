@@ -26,7 +26,11 @@ from optimizemycosts.config import (
     SUBOPTIMAL_EBS_TYPES,
 )
 from optimizemycosts.models import Category, Currency, Finding, Severity
-from optimizemycosts.pricing.no_direct_charge import FAMILY_NO_DIRECT_CHARGE_RESOURCES, is_iam_no_direct_charge
+from optimizemycosts.pricing.no_direct_charge import (
+    CONDITIONAL_NO_DIRECT_CHARGE,
+    FAMILY_NO_DIRECT_CHARGE_RESOURCES,
+    is_iam_no_direct_charge,
+)
 from optimizemycosts.pricing.price_guards import GUARDS, guard_attributes
 from optimizemycosts.pricing.provider_defaults import apply_defaults
 
@@ -773,6 +777,7 @@ class TerraformPlanScanner:
                     "aws_lb",
                     "aws_redshift_cluster",
                     "aws_opensearch_domain",
+                    *_FIXED_FEE_PLAN_LABELS,
                 }:
                     self.unsupported_resource_changes += 1
                     findings.append(
@@ -1012,6 +1017,39 @@ class TerraformPlanScanner:
                             before = safe_values
                         else:
                             after = safe_values
+                if resource_type == "aws_vpc_endpoint" and _gateway_endpoints_only(before, after):
+                    description, documentation_url, _ = CONDITIONAL_NO_DIRECT_CHARGE[resource_type]
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"'{address}' has no direct AWS service charge",
+                            description=f"{description} AWS reference: {documentation_url}",
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            current_monthly_cost=0.0,
+                            optimized_monthly_cost=0.0,
+                            recommendation=(
+                                "Review dependent service usage separately; this finding "
+                                "represents only this resource's direct charge."
+                            ),
+                            evidence=(
+                                f"{address}; actions={','.join(actions)}; vpc_endpoint_type=Gateway; "
+                                f"AWS reference: {documentation_url}"
+                            ),
+                            assumptions=["Only this resource's direct AWS service charge is represented."],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "no-direct-charge",
+                                "documentation_url": documentation_url,
+                            },
+                        )
+                    )
+                    continue
                 if after is not None:
                     for finding in self.terraform_scanner._scan_resource(
                         resource_type, address, after, plan_location
@@ -1353,6 +1391,8 @@ class TerraformPlanScanner:
                 "launch_type",
                 "task_definition",
             ),
+            "aws_cloudwatch_metric_alarm": ("period",),
+            "aws_vpc_endpoint": ("vpc_endpoint_type",),
         }.get(resource_type, ())
         evidence = [
             f"{key}={values[key]}"
@@ -1510,6 +1550,18 @@ class TerraformPlanScanner:
                 or before_cluster_mode != after_cluster_mode
                 or before_exists != after_exists
             )
+        elif resource_type in _FIXED_FEE_PLAN_LABELS:
+            label = _FIXED_FEE_PLAN_LABELS[resource_type]
+            before_type = label if before_exists else None
+            after_type = label if after_exists else None
+            before_fixed_fee = _fixed_fee_values(resource_type, before_values)
+            after_fixed_fee = _fixed_fee_values(resource_type, after_values)
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = before_exists != after_exists or before_fixed_fee != after_fixed_fee
         elif resource_type == "aws_ecs_task_definition":
             before_cpu = _ecs_cpu_units(before_values.get("cpu"))
             after_cpu = _ecs_cpu_units(after_values.get("cpu"))
@@ -1584,6 +1636,8 @@ class TerraformPlanScanner:
             details = f"load balancer type {before_label} -> {after_label}"
         elif resource_type == "aws_eip":
             details = f"Public IPv4 address {before_label} -> {after_label}"
+        elif resource_type in _FIXED_FEE_PLAN_LABELS:
+            details = f"{_FIXED_FEE_PLAN_LABELS[resource_type]} {before_label} -> {after_label}"
         elif resource_type == "aws_elasticache_replication_group":
             details = (
                 f"ElastiCache {engine_before or 'unknown'} nodes "
@@ -1756,6 +1810,9 @@ class TerraformPlanScanner:
             fields = ("node_type", "cluster_type", "number_of_nodes", "multi_az")
             meta["before_redshift_values"] = {key: before_values.get(key) for key in fields}
             meta["after_redshift_values"] = {key: after_values.get(key) for key in fields}
+        elif resource_type in _FIXED_FEE_PLAN_LABELS:
+            meta["before_fixed_fee_values"] = before_fixed_fee
+            meta["after_fixed_fee_values"] = after_fixed_fee
         elif resource_type == "aws_opensearch_domain":
             meta["before_opensearch_config"] = {"instance_type": before_type, "instance_count": before_size}
             meta["after_opensearch_config"] = {"instance_type": after_type, "instance_count": after_size}
@@ -1808,6 +1865,9 @@ class TerraformPlanScanner:
                 "Assumes 730 running hours per month per On-Demand data node.",
                 "Dedicated main, warm and coordinator nodes, storage, extended support, taxes, and discounts are excluded.",
             ]
+        elif resource_type in _FIXED_FEE_PLAN_SCOPES:
+            cost_scope, assumptions = _FIXED_FEE_PLAN_SCOPES[resource_type]
+            assumptions = list(assumptions)
         elif resource_type == "aws_ecs_task_definition":
             cost_scope = "one Linux Fargate task's CPU and memory only"
             assumptions = [
@@ -1998,7 +2058,66 @@ _PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
         "node_type", "engine", "num_cache_clusters", "num_node_groups", "replicas_per_node_group",
     ),
     "aws_redshift_cluster": ("node_type", "number_of_nodes", "cluster_type", "multi_az"),
+    "aws_cloudwatch_metric_alarm": ("metric_name", "period"),
+    "aws_vpc_endpoint": ("vpc_endpoint_type", "subnet_ids"),
 }
+
+# Fixed-fee resources: label used in the change description and the arguments that decide the price.
+_FIXED_FEE_PLAN_LABELS = {
+    "aws_kms_key": "KMS customer managed key",
+    "aws_secretsmanager_secret": "Secrets Manager secret",
+    "aws_cloudwatch_metric_alarm": "CloudWatch metric alarm",
+    "aws_vpc_endpoint": "VPC endpoint",
+}
+_FIXED_FEE_PLAN_SCOPES = {
+    "aws_kms_key": (
+        "one key version's monthly charge only",
+        (
+            "Prorated hourly; one key version. Rotation adds up to two key-months in later months.",
+            "API requests, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_secretsmanager_secret": (
+        "one secret's monthly storage charge only",
+        (
+            "Prorated hourly; the 30-day free trial for new secrets is not applied.",
+            "API calls, replica secrets, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_cloudwatch_metric_alarm": (
+        "one single-metric alarm's monthly charge only",
+        (
+            "Standard or high-resolution rate chosen from the alarm period.",
+            "The account-wide alarm free tier is not applied; metric math and anomaly detection alarms are unknown.",
+        ),
+    ),
+    "aws_vpc_endpoint": (
+        "interface endpoint hours per Availability Zone only",
+        (
+            "Assumes 730 hours per month for each subnet (Availability Zone) of an interface endpoint.",
+            "Data processing, cross-Region transfer, taxes, and discounts are excluded; gateway endpoints have no charge.",
+        ),
+    ),
+}
+
+
+def _fixed_fee_values(resource_type: str, values: dict) -> dict:
+    """The arguments that decide a fixed-fee price; subnet IDs are reduced to a count."""
+    if resource_type == "aws_cloudwatch_metric_alarm":
+        return {"metric_name": values.get("metric_name"), "period": values.get("period")}
+    if resource_type == "aws_vpc_endpoint":
+        subnets = values.get("subnet_ids")
+        return {
+            "vpc_endpoint_type": values.get("vpc_endpoint_type"),
+            "subnet_count": len(subnets) if isinstance(subnets, list) else None,
+        }
+    return {}
+
+
+def _gateway_endpoints_only(before: dict | None, after: dict | None) -> bool:
+    """True when every existing side is a literal Gateway endpoint, which has no charge."""
+    sides = [side for side in (before, after) if side is not None]
+    return bool(sides) and all(side.get("vpc_endpoint_type") == "Gateway" for side in sides)
 # Derived from the shared guard table so the plan and static paths cannot drift apart. The
 # availability zone is a context value: a known zone is checked, an unknown zone is not a blocker
 # because it is computed from the subnet and is unknown in almost every new plan.
