@@ -78,6 +78,10 @@ GUARDS: dict[str, tuple[Guard, ...]] = {
         _unset_guard("network_border_group", "Border-group placement can use a different price list."),
         Guard("domain", lambda v: unset(v) or v == "vpc", "Only VPC addresses are modeled."),
     ),
+    "aws_vpn_connection": (
+        _unset_guard("vpn_concentrator_id", "VPN concentrator connections have a different hourly rate."),
+        _unset_guard("tunnel_bandwidth", "High-bandwidth VPN connections have a different hourly rate."),
+    ),
     "aws_lb": (
         _unset_guard("customer_owned_ipv4_pool", "Customer-owned address pools are not modeled."),
         _unset_guard("minimum_load_balancer_capacity", "Reserved capacity is billed per capacity unit."),
@@ -112,6 +116,15 @@ GUARDS: dict[str, tuple[Guard, ...]] = {
         _unset_guard("snapshot_cluster_identifier", "Restored clusters are not modeled."),
     ),
     "aws_opensearch_domain": (),
+    # The cluster selects the tier of its instances' price; these variants have other products.
+    "aws_rds_cluster": (
+        Guard("engine_mode", lambda v: unset(v) or v == "provisioned",
+              "Serverless v1, parallel query and global engine modes are not modeled."),
+        _unset_guard("scaling_configuration", "Aurora Serverless v1 is billed per ACU-hour."),
+        Guard("cluster_scalability_type", lambda v: unset(v) or v == "standard",
+              "Aurora Limitless Database is billed per ACU-hour."),
+        _unset_guard("db_cluster_instance_class", "Multi-AZ DB clusters are not Aurora and are not modeled."),
+    ),
 }
 
 

@@ -54,6 +54,21 @@ class EvidencePricing(PublicCatalogPricing):
     def public_ipv4_hourly_quote(self, region=None):
         return self._quote(region, "public_ipv4_in_use", "Hrs")
 
+    def fixed_fee_quote(self, kind, region=None):
+        names = {
+            "kms_key": ("kms_key_month", "Keys"),
+            "secretsmanager_secret": ("secretsmanager_secret_month", "Secrets"),
+            "cloudwatch_alarm_standard": ("cloudwatch_alarm_standard_month", "Alarms"),
+            "cloudwatch_alarm_high_resolution": ("cloudwatch_alarm_high_resolution_month", "Alarms"),
+            "vpc_interface_endpoint": ("vpc_interface_endpoint_hours", "Hrs"),
+            "vpn_connection": ("vpn_connection_hours", "Hrs"),
+            "transit_gateway_vpc_attachment": ("transit_gateway_vpc_attachment_hours", "hour"),
+        }
+        if kind not in names:
+            return None
+        name, unit = names[kind]
+        return self._quote(region, name, unit)
+
     def load_balancer_hourly_quote(self, load_balancer_type, region=None):
         name = {"application": "alb_hours", "network": "nlb_hours"}.get(load_balancer_type)
         return self._quote(region, name, "Hrs") if name else None
@@ -188,7 +203,10 @@ resource "aws_nat_gateway" "dynamic" { for_each = toset(["a"]) }
     assert {c["name"] for c in pair["excluded_components"]} >= {"data_processing_per_gb"}
     assert rows["aws_nat_gateway.off"]["status"] == "not-created"
     assert rows["aws_nat_gateway.regional"]["monthly_usd"] is None
-    assert rows["aws_nat_gateway.dynamic"]["monthly_usd"] is None
+    assert rows['aws_nat_gateway.dynamic["a"]']["status"] == "partial"
+    assert rows['aws_nat_gateway.dynamic["a"]']["monthly_usd"] == monthly(
+        "eu-central-1", "nat_gateway_hours", 730,
+    )
 
 
 # ------------------------------------------------------------------------- EIP

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from optimizemycosts.cli import app
@@ -50,6 +51,40 @@ def test_plan_scan_does_not_report_unreviewed_iam_type_as_free(tmp_path):
 
 def test_plan_scan_still_marks_reviewed_iam_type_no_direct_charge(tmp_path):
     findings = TerraformPlanScanner().scan([_plan(tmp_path, "aws_iam_role", "aws_iam_role.x")])
+    assert findings[0].current_monthly_cost == 0.0
+    assert findings[0].meta["pricing_support"] == "no-direct-charge"
+
+
+@pytest.mark.parametrize("resource_type", [
+    "aws_ec2_tag", "aws_eks_access_entry", "aws_eks_pod_identity_association",
+    "aws_eks_access_policy_association",
+    "aws_cloudwatch_event_connection",
+    "aws_scheduler_schedule_group", "aws_acm_certificate_validation",
+    "aws_elasticache_user", "aws_elasticache_user_group_association",
+    "aws_redshift_subnet_group", "aws_dms_endpoint", "aws_secretsmanager_secret_policy",
+    "aws_msk_configuration", "aws_memorydb_user",
+    "aws_wafv2_web_acl_association", "aws_batch_job_queue", "aws_db_proxy_target",
+    "aws_db_proxy_default_target_group", "aws_db_proxy_endpoint",
+    "aws_customer_gateway",
+    "aws_vpn_gateway", "aws_vpn_gateway_attachment", "aws_vpn_gateway_route_propagation",
+    "aws_ecs_cluster_capacity_providers", "aws_ecs_task_set", "aws_placement_group",
+    "aws_cloudwatch_log_stream", "aws_cloudwatch_log_delivery_source",
+    "aws_cloudwatch_log_delivery_destination", "aws_cloudwatch_log_delivery",
+    "aws_apigatewayv2_route", "aws_apigatewayv2_route_response",
+    "aws_apigatewayv2_integration", "aws_apigatewayv2_integration_response",
+    "aws_appsync_datasource", "aws_secretsmanager_secret_rotation",
+    "aws_msk_scram_secret_association", "aws_ram_resource_association",
+    "aws_opensearchserverless_security_policy", "aws_networkfirewall_rule_group",
+    "aws_networkfirewall_resource_policy",
+    "aws_batch_compute_environment", "aws_vpc_security_group_rules_exclusive",
+    "aws_secretsmanager_secret_version", "aws_appconfig_application", "aws_appconfig_environment",
+    "aws_appconfig_configuration_profile", "aws_appconfig_deployment_strategy",
+    "aws_ecr_pull_through_cache_rule", "aws_cloudfront_origin_access_control",
+    "aws_cloudfront_response_headers_policy", "aws_cloudwatch_event_permission",
+    "aws_networkfirewall_logging_configuration", "aws_globalaccelerator_listener",
+])
+def test_plan_scan_marks_remaining_explicit_free_families_no_direct_charge(tmp_path, resource_type):
+    findings = TerraformPlanScanner().scan([_plan(tmp_path, resource_type, f"{resource_type}.x")])
     assert findings[0].current_monthly_cost == 0.0
     assert findings[0].meta["pricing_support"] == "no-direct-charge"
 
@@ -105,3 +140,14 @@ def test_coverage_does_not_count_unreviewed_iam_type_as_no_direct_charge(tmp_pat
     assert rows[UNREVIEWED_IAM]["status"] == "unsupported"
     assert rows[UNREVIEWED_IAM]["static_estimate"] == "unknown"
     assert rows[UNREVIEWED_IAM]["plan_review"] == "unknown"
+
+
+@pytest.mark.parametrize("resource_type", [
+    "aws_cloudwatch_event_bus", "aws_cloudwatch_event_api_destination", "aws_apigatewayv2_api",
+    "aws_apigatewayv2_stage", "aws_s3_bucket_inventory", "aws_s3_bucket_analytics_configuration",
+    "aws_ec2_transit_gateway_vpc_attachment",
+])
+def test_billed_types_are_not_listed_as_free(resource_type):
+    from optimizemycosts.pricing.no_direct_charge import FAMILY_NO_DIRECT_CHARGE_RESOURCES
+
+    assert resource_type not in FAMILY_NO_DIRECT_CHARGE_RESOURCES

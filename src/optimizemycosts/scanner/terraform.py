@@ -26,7 +26,12 @@ from optimizemycosts.config import (
     SUBOPTIMAL_EBS_TYPES,
 )
 from optimizemycosts.models import Category, Currency, Finding, Severity
-from optimizemycosts.pricing.no_direct_charge import FAMILY_NO_DIRECT_CHARGE_RESOURCES, is_iam_no_direct_charge
+from optimizemycosts.pricing.no_direct_charge import (
+    CONDITIONAL_NO_DIRECT_CHARGE,
+    FAMILY_NO_DIRECT_CHARGE_RESOURCES,
+    is_iam_no_direct_charge,
+)
+from optimizemycosts.pricing.aurora import CLUSTER_REFERENCE, cluster_storage_tier
 from optimizemycosts.pricing.price_guards import GUARDS, guard_attributes
 from optimizemycosts.pricing.provider_defaults import apply_defaults
 
@@ -601,6 +606,7 @@ class TerraformPlanScanner:
                         "memory_mib": task_meta[f"{side}_ecs_memory_mib"],
                         "architecture": task_meta[f"{side}_ecs_architecture"],
                     })
+            aurora_clusters = self._aurora_cluster_tiers(changes, resource_expressions)
             for change in changes:
                 if not isinstance(change, dict) or change.get("mode") != "managed":
                     continue
@@ -611,11 +617,18 @@ class TerraformPlanScanner:
                 if not isinstance(change_data, dict):
                     continue
                 actions = change_data.get("actions", [])
-                if not isinstance(actions, list) or not any(
-                    action in {"create", "update", "delete"} for action in actions
-                ):
+                if not isinstance(actions, list):
                     continue
                 address = str(change.get("address") or change.get("name") or resource_type)
+                if not any(action in {"create", "update", "delete"} for action in actions):
+                    # An unchanged Aurora instance still changes price when its cluster changes storage type.
+                    if not (
+                        resource_type == "aws_rds_cluster_instance" and actions == ["no-op"]
+                        and len({tier for tier, _engine in self._aurora_instance_tiers(
+                            address, _expressions_for(resource_expressions, address), aurora_clusters,
+                        )}) > 1
+                    ):
+                        continue
                 try:
                     plan_location = str(plan_file.resolve().relative_to(Path.cwd()))
                 except ValueError:
@@ -773,6 +786,8 @@ class TerraformPlanScanner:
                     "aws_lb",
                     "aws_redshift_cluster",
                     "aws_opensearch_domain",
+                    "aws_rds_cluster_instance",
+                    *_FIXED_FEE_PLAN_LABELS,
                 }:
                     self.unsupported_resource_changes += 1
                     findings.append(
@@ -1012,6 +1027,48 @@ class TerraformPlanScanner:
                             before = safe_values
                         else:
                             after = safe_values
+                if resource_type == "aws_rds_cluster_instance":
+                    (before_tier, before_engine), (after_tier, after_engine) = self._aurora_instance_tiers(
+                        address, expressions, aurora_clusters,
+                    )
+                    # The instance engine must be its cluster's engine; otherwise the pair is not understood.
+                    if before is not None:
+                        before = {**before, "_aurora_tier": before_tier if before.get("engine") == before_engine else None}
+                    if after is not None:
+                        after = {**after, "_aurora_tier": after_tier if after.get("engine") == after_engine else None}
+                if resource_type == "aws_vpc_endpoint" and _gateway_endpoints_only(before, after):
+                    description, documentation_url, _ = CONDITIONAL_NO_DIRECT_CHARGE[resource_type]
+                    findings.append(
+                        Finding(
+                            category=Category.COST_CHANGE,
+                            severity=Severity.INFO,
+                            title=f"'{address}' has no direct AWS service charge",
+                            description=f"{description} AWS reference: {documentation_url}",
+                            file=plan_location,
+                            resource_type=resource_type,
+                            resource_name=address,
+                            region=resource_region,
+                            current_monthly_cost=0.0,
+                            optimized_monthly_cost=0.0,
+                            recommendation=(
+                                "Review dependent service usage separately; this finding "
+                                "represents only this resource's direct charge."
+                            ),
+                            evidence=(
+                                f"{address}; actions={','.join(actions)}; vpc_endpoint_type=Gateway; "
+                                f"AWS reference: {documentation_url}"
+                            ),
+                            assumptions=["Only this resource's direct AWS service charge is represented."],
+                            meta={
+                                "plan_address": address,
+                                "plan_actions": actions,
+                                "source_kind": "terraform-plan-json",
+                                "pricing_support": "no-direct-charge",
+                                "documentation_url": documentation_url,
+                            },
+                        )
+                    )
+                    continue
                 if after is not None:
                     for finding in self.terraform_scanner._scan_resource(
                         resource_type, address, after, plan_location
@@ -1109,6 +1166,74 @@ class TerraformPlanScanner:
                     findings.extend(inline_findings)
 
         return findings
+
+    @staticmethod
+    def _aurora_cluster_tiers(
+        changes: list, resource_expressions: dict[str, dict],
+    ) -> dict[str, dict[str, tuple[str | None, Any]]]:
+        """Storage tier and engine of every Aurora cluster in the plan, by side and full address.
+
+        Unknown or sensitive arguments make the tier unknown; a documented default applies only when
+        the configuration provably omits the argument."""
+        clusters: dict[str, dict[str, tuple[str | None, Any]]] = {"before": {}, "after": {}}
+        for change in changes:
+            if (
+                not isinstance(change, dict) or change.get("mode") != "managed"
+                or change.get("type") != "aws_rds_cluster" or not isinstance(change.get("address"), str)
+                or not isinstance(change.get("change"), dict)
+            ):
+                continue
+            change_data, address = change["change"], change["address"]
+            expressions = _expressions_for(resource_expressions, address)
+            configured = frozenset(expressions) if expressions is not None else None
+            for side in ("before", "after"):
+                values = change_data.get(side)
+                if not isinstance(values, dict):
+                    continue
+                values = {name: values.get(name) for name in _AURORA_CLUSTER_FIELDS}
+                for name in ("engine", "storage_type"):
+                    if _mask_state(change_data, side, name):
+                        values[name] = None
+                for name in _AURORA_CLUSTER_FIELDS[2:]:
+                    if _mask_state(change_data, side, name) and (configured is None or name in configured):
+                        values[name] = _UNKNOWN_VALUE
+                if side == "after":
+                    values = apply_defaults("aws_rds_cluster", values, configured)
+                tier, _reason = cluster_storage_tier(values)
+                clusters[side][address] = (tier, values.get("engine"))
+        return clusters
+
+    @staticmethod
+    def _aurora_instance_tiers(
+        address: str, expressions: dict | None, clusters: dict[str, dict[str, tuple[str | None, Any]]],
+    ) -> tuple[tuple[str | None, Any], tuple[str | None, Any]]:
+        """(tier, engine) of the cluster an Aurora instance points to, before and after; tier None when unknown.
+
+        The cluster is found through the configuration reference in cluster_identifier, because its
+        value is unknown in a plan that creates the cluster."""
+        reference = expressions.get("cluster_identifier") if isinstance(expressions, dict) else None
+        references = reference.get("references") if isinstance(reference, dict) else None
+        found = {
+            (match.group("name"), match.group("index"))
+            for item in references or ()
+            if isinstance(item, str) and (match := CLUSTER_REFERENCE.fullmatch(item)) is not None
+            and not item.endswith((".id", ".cluster_identifier"))
+        }
+        # Terraform lists aws_rds_cluster.x[0] and aws_rds_cluster.x for one reference; keep the specific one.
+        found = {item for item in found if item[1] is not None or not any(o[0] == item[0] and o[1] for o in found)}
+        if len(found) != 1:
+            return (None, None), (None, None)
+        name, index = next(iter(found))
+        prefix = address.rsplit("aws_rds_cluster_instance.", 1)[0]
+        target = f"{prefix}aws_rds_cluster.{name}"
+        result: list[tuple[str | None, Any]] = []
+        for side in ("before", "after"):
+            candidates = [
+                value for cluster_address, value in clusters[side].items()
+                if (cluster_address == target + index if index else _TRAILING_INDEX.sub("", cluster_address) == target)
+            ]
+            result.append(candidates[0] if len(set(candidates)) == 1 else (None, None))
+        return result[0], result[1]
 
     @classmethod
     def _inline_ebs_cost_changes(
@@ -1353,6 +1478,9 @@ class TerraformPlanScanner:
                 "launch_type",
                 "task_definition",
             ),
+            "aws_cloudwatch_metric_alarm": ("period",),
+            "aws_rds_cluster_instance": ("instance_class", "engine"),
+            "aws_vpc_endpoint": ("vpc_endpoint_type",),
         }.get(resource_type, ())
         evidence = [
             f"{key}={values[key]}"
@@ -1510,6 +1638,33 @@ class TerraformPlanScanner:
                 or before_cluster_mode != after_cluster_mode
                 or before_exists != after_exists
             )
+        elif resource_type in _FIXED_FEE_PLAN_LABELS:
+            label = _FIXED_FEE_PLAN_LABELS[resource_type]
+            before_type = label if before_exists else None
+            after_type = label if after_exists else None
+            before_fixed_fee = _fixed_fee_values(resource_type, before_values)
+            after_fixed_fee = _fixed_fee_values(resource_type, after_values)
+            engine_before = engine_after = None
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = before_exists != after_exists or before_fixed_fee != after_fixed_fee
+        elif resource_type == "aws_rds_cluster_instance":
+            before_type = before_values.get("instance_class")
+            after_type = after_values.get("instance_class")
+            engine_before = before_values.get("engine")
+            engine_after = after_values.get("engine")
+            before_tier = before_values.get("_aurora_tier")
+            after_tier = after_values.get("_aurora_tier")
+            multi_az_before = multi_az_after = None
+            before_size = after_size = None
+            before_iops = after_iops = None
+            before_throughput = after_throughput = None
+            changed = (
+                before_type != after_type or engine_before != engine_after
+                or before_tier != after_tier or before_exists != after_exists
+            )
         elif resource_type == "aws_ecs_task_definition":
             before_cpu = _ecs_cpu_units(before_values.get("cpu"))
             after_cpu = _ecs_cpu_units(after_values.get("cpu"))
@@ -1584,6 +1739,13 @@ class TerraformPlanScanner:
             details = f"load balancer type {before_label} -> {after_label}"
         elif resource_type == "aws_eip":
             details = f"Public IPv4 address {before_label} -> {after_label}"
+        elif resource_type in _FIXED_FEE_PLAN_LABELS:
+            details = f"{_FIXED_FEE_PLAN_LABELS[resource_type]} {before_label} -> {after_label}"
+        elif resource_type == "aws_rds_cluster_instance":
+            details = (
+                f"Aurora {engine_before or engine_after or 'unknown'} instance {before_label} -> {after_label}; "
+                f"storage tier {before_tier or 'unknown'} -> {after_tier or 'unknown'}"
+            )
         elif resource_type == "aws_elasticache_replication_group":
             details = (
                 f"ElastiCache {engine_before or 'unknown'} nodes "
@@ -1756,6 +1918,12 @@ class TerraformPlanScanner:
             fields = ("node_type", "cluster_type", "number_of_nodes", "multi_az")
             meta["before_redshift_values"] = {key: before_values.get(key) for key in fields}
             meta["after_redshift_values"] = {key: after_values.get(key) for key in fields}
+        elif resource_type == "aws_rds_cluster_instance":
+            meta["before_aurora_tier"] = before_tier
+            meta["after_aurora_tier"] = after_tier
+        elif resource_type in _FIXED_FEE_PLAN_LABELS:
+            meta["before_fixed_fee_values"] = before_fixed_fee
+            meta["after_fixed_fee_values"] = after_fixed_fee
         elif resource_type == "aws_opensearch_domain":
             meta["before_opensearch_config"] = {"instance_type": before_type, "instance_count": before_size}
             meta["after_opensearch_config"] = {"instance_type": after_type, "instance_count": after_size}
@@ -1808,6 +1976,16 @@ class TerraformPlanScanner:
                 "Assumes 730 running hours per month per On-Demand data node.",
                 "Dedicated main, warm and coordinator nodes, storage, extended support, taxes, and discounts are excluded.",
             ]
+        elif resource_type == "aws_rds_cluster_instance":
+            cost_scope = "Aurora provisioned instance hours only"
+            assumptions = [
+                "Assumes 730 running hours per month at the Aurora Standard or I/O-Optimized instance rate of the cluster.",
+                "The cluster must be in the same plan and its storage type known; otherwise the price is unknown.",
+                "Storage, I/O, backups, Serverless v2 capacity, taxes, and discounts are excluded.",
+            ]
+        elif resource_type in _FIXED_FEE_PLAN_SCOPES:
+            cost_scope, assumptions = _FIXED_FEE_PLAN_SCOPES[resource_type]
+            assumptions = list(assumptions)
         elif resource_type == "aws_ecs_task_definition":
             cost_scope = "one Linux Fargate task's CPU and memory only"
             assumptions = [
@@ -1998,7 +2176,89 @@ _PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
         "node_type", "engine", "num_cache_clusters", "num_node_groups", "replicas_per_node_group",
     ),
     "aws_redshift_cluster": ("node_type", "number_of_nodes", "cluster_type", "multi_az"),
+    "aws_cloudwatch_metric_alarm": ("metric_name", "period"),
+    "aws_vpc_endpoint": ("vpc_endpoint_type", "subnet_ids"),
+    "aws_vpn_connection": ("type",),
+    "aws_rds_cluster_instance": ("instance_class", "engine"),
 }
+_AURORA_CLUSTER_FIELDS = ("engine", "storage_type", *guard_attributes("aws_rds_cluster"))
+_TRAILING_INDEX = re.compile(r"\[[^\]]*\]$")
+
+# Fixed-fee resources: label used in the change description and the arguments that decide the price.
+_FIXED_FEE_PLAN_LABELS = {
+    "aws_kms_key": "KMS customer managed key",
+    "aws_secretsmanager_secret": "Secrets Manager secret",
+    "aws_cloudwatch_metric_alarm": "CloudWatch metric alarm",
+    "aws_vpc_endpoint": "VPC endpoint",
+    "aws_vpn_connection": "Site-to-Site VPN connection",
+    "aws_ec2_transit_gateway_vpc_attachment": "Transit Gateway VPC attachment",
+}
+_FIXED_FEE_PLAN_SCOPES = {
+    "aws_kms_key": (
+        "one key version's monthly charge only",
+        (
+            "Prorated hourly; one key version. Rotation adds up to two key-months in later months.",
+            "API requests, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_secretsmanager_secret": (
+        "one secret's monthly storage charge only",
+        (
+            "Prorated hourly; the 30-day free trial for new secrets is not applied.",
+            "API calls, replica secrets, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_cloudwatch_metric_alarm": (
+        "one single-metric alarm's monthly charge only",
+        (
+            "Standard or high-resolution rate chosen from the alarm period.",
+            "The account-wide alarm free tier is not applied; metric math and anomaly detection alarms are unknown.",
+        ),
+    ),
+    "aws_vpc_endpoint": (
+        "interface endpoint hours per Availability Zone only",
+        (
+            "Assumes 730 hours per month for each subnet (Availability Zone) of an interface endpoint.",
+            "Data processing, cross-Region transfer, taxes, and discounts are excluded; gateway endpoints have no charge.",
+        ),
+    ),
+    "aws_vpn_connection": (
+        "standard ipsec.1 connection hours only",
+        (
+            "Assumes 730 provisioned hours per month.",
+            "Transit Gateway attachments, data transfer, acceleration, tunnel IPv4 addresses, logs, "
+            "Secrets Manager storage, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_ec2_transit_gateway_vpc_attachment": (
+        "Transit Gateway VPC attachment hours only",
+        (
+            "Assumes 730 provisioned hours per month; one attachment is charged regardless of subnet count.",
+            "Data processing, data transfer, taxes, and discounts are excluded.",
+        ),
+    ),
+}
+
+
+def _fixed_fee_values(resource_type: str, values: dict) -> dict:
+    """The arguments that decide a fixed-fee price; subnet IDs are reduced to a count."""
+    if resource_type == "aws_cloudwatch_metric_alarm":
+        return {"metric_name": values.get("metric_name"), "period": values.get("period")}
+    if resource_type == "aws_vpn_connection":
+        return {"type": values.get("type")}
+    if resource_type == "aws_vpc_endpoint":
+        subnets = values.get("subnet_ids")
+        return {
+            "vpc_endpoint_type": values.get("vpc_endpoint_type"),
+            "subnet_count": len(subnets) if isinstance(subnets, list) else None,
+        }
+    return {}
+
+
+def _gateway_endpoints_only(before: dict | None, after: dict | None) -> bool:
+    """True when every existing side is a literal Gateway endpoint, which has no charge."""
+    sides = [side for side in (before, after) if side is not None]
+    return bool(sides) and all(side.get("vpc_endpoint_type") == "Gateway" for side in sides)
 # Derived from the shared guard table so the plan and static paths cannot drift apart. The
 # availability zone is a context value: a known zone is checked, an unknown zone is not a blocker
 # because it is computed from the subnet and is unknown in almost every new plan.

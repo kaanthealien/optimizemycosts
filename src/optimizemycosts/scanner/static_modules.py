@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ from optimizemycosts.scanner.terraform import _scalar, _unquote
 
 _REGION = re.compile(r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$")
 _PROVIDER_REFERENCE = re.compile(r"^(?:\$\{(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?)\}|(aws(?:\.[A-Za-z_][A-Za-z0-9_-]*)?))$")
-_REFERENCE = re.compile(r"^\$\{(var|local|each|count)\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}$")
+_REFERENCE = re.compile(r"^\$\{(var|local|each|count|module)\.([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}$")
 _SKIP = {".terraform", ".terragrunt-cache", ".git", ".venv", "venv", "node_modules"}
 ProviderRegions = dict[str, tuple[str | None, bool, bool]]
 
@@ -95,6 +95,10 @@ class StaticModule:
     prefix: str
     documents: list[tuple[Path, dict]]
     providers: ProviderRegions
+    # Scopes of the module, so an expression that mixes var/local with each/count can still be resolved
+    # when its instance context is known.
+    variables: dict = field(default_factory=dict)
+    locals: dict = field(default_factory=dict)
 
 
 def _blocks(document: dict, kind: str) -> list[tuple[str, dict]]:
@@ -117,7 +121,7 @@ def _read_hcl(path: Path) -> dict:
     try:
         with path.open(encoding="utf-8") as stream:
             result = hcl2.load(stream)
-    except (OSError, UnicodeError, ValueError, LarkError) as exc:
+    except (OSError, UnicodeError, ValueError, LarkError, RecursionError) as exc:
         raise ValueError(f"Could not parse {path}: {exc}") from exc
     if not isinstance(result, dict):
         raise ValueError(f"Invalid HCL document: {path}.")
@@ -198,6 +202,13 @@ def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = 
                 )
             except expressions.Unresolved:
                 return value
+        if isinstance(text, str) and "${" in text and "%{" not in text:
+            try:
+                return expressions.evaluate(
+                    json.dumps(text), lambda ref: _plain(_resolve("${" + ref + "}", variables, locals_, context)),
+                )
+            except expressions.Unresolved:
+                return value
         return value
     if isinstance(value, list):
         return [_resolve(item, variables, locals_, context) for item in value]
@@ -206,7 +217,7 @@ def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = 
     return value
 
 
-def _locals(documents: list[tuple[Path, dict]], variables: dict) -> dict:
+def _locals(documents: list[tuple[Path, dict]], variables: dict, context: dict | None = None) -> dict:
     raw = {}
     for _, document in documents:
         blocks = document.get("locals", [])
@@ -223,21 +234,109 @@ def _locals(documents: list[tuple[Path, dict]], variables: dict) -> dict:
                             raw[name] = value
     resolved: dict[str, Any] = {}
     for _ in range(len(raw) + 1):
-        next_values = {name: _resolve(value, variables, resolved) for name, value in raw.items()}
+        next_values = {name: _resolve(value, variables, resolved, context) for name, value in raw.items()}
         if next_values == resolved:
             break
         resolved = next_values
     return resolved
 
 
+def _optional_attribute_defaults(type_expression: object) -> tuple[str, dict[str, Any]]:
+    if not isinstance(type_expression, str):
+        return "object", {}
+    text = type_expression.strip()
+    if text.startswith("${") and text.endswith("}"):
+        text = text[2:-1].strip()
+    collection = "object"
+    for kind in ("map", "list", "set"):
+        if text.startswith(f"{kind}(") and text.endswith(")"):
+            collection = kind
+            text = text[len(kind) + 1:-1].strip()
+            break
+    if not (text.startswith("object({") and text.endswith("})")):
+        return collection, {}
+    body = text[len("object({"):-2]
+    parts, depth, start, quote = [], 0, 0, False
+    for index, char in enumerate(body):
+        if char == '"':
+            quote = not quote
+        elif quote:
+            continue
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char in ",\n" and depth == 0:
+            parts.append(body[start:index])
+            start = index + 1
+    parts.append(body[start:])
+    defaults = {}
+    for part in parts:
+        name, separator, expression = part.partition("=")
+        expression = expression.strip()
+        if not separator or not expression.startswith("optional(") or not expression.endswith(")"):
+            continue
+        inner = expression[len("optional("):-1]
+        depth, quote, separator_index = 0, False, None
+        for index, char in enumerate(inner):
+            if char == '"':
+                quote = not quote
+            elif quote:
+                continue
+            elif char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth -= 1
+            elif char == "," and depth == 0:
+                separator_index = index
+                break
+        if not name.strip().isidentifier():
+            continue
+        if separator_index is None:
+            defaults[name.strip()] = None
+            continue
+        default_expression = inner[separator_index + 1:].strip()
+        try:
+            defaults[name.strip()] = expressions.evaluate(
+                default_expression, lambda reference: "${" + reference + "}",
+            )
+        except expressions.Unresolved:
+            continue
+    return collection, defaults
+
+
 def _module_variables(documents: list[tuple[Path, dict]], supplied: dict, *, unknown_defaults: bool = False) -> dict:
     variables = {}
+    optional_attributes: dict[str, tuple[str, dict[str, Any]]] = {}
     for _, document in documents:
         for name, config in _blocks(document, "variable"):
             if name in variables:
                 raise ValueError(f"Duplicate variable definition: {name}.")
             variables[name] = f"${{var.{name}}}" if unknown_defaults else config.get("default", f"${{var.{name}}}")
+            optional_attributes[name] = _optional_attribute_defaults(config.get("type"))
     variables.update(supplied)
+    for name, (collection, attributes) in optional_attributes.items():
+        value = variables.get(name)
+        if not attributes:
+            continue
+
+        def apply_defaults(item: dict) -> dict:
+            resolved = {**attributes, **item}
+            resolved.update({key: default for key, default in attributes.items() if item.get(key) is None})
+            return resolved
+
+        if collection == "object" and isinstance(value, dict):
+            variables[name] = apply_defaults(value)
+        elif collection == "map" and isinstance(value, dict):
+            variables[name] = {
+                key: apply_defaults(item) if isinstance(item, dict) else item
+                for key, item in value.items()
+            }
+        elif collection in {"list", "set"} and isinstance(value, list):
+            variables[name] = [
+                apply_defaults(item) if isinstance(item, dict) else item
+                for item in value
+            ]
     return variables
 
 
@@ -868,10 +967,18 @@ def _terragrunt_document(
 def _instances(block: dict) -> list[tuple[str, dict]] | None:
     if "for_each" in block:
         values = block["for_each"]
-        if "count" in block or not isinstance(values, dict) or len(values) > 10000:
+        if "count" in block:
             return None
         result = []
-        for key, value in values.items():
+        if isinstance(values, dict):
+            items = [(key, value) for key, value in values.items()]
+        elif isinstance(values, list):
+            items = [(value, value) for value in values]
+        else:
+            return None
+        if len(items) > 10000:
+            return None
+        for key, value in items:
             key = _unquote(key)
             if not isinstance(key, str) or "${" in key or "\\" in key:
                 return None
@@ -883,6 +990,29 @@ def _instances(block: dict) -> list[tuple[str, dict]] | None:
             return None
         return [(f"[{index}]", {"count": {"index": index}}) for index in range(count)]
     return [("", {})]
+
+
+def _fully_resolved(value: Any) -> bool:
+    if isinstance(value, str):
+        return "${" not in value and "%{" not in value
+    if isinstance(value, dict):
+        return all(_fully_resolved(key) and _fully_resolved(item) for key, item in value.items())
+    if isinstance(value, list):
+        return all(_fully_resolved(item) for item in value)
+    return True
+
+
+def _module_documents(directory: Path) -> list[tuple[Path, dict]] | None:
+    """The parsed .tf files of a module, or None where the static evaluator does not support them."""
+    paths = sorted(directory.glob("*.tf"))
+    if not paths or any(directory.glob("*.tf.json")) or any(
+        path.name == "override.tf" or path.name.endswith("_override.tf") for path in paths
+    ):
+        return None
+    return [(path, _read_hcl(path)) for path in paths]
+
+
+_OUTPUT_ROUNDS = 4
 
 
 def resolve_static_project(
@@ -946,6 +1076,69 @@ def resolve_static_project(
             warnings.append(warning)
         return entry.directory, ""
 
+    def locate(directory: Path, block: dict, key: str, installed: dict[str, _InstalledModule]) -> tuple[Path | None, str]:
+        """The local directory of a module call and, when there is none, the reason."""
+        target = source_directory(directory, block.get("source"), versioned="version" in block)
+        if target is None and _local_source(directory, block.get("source")) is None:
+            return installed_directory(installed, key, block)
+        return target, ""
+
+    def module_inputs(block: dict) -> dict:
+        return {
+            str(_unquote(key)): value for key, value in block.items()
+            if key not in {"source", "providers", "count", "for_each", "depends_on", "__is_block__"}
+        }
+
+    def module_outputs(
+        directory: Path, documents: list[tuple[Path, dict]], variables: dict, key_path: str,
+        installed: dict[str, _InstalledModule], stack: tuple[Path, ...],
+    ) -> dict[str, dict]:
+        """Fully resolved outputs of the single-instance module calls of one module, by call name.
+
+        Only outputs whose value resolves completely from literal inputs are used; every other output
+        is represented by its own unresolved reference, so it can never be mistaken for a known value.
+        The calls are evaluated repeatedly because one call can take another call's output."""
+        context: dict[str, dict] = {}
+        try:
+            for _ in range(_OUTPUT_ROUNDS):
+                scope = {"module": context} if context else None
+                locals_ = _locals(documents, variables, scope)
+                found: dict[str, dict] = {}
+                for _, document in [(path, _resolve(doc, variables, locals_, scope)) for path, doc in documents]:
+                    for name, block in _blocks(document, "module"):
+                        if "count" in block or "for_each" in block:
+                            continue
+                        key = f"{key_path}.{name}" if key_path else name
+                        target, _reason = locate(directory, block, key, installed)
+                        if target is None or not target.is_dir() or target.resolve() in stack:
+                            continue
+                        child_documents = _module_documents(target)
+                        if child_documents is None:
+                            continue
+                        child_variables = _module_variables(child_documents, module_inputs(block))
+                        child_context = module_outputs(
+                            target, child_documents, child_variables, key, installed, stack + (target.resolve(),),
+                        )
+                        child_scope = {"module": child_context} if child_context else None
+                        child_locals = _locals(child_documents, child_variables, child_scope)
+                        outputs: dict[str, Any] = {}
+                        for child_path, child_document in child_documents:
+                            resolved_document = _resolve(child_document, child_variables, child_locals, child_scope)
+                            for output_name, output in _blocks(resolved_document, "output"):
+                                value = _plain(output.get("value")) if "value" in output else None
+                                outputs[output_name] = (
+                                    value if "value" in output and _fully_resolved(value)
+                                    else f"${{module.{name}.{output_name}}}"
+                                )
+                        found[name] = outputs
+                if found == context:
+                    break
+                context = found
+        except ValueError:
+            # The module is reported as unknown when it is visited; its outputs stay unresolved.
+            return {}
+        return context
+
     def unknown(address: str, reason: str) -> None:
         unresolved.append({
             "address": address, "file": "", "region": None, "region_source": None,
@@ -980,10 +1173,12 @@ def resolve_static_project(
         if root_module:
             supplied = {**supplied, **_automatic_tfvars(directory)}
         variables = _module_variables(documents, supplied, unknown_defaults=unknown_defaults)
-        locals_ = _locals(documents, variables)
-        resolved = [(path, _resolve(doc, variables, locals_)) for path, doc in documents]
+        outputs = module_outputs(directory, documents, variables, key_path, installed, stack + (directory,))
+        scope = {"module": outputs} if outputs else None
+        locals_ = _locals(documents, variables, scope)
+        resolved = [(path, _resolve(doc, variables, locals_, scope)) for path, doc in documents]
         providers = {**inherited, **_provider_regions(resolved)}
-        modules.append(StaticModule(prefix, resolved, providers))
+        modules.append(StaticModule(prefix, resolved, providers, variables, locals_))
         for _, document in resolved:
             for name, block in _blocks(document, "module"):
                 key = f"{key_path}.{name}" if key_path else name
@@ -995,14 +1190,10 @@ def resolve_static_project(
                 for suffix, context in instances:
                     instance_block = _resolve(block, {}, {}, context)
                     instance_address = address + suffix
-                    target = source_directory(
-                        directory, instance_block.get("source"), versioned="version" in instance_block,
-                    )
-                    if target is None and _local_source(directory, instance_block.get("source")) is None:
-                        target, reason = installed_directory(installed, key, instance_block)
-                        if target is None:
-                            unknown(instance_address, reason)
-                            continue
+                    target, reason = locate(directory, instance_block, key, installed)
+                    if target is None and reason:
+                        unknown(instance_address, reason)
+                        continue
                     if target is None or not target.is_dir():
                         unknown(instance_address, "Module source is not an available local directory.")
                         continue
@@ -1025,10 +1216,7 @@ def resolve_static_project(
                                 child_providers["aws"] = (None, True, True)
                     elif "aws" in providers:
                         child_providers["aws"] = providers["aws"]
-                    inputs = {
-                        str(_unquote(key)): value for key, value in instance_block.items()
-                        if key not in {"source", "providers", "count", "for_each", "depends_on", "__is_block__"}
-                    }
+                    inputs = module_inputs(instance_block)
                     visit(
                         target, instance_address, inputs, child_providers, stack + (directory,), [], False,
                         key, installed,

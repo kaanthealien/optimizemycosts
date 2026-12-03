@@ -67,6 +67,7 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "aws_network_acl_association", "aws_route", "aws_main_route_table_association",
             "aws_default_route_table", "aws_default_security_group", "aws_default_network_acl",
             "aws_vpc_dhcp_options", "aws_vpc_dhcp_options_association", "aws_egress_only_internet_gateway",
+            "aws_vpc_security_group_rules_exclusive",
         ),
     ),
     (
@@ -90,6 +91,51 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("aws_elasticache_parameter_group",),
     ),
     (
+        "ElastiCache users and user-group associations have no direct charge; replication groups and nodes are billed.",
+        "https://aws.amazon.com/elasticache/pricing/",
+        ("aws_elasticache_user", "aws_elasticache_user_group_association"),
+    ),
+    (
+        "Redshift subnet groups have no direct charge; cluster and serverless usage are billed.",
+        "https://aws.amazon.com/redshift/pricing/",
+        ("aws_redshift_subnet_group",),
+    ),
+    (
+        "DMS endpoints and Secrets Manager secret policies have no direct charge; DMS instances, tasks and secret API usage are billed separately.",
+        "https://aws.amazon.com/dms/pricing/",
+        ("aws_dms_endpoint", "aws_secretsmanager_secret_policy"),
+    ),
+    (
+        "MSK configurations have no direct charge; MSK brokers, storage and serverless usage are billed.",
+        "https://aws.amazon.com/msk/pricing/",
+        ("aws_msk_configuration",),
+    ),
+    (
+        "MemoryDB users have no direct charge; MemoryDB clusters are billed separately.",
+        "https://aws.amazon.com/memorydb/pricing/",
+        ("aws_memorydb_user",),
+    ),
+    (
+        "WAF web ACLs and associations have no direct charge; request, rule and managed-rule usage is billed.",
+        "https://aws.amazon.com/waf/pricing/",
+        ("aws_wafv2_web_acl_association",),
+    ),
+    (
+        "Batch job queues have no direct charge; compute resources and job usage are billed separately.",
+        "https://aws.amazon.com/batch/pricing/",
+        ("aws_batch_job_queue",),
+    ),
+    (
+        "Batch compute environments have no direct charge; EC2, ECS, EKS or Fargate compute resources are billed separately.",
+        "https://aws.amazon.com/batch/pricing/",
+        ("aws_batch_compute_environment",),
+    ),
+    (
+        "DB proxy targets and endpoint configuration have no direct charge; DB proxy capacity and data charges are billed.",
+        "https://aws.amazon.com/rds/proxy/pricing/",
+        ("aws_db_proxy_target", "aws_db_proxy_default_target_group", "aws_db_proxy_endpoint"),
+    ),
+    (
         "Auto Scaling has no additional charge; the scaled resources and any CloudWatch alarms are billed.",
         "https://aws.amazon.com/autoscaling/pricing/",
         (
@@ -109,9 +155,81 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("aws_kms_alias",),
     ),
     (
+        "KMS grants have no direct charge; the keys and cryptographic requests remain billable.",
+        "https://aws.amazon.com/kms/pricing/",
+        ("aws_kms_grant",),
+    ),
+    (
+        "Customer gateways and VPN gateway configuration have no direct charge; VPN connections are billed separately.",
+        "https://aws.amazon.com/vpn/pricing/",
+        ("aws_customer_gateway", "aws_vpn_gateway", "aws_vpn_gateway_attachment", "aws_vpn_gateway_route_propagation"),
+    ),
+    (
+        "ECS cluster capacity providers and task sets have no direct charge; compute capacity and running tasks are billed.",
+        "https://aws.amazon.com/ecs/pricing/",
+        ("aws_ecs_cluster_capacity_providers", "aws_ecs_task_set"),
+    ),
+    (
+        "Placement groups have no direct charge; EC2 instances and placement charges are billed separately.",
+        "https://aws.amazon.com/ec2/pricing/on-demand/",
+        ("aws_placement_group",),
+    ),
+    (
+        "CloudWatch Logs streams and delivery configuration have no direct charge; ingested, stored and delivered log data are billed.",
+        "https://aws.amazon.com/cloudwatch/pricing/",
+        ("aws_cloudwatch_log_stream", "aws_cloudwatch_log_delivery_source",
+         "aws_cloudwatch_log_delivery_destination", "aws_cloudwatch_log_delivery"),
+    ),
+    (
+        "API Gateway v2 routes and integrations have no direct configuration charge; API requests are billed on the API.",
+        "https://aws.amazon.com/api-gateway/pricing/",
+        ("aws_apigatewayv2_route", "aws_apigatewayv2_route_response",
+         "aws_apigatewayv2_integration", "aws_apigatewayv2_integration_response"),
+    ),
+    (
+        "AppSync data sources and associated GraphQL API configuration have no direct charge; API requests and real-time usage are billed.",
+        "https://aws.amazon.com/appsync/pricing/",
+        ("aws_appsync_datasource",),
+    ),
+    (
+        "Secrets Manager secret rotation configuration has no direct charge; secrets and API usage are billed separately.",
+        "https://aws.amazon.com/secretsmanager/pricing/",
+        ("aws_secretsmanager_secret_rotation",),
+    ),
+    (
+        "MSK SCRAM secret associations have no direct charge; MSK broker and serverless usage are billed.",
+        "https://aws.amazon.com/msk/pricing/",
+        ("aws_msk_scram_secret_association",),
+    ),
+    (
+        "RAM resource associations have no direct charge; shared resources are billed to their owners.",
+        "https://aws.amazon.com/ram/pricing/",
+        ("aws_ram_resource_association",),
+    ),
+    (
+        "OpenSearch Serverless security policies have no direct charge; collection compute and data usage are billed.",
+        "https://aws.amazon.com/opensearch-service/pricing/",
+        ("aws_opensearchserverless_security_policy",),
+    ),
+    (
+        "Network Firewall rule and resource policies have no direct charge; firewall endpoints and data processing are billed.",
+        "https://aws.amazon.com/network-firewall/pricing/",
+        ("aws_networkfirewall_rule_group", "aws_networkfirewall_resource_policy"),
+    ),
+    (
         "EC2 key pairs and launch templates have no charge; launched instances are billed.",
         "https://aws.amazon.com/ec2/pricing/on-demand/",
         ("aws_key_pair", "aws_launch_template"),
+    ),
+    (
+        "EC2 tags and tag associations have no charge; the tagged resources are billed separately.",
+        "https://aws.amazon.com/ec2/pricing/on-demand/",
+        ("aws_ec2_tag",),
+    ),
+    (
+        "EKS access entries have no direct charge; EKS clusters and compute add-ons are billed separately.",
+        "https://aws.amazon.com/eks/pricing/",
+        ("aws_eks_access_entry",),
     ),
     (
         "ECR repository and lifecycle policies have no charge; stored images and transfer are billed.",
@@ -128,6 +246,59 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "SES identities have no charge; sent and received email is billed.",
         "https://aws.amazon.com/ses/pricing/",
         ("aws_ses_domain_identity", "aws_ses_domain_dkim"),
+    ),
+    (
+        "EKS Pod Identity and access associations have no direct charge; clusters and workloads are billed separately.",
+        "https://aws.amazon.com/eks/pricing/",
+        ("aws_eks_pod_identity_association", "aws_eks_access_policy_association"),
+    ),
+    (
+        "EventBridge connections have no direct charge; event delivery and API destination calls are billed separately.",
+        "https://aws.amazon.com/eventbridge/pricing/",
+        ("aws_cloudwatch_event_connection",),
+    ),
+    (
+        "Secrets Manager secret versions have no charge of their own; the secret is billed per month and API calls are billed separately.",
+        "https://aws.amazon.com/secrets-manager/pricing/",
+        ("aws_secretsmanager_secret_version",),
+    ),
+    (
+        "AppConfig applications, environments, profiles and deployment strategies have no charge; configuration requests and configurations received are billed by usage.",
+        "https://aws.amazon.com/systems-manager/pricing/",
+        (
+            "aws_appconfig_application", "aws_appconfig_environment", "aws_appconfig_configuration_profile",
+            "aws_appconfig_deployment_strategy",
+        ),
+    ),
+    (
+        "ECR pull-through cache rules have no charge; the cached images are billed as ECR storage and transfer.",
+        "https://aws.amazon.com/ecr/pricing/",
+        ("aws_ecr_pull_through_cache_rule",),
+    ),
+    (
+        "CloudFront origin access controls and response headers policies have no charge; distributions, requests and data transfer are billed.",
+        "https://aws.amazon.com/cloudfront/pricing/",
+        ("aws_cloudfront_origin_access_control", "aws_cloudfront_response_headers_policy"),
+    ),
+    (
+        "EventBridge bus permissions have no charge; events are billed on the bus.",
+        "https://aws.amazon.com/eventbridge/pricing/",
+        ("aws_cloudwatch_event_permission",),
+    ),
+    (
+        "Network Firewall logging configuration and Global Accelerator listeners have no direct charge; firewall endpoints, accelerators and delivered logs are billed separately.",
+        "https://aws.amazon.com/network-firewall/pricing/",
+        ("aws_networkfirewall_logging_configuration", "aws_globalaccelerator_listener"),
+    ),
+    (
+        "Scheduler schedule groups have no direct charge; schedule invocations are billed by the invoked service.",
+        "https://aws.amazon.com/scheduler/pricing/",
+        ("aws_scheduler_schedule_group",),
+    ),
+    (
+        "ACM public certificates and certificate validations have no direct charge.",
+        "https://aws.amazon.com/certificate-manager/pricing/",
+        ("aws_acm_certificate_validation",),
     ),
     (
         # Lifecycle transitions, replication, request metrics, inventory, analytics, Intelligent-Tiering
@@ -183,6 +354,11 @@ FAMILY_NO_DIRECT_CHARGE_RESOURCES: dict[str, tuple[str, str]] = {
 # Free only when the configuration provably selects the free option. The predicate receives the
 # statically resolved attributes and returns True only for a literal, free configuration.
 CONDITIONAL_NO_DIRECT_CHARGE: dict[str, tuple[str, str, object]] = {
+    "aws_acm_certificate": (
+        "ACM public certificates have no charge; certificates issued from a private CA are billed.",
+        "https://aws.amazon.com/certificate-manager/pricing/",
+        lambda attributes: "certificate_authority_arn" not in attributes,
+    ),
     "aws_ssm_parameter": (
         "Standard-tier SSM parameters have no storage charge; Advanced parameters and higher "
         "throughput API interactions are billed.",

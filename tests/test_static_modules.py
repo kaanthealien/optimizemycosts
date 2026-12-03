@@ -464,6 +464,26 @@ def test_conditional_and_length_counts_resolve_only_with_literal_inputs(tmp_path
     assert rows["aws_instance.unknown"]["monthly_usd"] is None
 
 
+def test_static_string_interpolation_resolves_counts_and_preserves_unknowns(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        locals {
+          domain      = "example.com."
+          domain_name = trimsuffix(local.domain, ".")
+        }
+        resource "aws_instance" "known" {
+          count         = length(distinct(["a.${local.domain_name}", "b.${local.domain_name}"]))
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "unknown" {
+          count         = length(["${var.missing}"])
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.known"]["monthly_usd"] == 146.0
+    assert rows["aws_instance.unknown"]["monthly_usd"] is None
+
+
 def test_hcl_comments_in_locals_and_null_resource_region_follow_terraform(tmp_path):
     # terraform-aws-modules style: commented locals and provider v6 `region = var.region` (null).
     (tmp_path / "main.tf").write_text("""
@@ -534,18 +554,36 @@ def test_free_resource_families_and_conditional_free_types(tmp_path):
         resource "aws_lambda_event_source_mapping" "default" {}
         resource "aws_lambda_event_source_mapping" "provisioned" { provisioned_poller_config { minimum_pollers = 1 } }
         resource "aws_s3_bucket_lifecycle_configuration" "lc" {}
+        resource "aws_ec2_tag" "tag" {}
+        resource "aws_eks_access_entry" "access" {}
+        resource "aws_eks_pod_identity_association" "pod" {}
+        resource "aws_eks_access_policy_association" "policy" {}
+        resource "aws_cloudwatch_event_bus" "bus" {}
+        resource "aws_cloudwatch_event_connection" "connection" {}
+        resource "aws_cloudwatch_event_api_destination" "destination" {}
+        resource "aws_scheduler_schedule_group" "group" {}
+        resource "aws_acm_certificate_validation" "validation" {}
+        resource "aws_acm_certificate" "public" { domain_name = "a.example.com" }
+        resource "aws_acm_certificate" "private" { certificate_authority_arn = "arn:aws:acm-pca:x" }
     """)
     rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
     for address in (
         "aws_security_group_rule.r", "aws_lb_target_group.t", "aws_appautoscaling_policy.p",
         "aws_ssm_parameter.standard", "aws_codedeploy_deployment_group.ecs",
         "aws_s3_bucket_public_access_block.b", "aws_lambda_permission.l", "aws_lambda_event_source_mapping.default",
+        "aws_ec2_tag.tag", "aws_eks_access_entry.access",
+        "aws_eks_pod_identity_association.pod", "aws_eks_access_policy_association.policy",
+        "aws_cloudwatch_event_connection.connection", "aws_acm_certificate.public",
+        "aws_scheduler_schedule_group.group",
+        "aws_acm_certificate_validation.validation",
     ):
         assert rows[address]["status"] == "no-direct-charge", address
         assert rows[address]["documentation_url"].startswith("https://aws.amazon.com/")
     for address in (
         "aws_ssm_parameter.advanced", "aws_ssm_parameter.dynamic",
         "aws_codedeploy_deployment_group.onprem", "aws_cloudwatch_log_metric_filter.m",
+        "aws_cloudwatch_event_bus.bus", "aws_cloudwatch_event_api_destination.destination",
+        "aws_acm_certificate.private",
         "aws_lambda_event_source_mapping.provisioned", "aws_s3_bucket_lifecycle_configuration.lc",
     ):
         assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
@@ -1128,6 +1166,167 @@ def test_terragrunt_unit_local_tfvars_are_not_silently_ignored(tmp_path):
     assert "unit-local" in row["reason"]
 
 
+def test_module_outputs_resolve_counts_only_when_the_output_is_fully_literal(tmp_path):
+    flag = tmp_path / "modules" / "flag"
+    flag.mkdir(parents=True)
+    (flag / "main.tf").write_text("""
+        variable "enabled" { default = null }
+        variable "context" { default = { enabled = true } }
+        locals {
+          input   = { enabled = var.enabled == null ? var.context.enabled : var.enabled }
+          enabled = local.input.enabled
+        }
+        resource "aws_instance" "inside" { instance_type = "t3.micro" }
+        output "enabled" { value = local.enabled }
+        output "from_resource" { value = aws_instance.inside.id }
+        output "partly_known" { value = { enabled = local.enabled, id = aws_instance.inside.id } }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        module "on"  { source = "./modules/flag" }
+        module "off" {
+          source  = "./modules/flag"
+          enabled = false
+        }
+        module "later" {
+          source  = "./modules/flag"
+          enabled = module.on.enabled
+        }
+        module "many" {
+          count  = 2
+          source = "./modules/flag"
+        }
+        resource "aws_instance" "when_on"       { count = module.on.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "when_off"      { count = module.off.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "chained"       { count = module.later.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "resource_out"  { count = module.on.from_resource == "" ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "partial_out"   { count = module.on.partly_known.enabled ? 1 : 0
+                                                  instance_type = "t3.micro" }
+        resource "aws_instance" "counted_module" { count = module.many[0].enabled ? 1 : 0
+                                                   instance_type = "t3.micro" }
+        resource "aws_instance" "missing_output" { count = module.on.absent ? 1 : 0
+                                                   instance_type = "t3.micro" }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.when_on"]["status"] == "partial"
+    assert rows["aws_instance.when_off"]["status"] == "not-created"
+    assert rows["aws_instance.chained"]["status"] == "partial"
+    # An output that depends on a resource, or only partly resolves, is never guessed.
+    for name in ("resource_out", "partial_out", "counted_module", "missing_output"):
+        row = rows[f"aws_instance.{name}"]
+        assert row["status"] == "unknown" and row["monthly_usd"] is None, name
+
+
+def test_for_each_resolves_literal_lists(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        resource "aws_instance" "workers" {
+          for_each      = ["one", "two"]
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = estimate_root_module(tmp_path, FixturePricing())["resources"]
+    assert {row["address"] for row in rows} == {
+        'aws_instance.workers["one"]',
+        'aws_instance.workers["two"]',
+    }
+
+
+def test_for_each_resolves_toset_lists(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        locals { zones = ["one", "two"] }
+        resource "aws_instance" "workers" {
+          for_each      = toset(local.zones)
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = estimate_root_module(tmp_path, FixturePricing())["resources"]
+    assert {row["address"] for row in rows} == {
+        'aws_instance.workers["one"]',
+        'aws_instance.workers["two"]',
+    }
+
+
+def test_module_list_outputs_and_list_comprehensions_resolve_for_counts(tmp_path):
+    vpc = tmp_path / "modules" / "vpc"
+    vpc.mkdir(parents=True)
+    (vpc / "main.tf").write_text("""
+        output "private_subnets" {
+          value = ["subnet-a", "subnet-b"]
+        }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        module "vpc" { source = "./modules/vpc" }
+        resource "aws_instance" "from_output" {
+          count         = length([for subnet in module.vpc.private_subnets : subnet if subnet != ""])
+          instance_type = "t3.micro"
+        }
+    """)
+    row = estimate_root_module(tmp_path, FixturePricing())["resources"][0]
+    assert row["status"] == "partial"
+    assert row["address"] == "aws_instance.from_output"
+    assert row["catalog_pricing"]["quantity"] == 1460
+
+
+def test_module_outputs_do_not_loop_on_module_cycles(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "main.tf").write_text('module "b" { source = "../" }\noutput "x" { value = true }')
+    (tmp_path / "main.tf").write_text("""
+        module "a" { source = "./a" }
+        resource "aws_instance" "i" { count = module.a.x ? 1 : 0
+                                      instance_type = "t3.micro" }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_instance.i"]["status"] == "partial"
+    assert rows["module.a.module.b"]["status"] == "unknown"
+
+
+def test_optional_object_attributes_apply_null_and_literal_defaults(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        variable "rc" {
+          type = object({ role = optional(string), rule = optional(any), size = optional(number, 3) })
+          default = {}
+        }
+        resource "aws_s3_bucket_replication_configuration" "off" {
+          count = var.rc.rule != null ? 1 : 0
+          bucket = "b"
+        }
+        resource "aws_instance" "default_size" {
+          count = var.rc.size
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["aws_s3_bucket_replication_configuration.off"]["status"] == "not-created"
+    assert rows["aws_instance.default_size"]["monthly_usd"] == 219.0
+
+
+def test_map_object_optional_defaults_resolve_for_each_filters(tmp_path):
+    (tmp_path / "main.tf").write_text("""
+        variable "addons" {
+          type = map(object({ before_compute = optional(bool, false) }))
+          default = {
+            defaulted      = {}
+            null_defaulted = { before_compute = null }
+            before         = { before_compute = true }
+          }
+        }
+        resource "aws_instance" "after_compute" {
+          for_each      = { for k, v in var.addons : k => v if !v.before_compute }
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = {row["address"]: row for row in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert set(rows) == {
+        'aws_instance.after_compute["defaulted"]',
+        'aws_instance.after_compute["null_defaulted"]',
+    }
+    assert rows['aws_instance.after_compute["defaulted"]']["monthly_usd"] == 73.0
+    assert rows['aws_instance.after_compute["null_defaulted"]']["monthly_usd"] == 73.0
+
+
 def test_terragrunt_envcommon_include_read_config_and_generated_provider(tmp_path):
     (tmp_path / ".git").mkdir()
     module = tmp_path / "modules" / "worker"
@@ -1181,12 +1380,23 @@ EOF
 def test_terragrunt_unresolved_inputs_preserve_literals_without_guessing_defaults(tmp_path):
     module = tmp_path / "module"
     module.mkdir()
+    child = module / "child"
+    child.mkdir()
+    (child / "main.tf").write_text("""
+        variable "instance_type" { default = "t3.micro" }
+        output "instance_type" { value = var.instance_type }
+    """)
     (module / "main.tf").write_text("""
         variable "defaulted_type" { default = "t3.micro" }
         variable "overridden_type" { default = "t3.small" }
+        module "child" {
+          source = "./child"
+          instance_type = var.defaulted_type
+        }
         resource "aws_instance" "literal" { instance_type = "t3.micro" }
         resource "aws_instance" "defaulted" { instance_type = var.defaulted_type }
         resource "aws_instance" "overridden" { instance_type = var.overridden_type }
+        resource "aws_instance" "child_output" { instance_type = module.child.instance_type }
     """)
     (tmp_path / "root.hcl").write_text("""
         locals { secret = get_env("SECRET_FILE") }
@@ -1204,6 +1414,7 @@ def test_terragrunt_unresolved_inputs_preserve_literals_without_guessing_default
     assert rows["unit::aws_instance.overridden"]["monthly_usd"] == 73.0
     # Unresolved parent inputs could override defaulted_type, so its default must not be assumed.
     assert rows["unit::aws_instance.defaulted"]["monthly_usd"] is None
+    assert rows["unit::aws_instance.child_output"]["monthly_usd"] is None
 
 
 def test_terragrunt_extra_arguments_allow_non_var_flags_and_block_var_files(tmp_path):

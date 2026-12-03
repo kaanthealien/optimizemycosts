@@ -29,6 +29,8 @@ ATTRIBUTES_BY_KIND = {
         "databaseEngine",
         "deploymentOption",
     ),
+    "aurora_instance": ("instanceType", "regionCode", "databaseEngine", "deploymentOption"),
+    "aurora_instance_io_optimized": ("instanceType", "regionCode", "databaseEngine", "deploymentOption"),
     "elasticache_instance": ("instanceType", "regionCode", "cacheEngine"),
     "fargate_x86_vcpu": ("regionCode",),
     "fargate_x86_memory": ("regionCode",),
@@ -47,21 +49,35 @@ ATTRIBUTES_BY_KIND = {
     "cloudwatch_alarm_standard": ("regionCode", "usagetype"),
     "cloudwatch_alarm_high_resolution": ("regionCode", "usagetype"),
     "vpc_interface_endpoint": ("regionCode", "usagetype", "endpointType"),
+    "vpn_connection": ("regionCode", "usagetype", "operation"),
+    "transit_gateway_vpc_attachment": ("regionCode", "usagetype", "group", "operation"),
 }
 # Fixed monthly or hourly fees selected by exactly one usage type each. The region prefix of KMS
 # usage types is the full region code ("eu-central-1-KMS-Keys"); the others use the short code.
-FIXED_FEE_PRODUCTS: dict[str, tuple[str, str, str, str]] = {
+FIXED_FEE_PRODUCTS: dict[str, tuple[str, str | None, str, str]] = {
     # kind: (service code, product family, usage type pattern after the region prefix, unit)
     "kms_key": ("awskms", "Encryption Key", r"KMS-Keys", "Keys"),
     "secretsmanager_secret": ("AWSSecretsManager", "Secret", r"AWSSecretsManager-Secrets?", "Secrets"),
     "cloudwatch_alarm_standard": ("AmazonCloudWatch", "Alarm", r"CW:AlarmMonitorUsage", "Alarms"),
     "cloudwatch_alarm_high_resolution": ("AmazonCloudWatch", "Alarm", r"CW:HighResAlarmMonitorUsage", "Alarms"),
     "vpc_interface_endpoint": ("AmazonVPC", "VpcEndpoint", r"VpcEndpoint-Hours", "Hrs"),
+    "vpn_connection": ("AmazonVPC", "Cloud Connectivity", r"VPN-Usage-Hours:ipsec\.1", "Hrs"),
+    "transit_gateway_vpc_attachment": ("AmazonVPC", None, r"TransitGateway-Hours", "hour"),
+}
+FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
+    "vpc_interface_endpoint": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
+    "vpn_connection": {"operation": "CreateVpnConnection"},
+    "transit_gateway_vpc_attachment": {
+        "group": "AWSTransitGateway",
+        "operation": "TransitGatewayVPC",
+    },
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
         "ec2_instance",
         "rds_instance",
+        "aurora_instance",
+        "aurora_instance_io_optimized",
         "elasticache_instance",
         "fargate_x86_vcpu",
         "fargate_x86_memory",
@@ -98,9 +114,7 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
             family == product_family
             and attributes.get("servicecode") == service_code
             and re.fullmatch(rf"(?:[A-Z0-9]+-|{re.escape(region)}-)?{usage_pattern}", str(attributes.get("usagetype", "")))
-            and (kind != "vpc_interface_endpoint" or (
-                attributes.get("endpointType") == "PrivateLink" and attributes.get("operation") == "VpcEndpoint"
-            ))
+            and all(attributes.get(key) == value for key, value in FIXED_FEE_ATTRIBUTES.get(kind, {}).items())
         ):
             return kind
     if (
@@ -172,6 +186,22 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         and attributes.get("locationType") == "AWS Region"
     ):
         return "ec2_instance"
+    if (
+        family == "Database Instance"
+        and attributes.get("instanceType")
+        and attributes.get("databaseEngine") in {"Aurora MySQL", "Aurora PostgreSQL"}
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("licenseModel") == "No license required"
+        and attributes.get("deploymentOption") == "Single-AZ"
+    ):
+        # Standard and I/O-Optimized instance hours are separate products; UnusedBox (capacity
+        # reservations) shares the family and stays out.
+        usage_type = str(attributes.get("usagetype", ""))
+        if re.fullmatch(r"(?:[A-Z0-9]+-)?InstanceUsage:db\.[a-z0-9]+\.[a-z0-9]+", usage_type):
+            return "aurora_instance"
+        if re.fullmatch(r"(?:[A-Z0-9]+-)?InstanceUsageIOOptimized:db\.[a-z0-9]+\.[a-z0-9]+", usage_type):
+            return "aurora_instance_io_optimized"
+        return None
     if (
         family == "Database Instance"
         and attributes.get("instanceType")

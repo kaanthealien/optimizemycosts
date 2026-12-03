@@ -12,12 +12,14 @@ from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS
 from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT
 from optimizemycosts.pricing.price_guards import GUARDS, guard_violation
 from optimizemycosts.models import Category, Currency, Finding
+from optimizemycosts.pricing.aurora import aurora_instance_price
 from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
 from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_node_count
 
 
 FIXED_FEE_RESOURCES = frozenset({
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+    "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
 
@@ -51,12 +53,27 @@ def _fixed_fee_price(
         if values.get("vpc_endpoint_type") != "Interface" or not isinstance(subnets, list) or not subnets:
             return None, None, None
         kind, quantity = "vpc_interface_endpoint", 730 * len(subnets)
+    elif resource_type == "aws_vpn_connection":
+        if values.get("type") != "ipsec.1":
+            return None, None, None
+        kind, quantity = "vpn_connection", 730
+    elif resource_type == "aws_ec2_transit_gateway_vpc_attachment":
+        kind, quantity = "transit_gateway_vpc_attachment", 730
     else:
         return None, None, None
     quote = quote_method(kind, region)
     if quote is None or quote.currency != "USD":
         return None, None, None
     return round(quote.amount * quantity, 2), quote, quantity
+
+
+def _fixed_fee_plan_values(stored: dict | None) -> dict:
+    """Rebuild pricing values from the plan scanner's record; subnet IDs were reduced to a count."""
+    values = dict(stored or {})
+    count = values.pop("subnet_count", None)
+    if "vpc_endpoint_type" in values:
+        values["subnet_ids"] = [None] * count if isinstance(count, int) and count > 0 else None
+    return values
 
 
 def _monthly_plan_price(
@@ -69,6 +86,8 @@ def _monthly_plan_price(
         return None, None, None
     if resource_type in FIXED_FEE_RESOURCES:
         return _fixed_fee_price(pricing, resource_type, values, region)
+    if resource_type == "aws_rds_cluster_instance":
+        return aurora_instance_price(pricing, values, region)
     if resource_type == "aws_instance":
         instance_type = values.get("instance_type")
         if not instance_type:
@@ -527,6 +546,14 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                 if after_values is not None:
                     after_values["cluster_config"] = f.meta["after_opensearch_config"]
                     after_values["node_roles"] = f.meta.get("after_opensearch_roles")
+            elif f.resource_type == "aws_rds_cluster_instance":
+                for side, side_values in (("before", before_values), ("after", after_values)):
+                    if side_values is not None:
+                        side_values["storage_tier"] = f.meta.get(f"{side}_aurora_tier")
+            elif f.resource_type in FIXED_FEE_RESOURCES:
+                for side, side_values in (("before", before_values), ("after", after_values)):
+                    if side_values is not None:
+                        side_values.update(_fixed_fee_plan_values(f.meta.get(f"{side}_fixed_fee_values")))
             elif f.resource_type == "aws_ecs_task_definition":
                 if before_values is not None:
                     before_values.update(
