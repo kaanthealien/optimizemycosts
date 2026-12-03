@@ -2178,6 +2178,7 @@ _PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "aws_redshift_cluster": ("node_type", "number_of_nodes", "cluster_type", "multi_az"),
     "aws_cloudwatch_metric_alarm": ("metric_name", "period"),
     "aws_vpc_endpoint": ("vpc_endpoint_type", "subnet_ids"),
+    "aws_vpn_connection": ("type",),
     "aws_rds_cluster_instance": ("instance_class", "engine"),
 }
 _AURORA_CLUSTER_FIELDS = ("engine", "storage_type", *guard_attributes("aws_rds_cluster"))
@@ -2189,6 +2190,8 @@ _FIXED_FEE_PLAN_LABELS = {
     "aws_secretsmanager_secret": "Secrets Manager secret",
     "aws_cloudwatch_metric_alarm": "CloudWatch metric alarm",
     "aws_vpc_endpoint": "VPC endpoint",
+    "aws_vpn_connection": "Site-to-Site VPN connection",
+    "aws_ec2_transit_gateway_vpc_attachment": "Transit Gateway VPC attachment",
 }
 _FIXED_FEE_PLAN_SCOPES = {
     "aws_kms_key": (
@@ -2219,6 +2222,21 @@ _FIXED_FEE_PLAN_SCOPES = {
             "Data processing, cross-Region transfer, taxes, and discounts are excluded; gateway endpoints have no charge.",
         ),
     ),
+    "aws_vpn_connection": (
+        "standard ipsec.1 connection hours only",
+        (
+            "Assumes 730 provisioned hours per month.",
+            "Transit Gateway attachments, data transfer, acceleration, tunnel IPv4 addresses, logs, "
+            "Secrets Manager storage, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_ec2_transit_gateway_vpc_attachment": (
+        "Transit Gateway VPC attachment hours only",
+        (
+            "Assumes 730 provisioned hours per month; one attachment is charged regardless of subnet count.",
+            "Data processing, data transfer, taxes, and discounts are excluded.",
+        ),
+    ),
 }
 
 
@@ -2226,6 +2244,8 @@ def _fixed_fee_values(resource_type: str, values: dict) -> dict:
     """The arguments that decide a fixed-fee price; subnet IDs are reduced to a count."""
     if resource_type == "aws_cloudwatch_metric_alarm":
         return {"metric_name": values.get("metric_name"), "period": values.get("period")}
+    if resource_type == "aws_vpn_connection":
+        return {"type": values.get("type")}
     if resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         return {

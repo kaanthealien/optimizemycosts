@@ -37,7 +37,7 @@ def test_registry_entries_are_complete_and_their_tests_exist():
         "aws_nat_gateway", "aws_eip", "aws_ebs_volume", "aws_lb", "aws_instance", "aws_db_instance",
         "aws_elasticache_replication_group", "aws_redshift_cluster", "aws_opensearch_domain",
         "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
-        "aws_rds_cluster_instance",
+        "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
     }
     for name, spec in MODELS.items():
         assert spec.documents and all(
@@ -70,7 +70,7 @@ def test_price_evidence_covers_every_bundled_region_with_unique_references():
         found = {name: entry for offer in offers for name, entry in offer["components"].items()}
         for name in needed:
             assert found[name]["unique"] and len(found[name]["candidates"]) == 1, (region, name)
-            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+|LoadBalancerUsage|VpcEndpoint-Hours|AWSSecretsManager-Secrets?|CW:(?:HighRes)?AlarmMonitorUsage)"
+            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+|LoadBalancerUsage|VpcEndpoint-Hours|AWSSecretsManager-Secrets?|CW:(?:HighRes)?AlarmMonitorUsage|VPN-Usage-Hours:ipsec\.1|TransitGateway-Hours)"
                                 r"|[a-z]{2}(?:-[a-z]+)+-\d-KMS-Keys",
                                 found[name]["candidates"][0]["usage_type"]), (region, name)
 
@@ -203,6 +203,34 @@ def test_builder_only_keeps_zonal_nat_hours():
     assert _product_kind(product("RegionalNatGateway-Hours", "RegionalNatGateway"), "us-east-1") is None
     assert _product_kind(product("USE1-RegionalNatGateway-Hours", "TransitGatewayVPC"), "us-east-1") is None
     assert _product_kind(product("NatGateway-Bytes"), "us-east-1") is None
+
+    vpn = {
+        "productFamily": "Cloud Connectivity",
+        "attributes": {
+            "regionCode": "us-east-1", "servicecode": "AmazonVPC",
+            "usagetype": "VPN-Usage-Hours:ipsec.1", "operation": "CreateVpnConnection",
+        },
+    }
+    assert _product_kind(vpn, "us-east-1") == "vpn_connection"
+    vpn_large = {
+        **vpn,
+        "attributes": {**vpn["attributes"], "usagetype": "VPN-large-Usage-Hours:ipsec.1"},
+    }
+    assert _product_kind(vpn_large, "us-east-1") is None
+
+    tgw = {
+        "productFamily": None,
+        "attributes": {
+            "regionCode": "us-east-1", "servicecode": "AmazonVPC",
+            "usagetype": "USE1-TransitGateway-Hours", "group": "AWSTransitGateway",
+            "operation": "TransitGatewayVPC",
+        },
+    }
+    assert _product_kind(tgw, "us-east-1") == "transit_gateway_vpc_attachment"
+    assert _product_kind(
+        {**tgw, "attributes": {**tgw["attributes"], "operation": "TransitGatewayVPN"}},
+        "us-east-1",
+    ) is None
 
 
 def write_schema(path, attributes_by_resource):

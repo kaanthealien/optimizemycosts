@@ -49,16 +49,28 @@ ATTRIBUTES_BY_KIND = {
     "cloudwatch_alarm_standard": ("regionCode", "usagetype"),
     "cloudwatch_alarm_high_resolution": ("regionCode", "usagetype"),
     "vpc_interface_endpoint": ("regionCode", "usagetype", "endpointType"),
+    "vpn_connection": ("regionCode", "usagetype", "operation"),
+    "transit_gateway_vpc_attachment": ("regionCode", "usagetype", "group", "operation"),
 }
 # Fixed monthly or hourly fees selected by exactly one usage type each. The region prefix of KMS
 # usage types is the full region code ("eu-central-1-KMS-Keys"); the others use the short code.
-FIXED_FEE_PRODUCTS: dict[str, tuple[str, str, str, str]] = {
+FIXED_FEE_PRODUCTS: dict[str, tuple[str, str | None, str, str]] = {
     # kind: (service code, product family, usage type pattern after the region prefix, unit)
     "kms_key": ("awskms", "Encryption Key", r"KMS-Keys", "Keys"),
     "secretsmanager_secret": ("AWSSecretsManager", "Secret", r"AWSSecretsManager-Secrets?", "Secrets"),
     "cloudwatch_alarm_standard": ("AmazonCloudWatch", "Alarm", r"CW:AlarmMonitorUsage", "Alarms"),
     "cloudwatch_alarm_high_resolution": ("AmazonCloudWatch", "Alarm", r"CW:HighResAlarmMonitorUsage", "Alarms"),
     "vpc_interface_endpoint": ("AmazonVPC", "VpcEndpoint", r"VpcEndpoint-Hours", "Hrs"),
+    "vpn_connection": ("AmazonVPC", "Cloud Connectivity", r"VPN-Usage-Hours:ipsec\.1", "Hrs"),
+    "transit_gateway_vpc_attachment": ("AmazonVPC", None, r"TransitGateway-Hours", "hour"),
+}
+FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
+    "vpc_interface_endpoint": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
+    "vpn_connection": {"operation": "CreateVpnConnection"},
+    "transit_gateway_vpc_attachment": {
+        "group": "AWSTransitGateway",
+        "operation": "TransitGatewayVPC",
+    },
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
@@ -102,9 +114,7 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
             family == product_family
             and attributes.get("servicecode") == service_code
             and re.fullmatch(rf"(?:[A-Z0-9]+-|{re.escape(region)}-)?{usage_pattern}", str(attributes.get("usagetype", "")))
-            and (kind != "vpc_interface_endpoint" or (
-                attributes.get("endpointType") == "PrivateLink" and attributes.get("operation") == "VpcEndpoint"
-            ))
+            and all(attributes.get(key) == value for key, value in FIXED_FEE_ATTRIBUTES.get(kind, {}).items())
         ):
             return kind
     if (

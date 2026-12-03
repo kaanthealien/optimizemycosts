@@ -62,6 +62,12 @@ SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
     "public_ipv4_idle": ("AmazonVPC", None, rf"^{P}PublicIPv4:IdleAddress$", "Hrs"),
     "alb_hours": ("AWSELB", "Load Balancer-Application", rf"^{P}LoadBalancerUsage$", "Hrs"),
     "vpc_interface_endpoint_hours": ("AmazonVPC", "VpcEndpoint", rf"^{P}VpcEndpoint-Hours$", "Hrs"),
+    "vpn_connection_hours": (
+        "AmazonVPC", "Cloud Connectivity", rf"^{P}VPN-Usage-Hours:ipsec\.1$", "Hrs",
+    ),
+    "transit_gateway_vpc_attachment_hours": (
+        "AmazonVPC", None, rf"^{P}TransitGateway-Hours$", "hour",
+    ),
     # KMS usage types carry the full region code ("eu-central-1-KMS-Keys") instead of the short prefix.
     "kms_key_month": ("awskms", "Encryption Key", rf"^{R}KMS-Keys$", "Keys"),
     "secretsmanager_secret_month": ("AWSSecretsManager", "Secret", rf"^{P}AWSSecretsManager-Secrets?$", "Secrets"),
@@ -74,6 +80,11 @@ SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
 # Extra attribute equality required next to the usage type; keeps Outposts and other locations out.
 EXTRA_ATTRIBUTES: dict[str, dict[str, str]] = {
     "vpc_interface_endpoint_hours": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
+    "vpn_connection_hours": {"operation": "CreateVpnConnection"},
+    "transit_gateway_vpc_attachment_hours": {
+        "group": "AWSTransitGateway",
+        "operation": "TransitGatewayVPC",
+    },
     "alb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Application"},
     "nlb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
 }
@@ -140,7 +151,7 @@ TABLES: dict[str, dict] = {
 # Families kept while streaming products; everything else is skipped early.
 RELEVANT_FAMILIES = {
     "AmazonEC2": {"NAT Gateway", "Storage", "System Operation", "Provisioned Throughput", "Compute Instance"},
-    "AmazonVPC": {None, "VpcEndpoint"},
+    "AmazonVPC": {None, "VpcEndpoint", "Cloud Connectivity"},
     "AWSELB": {"Load Balancer-Application", "Load Balancer-Network"},
     "AmazonRDS": {"Database Instance"},
     "AmazonElastiCache": {"Cache Instance"},
@@ -150,7 +161,7 @@ RELEVANT_FAMILIES = {
     "AWSSecretsManager": {"Secret"},
     "AmazonCloudWatch": {"Alarm"},
 }
-_VPC_GROUPS = {"VPCPublicIPv4Address", "VPCIPv4ContiguousBlocks"}
+_VPC_GROUPS = {"VPCPublicIPv4Address", "VPCIPv4ContiguousBlocks", "AWSTransitGateway"}
 _GP2 = re.compile(r"^(?P<prefix>(?:[A-Z0-9]+-)?)EBS:VolumeUsage\.gp2$")
 
 

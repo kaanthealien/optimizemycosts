@@ -1,4 +1,4 @@
-"""Fixed-fee models: KMS keys, Secrets Manager secrets, CloudWatch metric alarms and VPC endpoints.
+"""Fixed-fee models for keys, alarms, endpoints, Site-to-Site VPN and Transit Gateway attachments.
 
 Static estimates use the bundled catalog and are checked against the independently derived
 reference rates in price-evidence.json.
@@ -58,6 +58,16 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
           service_name      = "com.amazonaws.example.ecr.api"
           subnet_ids        = [var.a, var.b, var.c]
         }
+        resource "aws_vpn_connection" "site" {
+          customer_gateway_id = "cgw-123"
+          vpn_gateway_id      = "vgw-123"
+          type                = "ipsec.1"
+        }
+        resource "aws_ec2_transit_gateway_vpc_attachment" "app" {
+          transit_gateway_id = "tgw-123"
+          vpc_id             = "vpc-123"
+          subnet_ids         = ["subnet-a", "subnet-b"]
+        }
     """, region)
     expected = {
         # count = 3 is one row priced for three keys.
@@ -67,6 +77,10 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
         "aws_cloudwatch_metric_alarm.fast": rate(region, "cloudwatch_alarm_high_resolution_month"),
         # One network interface per subnet; the subnet IDs themselves need not be resolved.
         "aws_vpc_endpoint.ecr": rate(region, "vpc_interface_endpoint_hours") * 730 * 3,
+        "aws_vpn_connection.site": rate(region, "vpn_connection_hours") * 730,
+        "aws_ec2_transit_gateway_vpc_attachment.app": (
+            rate(region, "transit_gateway_vpc_attachment_hours") * 730
+        ),
     }
     for address, amount in expected.items():
         row = rows[address]
@@ -84,6 +98,8 @@ def test_fixed_fee_models_match_independent_evidence():
         "cloudwatch_alarm_standard": "cloudwatch_alarm_standard_month",
         "cloudwatch_alarm_high_resolution": "cloudwatch_alarm_high_resolution_month",
         "vpc_interface_endpoint": "vpc_interface_endpoint_hours",
+        "vpn_connection": "vpn_connection_hours",
+        "transit_gateway_vpc_attachment": "transit_gateway_vpc_attachment_hours",
     }
     for region in EVIDENCE["regions"]:
         pricing = PublicCatalogPricing(region=region, offline=True)
@@ -119,11 +135,22 @@ def test_fixed_fee_unmodeled_variants_stay_unknown(tmp_path):
           metric_name = "CPUUtilization"
           period      = 45
         }
+        resource "aws_vpn_connection" "concentrator" {
+          customer_gateway_id = "cgw-123"
+          vpn_concentrator_id = "vpn-concentrator-123"
+          type                = "ipsec.1"
+        }
+        resource "aws_vpn_connection" "unsupported_type" {
+          customer_gateway_id = "cgw-123"
+          vpn_gateway_id      = "vgw-123"
+          type                = var.connection_type
+        }
     """, "eu-central-1")
     for address in (
         "aws_secretsmanager_secret.replicated", "aws_secretsmanager_secret.partner",
         "aws_cloudwatch_metric_alarm.math", "aws_cloudwatch_metric_alarm.anomaly",
         "aws_cloudwatch_metric_alarm.dynamic_period", "aws_cloudwatch_metric_alarm.odd_period",
+        "aws_vpn_connection.concentrator", "aws_vpn_connection.unsupported_type",
     ):
         assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
 
@@ -206,6 +233,8 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
     alarm = {"metric_name": "CPUUtilization", "period": 300, "metric_query": [], "threshold_metric_id": None}
     fast = {**alarm, "period": 10}
     interface = {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a", "subnet-b"]}
+    vpn = {"type": "ipsec.1", "customer_gateway_id": "cgw-123", "vpn_gateway_id": "vgw-123"}
+    attachment = {"transit_gateway_id": "tgw-123", "vpc_id": "vpc-123", "subnet_ids": ["subnet-a"]}
     by_name, findings = plan_findings(tmp_path, [
         plan_change("aws_kms_key", "k", ["create"], None, kms),
         plan_change("aws_secretsmanager_secret", "s", ["delete"], secret, None),
@@ -213,6 +242,8 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
         plan_change("aws_vpc_endpoint", "e", ["create"], None, interface),
         plan_change("aws_vpc_endpoint", "grow", ["update"], interface,
                     {**interface, "subnet_ids": ["subnet-a", "subnet-b", "subnet-c"]}),
+        plan_change("aws_vpn_connection", "site", ["create"], None, vpn),
+        plan_change("aws_ec2_transit_gateway_vpc_attachment", "app", ["create"], None, attachment),
     ])
     hours = float(rate(PLAN_REGION, "vpc_interface_endpoint_hours"))
     assert by_name["aws_kms_key.k"].optimized_monthly_cost == round(float(rate(PLAN_REGION, "kms_key_month")), 2)
@@ -229,14 +260,22 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
     # Quote metadata and excluded components are recorded, and nothing is reported as unknown.
     assert by_name["aws_kms_key.k"].meta["catalog_pricing"]["after"]["sku"]
     assert by_name["aws_kms_key.k"].meta["excluded_components"]
+    assert by_name["aws_vpn_connection.site"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "vpn_connection_hours") * 730), 2)
+    assert by_name["aws_vpn_connection.site"].meta["excluded_components"]
+    assert by_name["aws_ec2_transit_gateway_vpc_attachment.app"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "transit_gateway_vpc_attachment_hours") * 730), 2)
     assert plan_completeness(findings)["counts"]["unknown"] == 0
 
 
 def test_plan_ignores_changes_that_do_not_move_the_price(tmp_path):
     interface = {"vpc_endpoint_type": "Interface", "subnet_ids": ["subnet-a"]}
+    attachment = {"transit_gateway_id": "tgw-123", "vpc_id": "vpc-123", "subnet_ids": ["subnet-a"]}
     by_name, _ = plan_findings(tmp_path, [
         plan_change("aws_kms_key", "k", ["update"], {"description": "a"}, {"description": "b"}),
         plan_change("aws_vpc_endpoint", "swap", ["update"], interface, {**interface, "subnet_ids": ["subnet-b"]}),
+        plan_change("aws_ec2_transit_gateway_vpc_attachment", "swap", ["update"], attachment,
+                    {**attachment, "subnet_ids": ["subnet-b"]}),
     ])
     assert by_name == {}
 
@@ -262,16 +301,21 @@ def test_plan_unmodeled_unknown_and_sensitive_inputs_stay_unknown(tmp_path):
                     {**interface, "resource_configuration_arn": "arn:aws:vpc-lattice:x"}),
         plan_change("aws_vpc_endpoint", "gwlb", ["create"], None,
                     {"vpc_endpoint_type": "GatewayLoadBalancer", "subnet_ids": ["subnet-a"]}),
+        plan_change("aws_vpn_connection", "concentrator", ["create"], None,
+                    {"type": "ipsec.1", "vpn_concentrator_id": "vpn-concentrator-123"}),
+        plan_change("aws_vpn_connection", "high_bandwidth", ["create"], None,
+                    {"type": "ipsec.1", "tunnel_bandwidth": "5Gbps"}),
     ])
     for name in (
         "aws_secretsmanager_secret.replica", "aws_cloudwatch_metric_alarm.math",
         "aws_cloudwatch_metric_alarm.unknown_period", "aws_vpc_endpoint.unknown_subnets",
         "aws_vpc_endpoint.partial_subnets", "aws_vpc_endpoint.sensitive_type",
         "aws_vpc_endpoint.lattice", "aws_vpc_endpoint.gwlb",
+        "aws_vpn_connection.concentrator", "aws_vpn_connection.high_bandwidth",
     ):
         assert by_name[name].optimized_monthly_cost is None, name
         assert by_name[name].meta.get("pricing_support") != "no-direct-charge", name
-    assert plan_completeness(findings)["counts"]["unknown"] == 8
+    assert plan_completeness(findings)["counts"]["unknown"] == 10
 
 
 def test_plan_gateway_endpoint_has_no_direct_charge_and_mixed_changes_stay_unknown(tmp_path):
@@ -290,3 +334,17 @@ def test_plan_gateway_endpoint_has_no_direct_charge_and_mixed_changes_stay_unkno
         float(rate(PLAN_REGION, "vpc_interface_endpoint_hours")) * 730, 2))
     counts = plan_completeness(findings)["counts"]
     assert counts["no_direct_charge"] == 2 and counts["unknown"] == 1
+
+
+def test_vpn_connection_sensitive_values_never_escape_findings(tmp_path):
+    secret = "synthetic-vpn-preshared-key"
+    _, findings = plan_findings(tmp_path, [
+        plan_change(
+            "aws_vpn_connection", "site", ["create"], None,
+            {"type": "ipsec.1", "customer_gateway_id": "cgw-123", "tunnel1_preshared_key": secret},
+            after_sensitive={"tunnel1_preshared_key": True},
+        ),
+    ])
+    finding = next(f for f in findings if f.resource_type == "aws_vpn_connection")
+    assert finding.optimized_monthly_cost is not None
+    assert secret not in repr(finding)

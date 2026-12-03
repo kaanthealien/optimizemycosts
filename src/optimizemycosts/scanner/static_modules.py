@@ -121,7 +121,7 @@ def _read_hcl(path: Path) -> dict:
     try:
         with path.open(encoding="utf-8") as stream:
             result = hcl2.load(stream)
-    except (OSError, UnicodeError, ValueError, LarkError) as exc:
+    except (OSError, UnicodeError, ValueError, LarkError, RecursionError) as exc:
         raise ValueError(f"Could not parse {path}: {exc}") from exc
     if not isinstance(result, dict):
         raise ValueError(f"Invalid HCL document: {path}.")
@@ -202,6 +202,13 @@ def _resolve(value: Any, variables: dict, locals_: dict, context: dict | None = 
                 )
             except expressions.Unresolved:
                 return value
+        if isinstance(text, str) and "${" in text and "%{" not in text:
+            try:
+                return expressions.evaluate(
+                    json.dumps(text), lambda ref: _plain(_resolve("${" + ref + "}", variables, locals_, context)),
+                )
+            except expressions.Unresolved:
+                return value
         return value
     if isinstance(value, list):
         return [_resolve(item, variables, locals_, context) for item in value]
@@ -234,14 +241,102 @@ def _locals(documents: list[tuple[Path, dict]], variables: dict, context: dict |
     return resolved
 
 
+def _optional_attribute_defaults(type_expression: object) -> tuple[str, dict[str, Any]]:
+    if not isinstance(type_expression, str):
+        return "object", {}
+    text = type_expression.strip()
+    if text.startswith("${") and text.endswith("}"):
+        text = text[2:-1].strip()
+    collection = "object"
+    for kind in ("map", "list", "set"):
+        if text.startswith(f"{kind}(") and text.endswith(")"):
+            collection = kind
+            text = text[len(kind) + 1:-1].strip()
+            break
+    if not (text.startswith("object({") and text.endswith("})")):
+        return collection, {}
+    body = text[len("object({"):-2]
+    parts, depth, start, quote = [], 0, 0, False
+    for index, char in enumerate(body):
+        if char == '"':
+            quote = not quote
+        elif quote:
+            continue
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char in ",\n" and depth == 0:
+            parts.append(body[start:index])
+            start = index + 1
+    parts.append(body[start:])
+    defaults = {}
+    for part in parts:
+        name, separator, expression = part.partition("=")
+        expression = expression.strip()
+        if not separator or not expression.startswith("optional(") or not expression.endswith(")"):
+            continue
+        inner = expression[len("optional("):-1]
+        depth, quote, separator_index = 0, False, None
+        for index, char in enumerate(inner):
+            if char == '"':
+                quote = not quote
+            elif quote:
+                continue
+            elif char in "([{":
+                depth += 1
+            elif char in ")]}":
+                depth -= 1
+            elif char == "," and depth == 0:
+                separator_index = index
+                break
+        if not name.strip().isidentifier():
+            continue
+        if separator_index is None:
+            defaults[name.strip()] = None
+            continue
+        default_expression = inner[separator_index + 1:].strip()
+        try:
+            defaults[name.strip()] = expressions.evaluate(
+                default_expression, lambda reference: "${" + reference + "}",
+            )
+        except expressions.Unresolved:
+            continue
+    return collection, defaults
+
+
 def _module_variables(documents: list[tuple[Path, dict]], supplied: dict) -> dict:
     variables = {}
+    optional_attributes: dict[str, tuple[str, dict[str, Any]]] = {}
     for _, document in documents:
         for name, config in _blocks(document, "variable"):
             if name in variables:
                 raise ValueError(f"Duplicate variable definition: {name}.")
             variables[name] = config.get("default", f"${{var.{name}}}")
+            optional_attributes[name] = _optional_attribute_defaults(config.get("type"))
     variables.update(supplied)
+    for name, (collection, attributes) in optional_attributes.items():
+        value = variables.get(name)
+        if not attributes:
+            continue
+
+        def apply_defaults(item: dict) -> dict:
+            resolved = {**attributes, **item}
+            resolved.update({key: default for key, default in attributes.items() if item.get(key) is None})
+            return resolved
+
+        if collection == "object" and isinstance(value, dict):
+            variables[name] = apply_defaults(value)
+        elif collection == "map" and isinstance(value, dict):
+            variables[name] = {
+                key: apply_defaults(item) if isinstance(item, dict) else item
+                for key, item in value.items()
+            }
+        elif collection in {"list", "set"} and isinstance(value, list):
+            variables[name] = [
+                apply_defaults(item) if isinstance(item, dict) else item
+                for item in value
+            ]
     return variables
 
 
@@ -662,10 +757,18 @@ def _terragrunt_document(
 def _instances(block: dict) -> list[tuple[str, dict]] | None:
     if "for_each" in block:
         values = block["for_each"]
-        if "count" in block or not isinstance(values, dict) or len(values) > 10000:
+        if "count" in block:
             return None
         result = []
-        for key, value in values.items():
+        if isinstance(values, dict):
+            items = [(key, value) for key, value in values.items()]
+        elif isinstance(values, list):
+            items = [(value, value) for value in values]
+        else:
+            return None
+        if len(items) > 10000:
+            return None
+        for key, value in items:
             key = _unquote(key)
             if not isinstance(key, str) or "${" in key or "\\" in key:
                 return None

@@ -54,6 +54,8 @@ PRICING_KMS = "https://aws.amazon.com/kms/pricing/"
 PRICING_SECRETS_MANAGER = "https://aws.amazon.com/secrets-manager/pricing/"
 PRICING_CLOUDWATCH = "https://aws.amazon.com/cloudwatch/pricing/"
 PRICING_PRIVATELINK = "https://aws.amazon.com/privatelink/pricing/"
+PRICING_VPN = "https://aws.amazon.com/vpn/pricing/"
+PRICING_TRANSIT_GATEWAY = "https://aws.amazon.com/transit-gateway/pricing/"
 DOC_GATEWAY_ENDPOINTS = "https://docs.aws.amazon.com/vpc/latest/privatelink/gateway-endpoints.html"
 _TF = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
 DOC_INSTANCE = _TF + "website/docs/r/instance.html.markdown"
@@ -71,6 +73,8 @@ DOC_EIP = (
     "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v6.74.0/"
     "website/docs/r/eip.html.markdown"
 )
+DOC_VPN_CONNECTION = _TF + "website/docs/r/vpn_connection.html.markdown"
+DOC_TRANSIT_GATEWAY_VPC_ATTACHMENT = _TF + "website/docs/r/ec2_transit_gateway_vpc_attachment.html.markdown"
 
 
 @dataclass(frozen=True)
@@ -123,8 +127,8 @@ class ModelSpec:
         ]
 
 
-def _doc(source: str, claim: str) -> dict[str, str]:
-    return {"source": source, "checked_at": CHECKED_AT, "claim": claim}
+def _doc(source: str, claim: str, checked_at: str = CHECKED_AT) -> dict[str, str]:
+    return {"source": source, "checked_at": checked_at, "claim": claim}
 
 
 MODELS: dict[str, ModelSpec] = {
@@ -197,6 +201,94 @@ MODELS: dict[str, ModelSpec] = {
         limitations=(
             "Public IPv4 free-tier eligibility depends on the account and is not applied.",
         ),
+    ),
+    "aws_vpn_connection": ModelSpec(
+        resource_type="aws_vpn_connection",
+        components=(
+            Component("standard_ipsec_connection_hours", "priced", "730 hours per month"),
+            Component("high_bandwidth_and_concentrator_connections", "unmodeled-configuration", "different rates; unknown"),
+            Component("transit_gateway_attachment", "external", "separately billed; not estimated here"),
+            Component("data_transfer_and_acceleration", "external", "usage and Global Accelerator charges"),
+            Component("tunnel_public_ipv4_addresses", "external", "charged separately"),
+            Component("tunnel_logs_and_secrets", "external", "CloudWatch and Secrets Manager charges"),
+        ),
+        priced_attributes=frozenset({"type"}),
+        guard_attributes=frozenset(guard_attributes("aws_vpn_connection")),
+        neutral_attributes=frozenset({
+            "arn", "core_network_arn", "core_network_attachment_arn", "customer_gateway_configuration",
+            "customer_gateway_id",
+            "enable_acceleration", "id", "local_ipv4_network_cidr", "local_ipv6_network_cidr",
+            "outside_ip_address_type", "preshared_key_arn", "preshared_key_storage", "region",
+            "remote_ipv4_network_cidr", "remote_ipv6_network_cidr", "routes", "static_routes_only",
+            "tags", "tags_all", "transit_gateway_attachment_id", "transit_gateway_id",
+            "transport_transit_gateway_attachment_id", "tunnel1_address", "tunnel1_bgp_asn",
+            "tunnel1_bgp_holdtime", "tunnel1_cgw_inside_address", "tunnel1_dpd_timeout_action",
+            "tunnel1_dpd_timeout_seconds", "tunnel1_enable_tunnel_lifecycle_control",
+            "tunnel1_ike_versions", "tunnel1_inside_cidr", "tunnel1_inside_ipv6_cidr",
+            "tunnel1_log_options", "tunnel1_phase1_dh_group_numbers",
+            "tunnel1_phase1_encryption_algorithms", "tunnel1_phase1_integrity_algorithms",
+            "tunnel1_phase1_lifetime_seconds", "tunnel1_phase2_dh_group_numbers",
+            "tunnel1_phase2_encryption_algorithms", "tunnel1_phase2_integrity_algorithms",
+            "tunnel1_phase2_lifetime_seconds", "tunnel1_preshared_key",
+            "tunnel1_rekey_fuzz_percentage", "tunnel1_rekey_margin_time_seconds",
+            "tunnel1_replay_window_size", "tunnel1_startup_action", "tunnel1_vgw_inside_address",
+            "tunnel2_address", "tunnel2_bgp_asn", "tunnel2_bgp_holdtime",
+            "tunnel2_cgw_inside_address", "tunnel2_dpd_timeout_action",
+            "tunnel2_dpd_timeout_seconds", "tunnel2_enable_tunnel_lifecycle_control",
+            "tunnel2_ike_versions", "tunnel2_inside_cidr", "tunnel2_inside_ipv6_cidr",
+            "tunnel2_log_options", "tunnel2_phase1_dh_group_numbers",
+            "tunnel2_phase1_encryption_algorithms", "tunnel2_phase1_integrity_algorithms",
+            "tunnel2_phase1_lifetime_seconds", "tunnel2_phase2_dh_group_numbers",
+            "tunnel2_phase2_encryption_algorithms", "tunnel2_phase2_integrity_algorithms",
+            "tunnel2_phase2_lifetime_seconds", "tunnel2_preshared_key",
+            "tunnel2_rekey_fuzz_percentage", "tunnel2_rekey_margin_time_seconds",
+            "tunnel2_replay_window_size", "tunnel2_startup_action", "tunnel2_vgw_inside_address",
+            "tunnel_inside_ip_version", "vgw_telemetry", "vpn_gateway_id",
+        }),
+        evidence_components=("vpn_connection_hours",),
+        documents=(
+            _doc(PRICING_VPN, "Standard Site-to-Site VPN connections are billed per connection-hour; "
+                 "high-bandwidth and concentrator connections have different rates, and transfer, acceleration "
+                 "and public IPv4 charges are separate.", checked_at="2026-12-03"),
+            _doc(DOC_VPN_CONNECTION, "The Terraform resource requires a connection type; a configured VPN "
+                 "concentrator selects a distinct pricing model.", checked_at="2026-12-03"),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_fixed_fee_unmodeled_variants_stay_unknown",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=(
+            "Only type ipsec.1 is priced. Transit Gateway attachment, data transfer, acceleration, tunnel IPv4, "
+            "logs, Secrets Manager storage, high-bandwidth and concentrator charges are excluded or unknown.",
+        ),
+    ),
+    "aws_ec2_transit_gateway_vpc_attachment": ModelSpec(
+        resource_type="aws_ec2_transit_gateway_vpc_attachment",
+        components=(
+            Component("transit_gateway_vpc_attachment_hours", "priced", "730 hours per month"),
+            Component("data_processing_and_transfer", "external", "billed separately; usage is unknown"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "appliance_mode_support", "arn", "dns_support", "id", "ipv6_support", "region",
+            "security_group_referencing_support", "subnet_ids", "tags", "tags_all",
+            "transit_gateway_default_route_table_association", "transit_gateway_default_route_table_propagation",
+            "transit_gateway_id", "vpc_id", "vpc_owner_id",
+        }),
+        evidence_components=("transit_gateway_vpc_attachment_hours",),
+        documents=(
+            _doc(PRICING_TRANSIT_GATEWAY, "Transit Gateway VPC attachments incur an hourly attachment charge; "
+                 "data processing and data transfer are separate.", checked_at="2026-12-03"),
+            _doc(DOC_TRANSIT_GATEWAY_VPC_ATTACHMENT, "The Terraform resource creates one Transit Gateway VPC "
+                 "attachment; subnet count does not multiply the attachment-hour component.", checked_at="2026-12-03"),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Only the VPC attachment hourly component is priced; data processing and transfer are excluded.",),
     ),
     "aws_ebs_volume": ModelSpec(
         resource_type="aws_ebs_volume",
@@ -757,6 +849,10 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
             "cloudwatch_alarm_high_resolution", region,
         ),
         "vpc_interface_endpoint_hours": lambda: pricing.fixed_fee_quote("vpc_interface_endpoint", region),
+        "vpn_connection_hours": lambda: pricing.fixed_fee_quote("vpn_connection", region),
+        "transit_gateway_vpc_attachment_hours": lambda: pricing.fixed_fee_quote(
+            "transit_gateway_vpc_attachment", region,
+        ),
     }
     return quotes[name]()
 
