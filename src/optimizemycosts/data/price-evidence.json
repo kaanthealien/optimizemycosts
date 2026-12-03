@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-01T23:31:58Z",
+  "generated_at": "2026-12-03T12:19:21Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -204,11 +204,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201210018",
+        "offer_version": "20261202142257",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-01T21:00:18Z"
+        "publication_date": "2026-12-02T14:22:57Z"
       },
       {
         "components": {},
@@ -532,11 +532,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201210018",
+        "offer_version": "20261202142257",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-01T21:00:18Z"
+        "publication_date": "2026-12-02T14:22:57Z"
       },
       {
         "components": {},
@@ -860,11 +860,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201210018",
+        "offer_version": "20261202142257",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-01T21:00:18Z"
+        "publication_date": "2026-12-02T14:22:57Z"
       },
       {
         "components": {},
@@ -1190,11 +1190,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201210018",
+        "offer_version": "20261202142257",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-01T21:00:18Z"
+        "publication_date": "2026-12-02T14:22:57Z"
       },
       {
         "components": {},
@@ -1522,11 +1522,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201210018",
+        "offer_version": "20261202142257",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-01T21:00:18Z"
+        "publication_date": "2026-12-02T14:22:57Z"
       },
       {
         "components": {},
@@ -1854,11 +1854,11 @@
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261201210018",
+        "offer_version": "20261202142257",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-01T21:00:18Z"
+        "publication_date": "2026-12-02T14:22:57Z"
       },
       {
         "components": {},
@@ -2083,6 +2083,50 @@
     }
   },
   "table_selectors": {
+    "aurora_io_optimized_instance": {
+      "abbreviate_xlarge": true,
+      "attributes": {
+        "deploymentOption": "Single-AZ",
+        "licenseModel": "No license required",
+        "locationType": "AWS Region"
+      },
+      "engines": [
+        "Aurora MySQL",
+        "Aurora PostgreSQL"
+      ],
+      "family": "Database Instance",
+      "key": [
+        "instanceType",
+        "databaseEngine"
+      ],
+      "offer": "AmazonRDS",
+      "unit": "Hrs",
+      "usage": {
+        "Single-AZ": "InstanceUsageIOOptimized"
+      }
+    },
+    "aurora_standard_instance": {
+      "abbreviate_xlarge": true,
+      "attributes": {
+        "deploymentOption": "Single-AZ",
+        "licenseModel": "No license required",
+        "locationType": "AWS Region"
+      },
+      "engines": [
+        "Aurora MySQL",
+        "Aurora PostgreSQL"
+      ],
+      "family": "Database Instance",
+      "key": [
+        "instanceType",
+        "databaseEngine"
+      ],
+      "offer": "AmazonRDS",
+      "unit": "Hrs",
+      "usage": {
+        "Single-AZ": "InstanceUsage"
+      }
+    },
     "ec2_linux_shared": {
       "attributes": {
         "capacitystatus": "Used",
@@ -2184,6 +2228,16 @@
   },
   "tables": {
     "ap-northeast-1": {
+      "aurora_io_optimized_instance": {
+        "ambiguous_keys": 0,
+        "count": 141,
+        "digest": "3425db35b5951039f87534ae7d8994c9dd72f19b206ff99a10811938cb96e52a"
+      },
+      "aurora_standard_instance": {
+        "ambiguous_keys": 0,
+        "count": 160,
+        "digest": "f9154f6ffdbd521e347ce93fee1d79876b941271599df8049c687ad2040b375a"
+      },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
         "count": 1116,
@@ -2211,6 +2265,16 @@
       }
     },
     "ap-southeast-1": {
+      "aurora_io_optimized_instance": {
+        "ambiguous_keys": 0,
+        "count": 115,
+        "digest": "8c99f2263b66856027e6060ea44edf5cbf674647fa76a323f8fa6473e816f4b8"
+      },
+      "aurora_standard_instance": {
+        "ambiguous_keys": 0,
+        "count": 134,
+        "digest": "815c9841622f7bd6260bd1b3cba91d0369d3a9cd1b3d0d51a7c5691a6b67e070"
+      },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
         "count": 863,
@@ -2238,6 +2302,16 @@
       }
     },
     "eu-central-1": {
+      "aurora_io_optimized_instance": {
+        "ambiguous_keys": 0,
+        "count": 159,
+        "digest": "1d7b45a6a179d7606a4e22e4ce26cab3ebc6ffd612b096359d27446a3ccd1e48"
+      },
+      "aurora_standard_instance": {
+        "ambiguous_keys": 0,
+        "count": 178,
+        "digest": "1fc59b875118bcbca98737f97a8a48805e4fa35ab1b28ff6071f16fe36596fdf"
+      },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
         "count": 1093,
@@ -2265,6 +2339,16 @@
       }
     },
     "eu-west-1": {
+      "aurora_io_optimized_instance": {
+        "ambiguous_keys": 0,
+        "count": 155,
+        "digest": "59edd338b5adadca6a9871804e35c7b5aad5d7237f0c329f46f360d77df37417"
+      },
+      "aurora_standard_instance": {
+        "ambiguous_keys": 0,
+        "count": 174,
+        "digest": "c32e615ce1d5c7395711dbb28fcfe9fc5cf1d49da04ca30f47bd78692aa4a411"
+      },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
         "count": 1137,
@@ -2292,6 +2376,16 @@
       }
     },
     "us-east-1": {
+      "aurora_io_optimized_instance": {
+        "ambiguous_keys": 0,
+        "count": 173,
+        "digest": "be04996d7c1e5bd39f89582ac0ef29c5ea930921e56a5fe4c2e3e0fbd870291d"
+      },
+      "aurora_standard_instance": {
+        "ambiguous_keys": 0,
+        "count": 192,
+        "digest": "5ca8318b70c121394b11e3e57d361565c6589466e5651f069d581cbdd9111031"
+      },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
         "count": 1287,
@@ -2319,6 +2413,16 @@
       }
     },
     "us-west-2": {
+      "aurora_io_optimized_instance": {
+        "ambiguous_keys": 0,
+        "count": 173,
+        "digest": "db81ab3f985bf11d828ddf23f6eb545be4dfc91947c407ed0ca933f83d9f2f26"
+      },
+      "aurora_standard_instance": {
+        "ambiguous_keys": 0,
+        "count": 192,
+        "digest": "704ccc40de68f9d4f2ba82f79141aea7d76378d6de4238bc257548e9fa5835be"
+      },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
         "count": 1292,

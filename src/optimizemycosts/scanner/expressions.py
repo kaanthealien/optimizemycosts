@@ -353,6 +353,14 @@ def _call(name: str, arguments: list[Node], lookup, scope) -> Any:
         if any(isinstance(item, (dict, list)) or (isinstance(item, str) and "${" in item) for item in items):
             raise Unresolved
         return list(dict.fromkeys(items))
+    elif name == "coalesce" and values:
+        # The first argument that is neither null nor an empty string; an unresolved argument stays unresolved
+        # (above) because it could be the one that is returned. No such argument is a Terraform error.
+        for value in values:
+            known = _known(value)
+            if known is not None and known != "":
+                return value
+        raise _EvaluationError
     elif name == "tostring" and len(values) == 1:
         value = _known(values[0])
         if isinstance(value, str):

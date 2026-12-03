@@ -17,7 +17,8 @@ from optimizemycosts.pricing.declarative import (
 )
 from optimizemycosts.pricing.service_availability import ATHENA_PYSPARK_V3_REGIONS, ATHENA_SPARK_DOC
 from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS, MODELS
-from optimizemycosts.pricing.price_guards import guard_violation
+from optimizemycosts.pricing.aurora import CLUSTER_REFERENCE, cluster_storage_tier
+from optimizemycosts.pricing.price_guards import guard_attributes, guard_violation
 from optimizemycosts.pricing.provider_defaults import apply_defaults
 from optimizemycosts.pricing.usage_based import usage_reason
 from optimizemycosts.recommendations import Context, recommend, recommend_project, summarize_recommendations
@@ -138,7 +139,7 @@ def _usage_region_comparisons(
     return comparisons
 
 
-def _static_resources(document: dict):
+def _static_resources(document: dict, variables: dict | None = None, locals_: dict | None = None):
     for resource_type, name, attributes in _iter_resources(document):
         if "for_each" not in attributes:
             yield resource_type, name, attributes
@@ -148,7 +149,7 @@ def _static_resources(document: dict):
             yield resource_type, name, attributes
             continue
         for suffix, context in instances:
-            resolved = _resolve(attributes, {}, {}, context)
+            resolved = _resolve(attributes, variables or {}, locals_ or {}, context)
             resolved.pop("for_each")
             yield resource_type, name + suffix, resolved
 
@@ -159,6 +160,7 @@ STATIC_MODELS = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster", "aws_opensearch_domain",
     "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+    "aws_rds_cluster_instance",
 })
 
 
@@ -236,6 +238,10 @@ _STATIC_SCOPE = {
     "aws_vpc_endpoint": (
         "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
     ),
+    "aws_rds_cluster_instance": (
+        "Aurora provisioned instance hours only, at the rate of the cluster's storage type; storage, I/O, backups "
+        "and other charges are excluded."
+    ),
 }
 
 
@@ -259,8 +265,45 @@ def _dynamic_labels(blocks: object) -> set[str] | None:
     return labels
 
 
+_AURORA_CLUSTER_ARGUMENTS = ("engine", "storage_type", *guard_attributes("aws_rds_cluster"))
+_ENGINE_REFERENCE = re.compile(r"(?:\$\{)?aws_rds_cluster\.([A-Za-z0-9_-]+)(?:\[\d+\])?\.engine\}?")
+
+
+def _static_aurora_tier(values: dict, siblings: dict, prefix: str) -> tuple[dict | None, str | None]:
+    """The Aurora instance values with the storage tier of its cluster, or the reason there are none."""
+    reference = values.get("cluster_identifier")
+    match = CLUSTER_REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
+    cluster = siblings.get((prefix, "aws_rds_cluster", match.group("name"))) if match else None
+    if cluster is None:
+        return None, "The cluster must be an aws_rds_cluster of the same module so its storage type can be read."
+    count = _scalar(cluster.get("count", 1))
+    if type(count) is not int or count < 1:
+        return None, "The cluster count cannot be resolved to at least one cluster."
+    if "dynamic" in cluster:
+        labels = _dynamic_labels(cluster["dynamic"])
+        if labels is None or labels & set(_AURORA_CLUSTER_ARGUMENTS):
+            return None, "Dynamic blocks on the cluster can change its storage type or mode."
+    cluster_values = {name: _scalar(cluster[name]) for name in _AURORA_CLUSTER_ARGUMENTS if name in cluster}
+    # An argument set to null is the same as an omitted one, so a default may still apply to it.
+    configured = frozenset(name for name, value in cluster.items() if _scalar(value) is not None)
+    cluster_values = apply_defaults("aws_rds_cluster", cluster_values, configured)
+    tier, reason = cluster_storage_tier(cluster_values)
+    if tier is None:
+        return None, reason
+    engine = values.get("engine")
+    reference_engine = _ENGINE_REFERENCE.fullmatch(engine) if isinstance(engine, str) else None
+    if reference_engine is not None:
+        if reference_engine.group(1) != match.group("name"):
+            return None, "The instance engine must come from its own cluster."
+        engine = cluster_values["engine"]
+    if engine != cluster_values["engine"]:
+        return None, "The instance engine differs from its cluster's engine."
+    return {"instance_class": values.get("instance_class"), "engine": engine, "storage_tier": tier}, None
+
+
 def _price_static_model(
     row: dict, resource_type: str, attributes: dict, pricing, region: str, count: int,
+    siblings: dict | None = None, prefix: str = "",
 ) -> None:
     if "dynamic" in attributes:
         labels = _dynamic_labels(attributes["dynamic"])
@@ -284,6 +327,15 @@ def _price_static_model(
             return
         if operating_system_assumption(pricing) is None:
             row["reason"] = "The operating system is not assumed (--assume-os none), so the EC2 price is unknown."
+            return
+    elif resource_type == "aws_rds_cluster_instance":
+        instance_class = values.get("instance_class")
+        if not isinstance(instance_class, str) or instance_class == "db.serverless":
+            row["reason"] = "Serverless v2 capacity is billed per ACU-hour and a literal instance class is required."
+            return
+        values, reason = _static_aurora_tier(values, siblings or {}, prefix)
+        if values is None:
+            row["reason"] = reason
             return
     elif resource_type == "aws_elasticache_replication_group":
         nodes, _ = _elasticache_node_count(values)
@@ -433,17 +485,17 @@ def estimate_root_module(
     used_usage: set[str] = set()
     seen_addresses: set[str] = set()
     documents = [
-        (path, document, module.prefix, module.providers)
+        (path, document, module.prefix, module.providers, module.variables, module.locals)
         for module in modules for path, document in module.documents
     ]
     # Resources of the same module by (module prefix, type, name), so a service can read its task definition.
     siblings: dict[tuple[str, str, str], dict] = {
         (prefix, rtype, rname): rattrs
-        for _path, doc, prefix, _providers in documents
-        for rtype, rname, rattrs in _static_resources(doc)
+        for _path, doc, prefix, _providers, _variables, _locals in documents
+        for rtype, rname, rattrs in _static_resources(doc, _variables, _locals)
     }
-    for path, document, prefix, providers in documents:
-        for resource_type, name, attributes in _static_resources(document):
+    for path, document, prefix, providers, variables, locals_ in documents:
+        for resource_type, name, attributes in _static_resources(document, variables, locals_):
             if not resource_type.startswith("aws_"):
                 continue
             resource_region, region_source, region_error = _resource_region(
@@ -653,7 +705,7 @@ def estimate_root_module(
             elif resource_type == "aws_ecs_service":
                 _price_ecs_service(row, attributes, siblings, prefix, pricing, resource_region, count)
             elif resource_type in STATIC_MODELS:
-                _price_static_model(row, resource_type, attributes, pricing, resource_region, count)
+                _price_static_model(row, resource_type, attributes, pricing, resource_region, count, siblings, prefix)
                 if row["monthly_usd"] is None and resource_type in _USAGE_FIELDS:
                     row["reason"] += (
                         " Usage quantities are unknown; provide supported fields in --usage-file: "

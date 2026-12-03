@@ -18,6 +18,7 @@ USAGE_BASED: dict[str, str] = {
     "aws_s3_bucket_inventory": "the number of objects listed",
     "aws_s3_bucket_analytics_configuration": "the number of objects monitored",
     "aws_s3_bucket_intelligent_tiering_configuration": "the objects monitored and archive tier usage",
+    "aws_rds_cluster": "the Aurora storage consumed, I/O requests, backups and other usage; its instances are priced separately",
     "aws_s3_bucket_accelerate_configuration": "the data transferred with Transfer Acceleration",
 }
 

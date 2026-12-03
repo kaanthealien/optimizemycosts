@@ -8,6 +8,19 @@
 - The tool is now fully static and local: no AWS credentials or API calls
 
 ### Added
+- Verified Aurora model `aws_rds_cluster_instance`: provisioned Aurora MySQL and Aurora PostgreSQL instance
+  hours, priced at the Standard or I/O-Optimized rate of the cluster the instance points to. The cluster
+  is read from the same module (static) or from the configuration reference in the plan, including an
+  unchanged instance whose cluster changes storage type. Serverless v2, Serverless v1, Limitless,
+  legacy `aurora`, unknown storage types and unlinked clusters stay unknown. The bundled catalog now
+  has `aurora_instance` and `aurora_instance_io_optimized` rows and the price evidence has two Aurora
+  reference tables; the model review also covers the attributes of `aws_rds_cluster`
+- The KMS, Secrets Manager, CloudWatch alarm and VPC endpoint models are priced in `scan-plan`; a
+  gateway endpoint is no-direct-charge in plans
+- Module outputs: `module.NAME.OUTPUT` resolves when the call is a single instance and the output is
+  fully literal; any other output stays unresolved. Expression function `coalesce`; expressions that
+  mix `each` with `var` or `local` resolve for `for_each` resources
+- `scripts/verify_price_evidence.py --input-dir` reads already downloaded offer files
 - Recommendation engine (`recommendations.py`) with `price`, `conditional` and `configuration` rules:
   RDS, ElastiCache and OpenSearch Graviton, EC2 current generation, Fargate ARM64, non-production
   Single-AZ RDS and single NAT gateway, S3/DynamoDB gateway endpoints, log retention, Lambda arm64

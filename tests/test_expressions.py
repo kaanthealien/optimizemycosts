@@ -59,3 +59,15 @@ def test_literal_expressions_follow_terraform_semantics(source, expected):
 def test_unsupported_or_unresolved_expressions_are_never_guessed(source):
     with pytest.raises(Unresolved):
         evaluate(source, lookup)
+
+
+def test_coalesce_skips_null_and_empty_strings_and_never_guesses():
+    assert evaluate("coalesce(var.none, \"x\")", lookup) == "x"
+    assert evaluate("coalesce(\"\", var.none, local.n)", lookup) == 5
+    assert evaluate("try(coalesce(var.none, var.none), \"fallback\")", lookup) == "fallback"
+    # An unresolved argument could be the one that is returned.
+    with pytest.raises(Unresolved):
+        evaluate("coalesce(var.none, var.unknown)", lookup)
+    # No non-null argument is a Terraform error, not a value.
+    with pytest.raises(Unresolved):
+        evaluate("coalesce(var.none, \"\")", lookup)

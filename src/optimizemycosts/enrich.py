@@ -12,6 +12,7 @@ from optimizemycosts.pricing.model_validation import EXCLUDED_COMPONENTS
 from optimizemycosts.report.completeness import OPERATING_SYSTEM_EFFECT
 from optimizemycosts.pricing.price_guards import GUARDS, guard_violation
 from optimizemycosts.models import Category, Currency, Finding
+from optimizemycosts.pricing.aurora import aurora_instance_price
 from optimizemycosts.pricing.aws import AWSPricing, CatalogPrice
 from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_node_count
 
@@ -78,6 +79,8 @@ def _monthly_plan_price(
         return None, None, None
     if resource_type in FIXED_FEE_RESOURCES:
         return _fixed_fee_price(pricing, resource_type, values, region)
+    if resource_type == "aws_rds_cluster_instance":
+        return aurora_instance_price(pricing, values, region)
     if resource_type == "aws_instance":
         instance_type = values.get("instance_type")
         if not instance_type:
@@ -536,6 +539,10 @@ def enrich_findings(findings: list[Finding], pricing: AWSPricing) -> bool:
                 if after_values is not None:
                     after_values["cluster_config"] = f.meta["after_opensearch_config"]
                     after_values["node_roles"] = f.meta.get("after_opensearch_roles")
+            elif f.resource_type == "aws_rds_cluster_instance":
+                for side, side_values in (("before", before_values), ("after", after_values)):
+                    if side_values is not None:
+                        side_values["storage_tier"] = f.meta.get(f"{side}_aurora_tier")
             elif f.resource_type in FIXED_FEE_RESOURCES:
                 for side, side_values in (("before", before_values), ("after", after_values)):
                     if side_values is not None:

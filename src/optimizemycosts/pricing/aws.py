@@ -29,6 +29,11 @@ RDS_ENGINE_NAMES = {
     "postgres": "PostgreSQL",
     "mariadb": "MariaDB",
 }
+AURORA_ENGINE_NAMES = {
+    "aurora-mysql": "Aurora MySQL",
+    "aurora-postgresql": "Aurora PostgreSQL",
+}
+AURORA_KINDS = frozenset({"aurora_instance", "aurora_instance_io_optimized"})
 ELASTICACHE_ENGINE_NAMES = {
     "redis": "Redis",
     "memcached": "Memcached",
@@ -165,6 +170,26 @@ class AWSPricing:
                 {"Field": "regionCode", "Value": region},
                 {"Field": "deploymentOption", "Value": deployment},
                 {"Field": "databaseEngine", "Value": database_engine},
+            ],
+            units=("Hrs",),
+        )
+
+    def aurora_instance_hourly_quote(
+        self, instance_class: str, region: Optional[str] = None, *, engine: Optional[str] = None,
+        io_optimized: bool = False,
+    ) -> Optional[CatalogPrice]:
+        """Aurora provisioned instance-hour rate; Standard and I/O-Optimized are separate products."""
+        database_engine = AURORA_ENGINE_NAMES.get(engine) if isinstance(engine, str) else None
+        if database_engine is None:
+            return None
+        return self._catalog_price(
+            "AmazonRDS",
+            [
+                {"Field": "instanceType", "Value": instance_class},
+                {"Field": "regionCode", "Value": region or self.region},
+                {"Field": "databaseEngine", "Value": database_engine},
+                {"Field": "deploymentOption", "Value": "Single-AZ"},
+                {"Field": _KIND_FIELD, "Value": "aurora_instance_io_optimized" if io_optimized else "aurora_instance"},
             ],
             units=("Hrs",),
         )
@@ -738,6 +763,8 @@ class PublicCatalogPricing(AWSPricing):
         if kind_filter is not None:
             fixed = FIXED_FEE_PRODUCTS.get(kind_filter)
             expected_kind = kind_filter if fixed is not None and fixed[0] == service_code else None
+            if kind_filter in AURORA_KINDS and service_code == "AmazonRDS":
+                expected_kind = kind_filter
         if expected_kind is None:
             return None
 
