@@ -35,6 +35,7 @@ DOC_EBS_VOLUME = (
     "website/docs/r/ebs_volume.html.markdown"
 )
 PRICING_ELB = "https://aws.amazon.com/elasticloadbalancing/pricing/"
+PRICING_ROUTE53 = "https://aws.amazon.com/route53/pricing/"
 PRICING_EC2 = "https://aws.amazon.com/ec2/pricing/on-demand/"
 PRICING_RDS = "https://aws.amazon.com/rds/pricing/"
 PRICING_AURORA = "https://aws.amazon.com/rds/aurora/pricing/"
@@ -756,6 +757,51 @@ MODELS: dict[str, ModelSpec] = {
         ),
         limitations=("Metric math, anomaly detection, PromQL and Metrics Insights alarms are unknown.",),
     ),
+    "aws_cloudwatch_composite_alarm": ModelSpec(
+        resource_type="aws_cloudwatch_composite_alarm",
+        components=(
+            Component("composite_alarm_month", "priced", "one composite alarm per month"),
+            Component("child_alarms_and_notifications", "external", "referenced alarms and SNS notifications are billed separately"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "actions_enabled", "actions_suppressor", "alarm_actions", "alarm_description", "alarm_name",
+            "alarm_rule", "insufficient_data_actions", "ok_actions", "tags", "tags_all", "arn", "id", "region",
+        }),
+        evidence_components=("cloudwatch_alarm_composite_month",),
+        documents=(
+            _doc(PRICING_CLOUDWATCH, "Composite alarms are billed per composite alarm per month, prorated by the hour."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Referenced child alarms and notification delivery are billed on their own resources.",),
+    ),
+    "aws_route53_zone": ModelSpec(
+        resource_type="aws_route53_zone",
+        components=(
+            Component("hosted_zone_month", "priced", "base monthly rate for the first 25 hosted zones"),
+            Component("volume_discount_above_25_zones", "external", "account-wide discount above 25 hosted zones is not applied"),
+            Component("dns_queries_and_extra_records", "usage", "DNS queries and records beyond 10,000 per zone are usage-based"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "comment", "delegation_set_id", "enable_accelerated_recovery", "force_destroy", "name",
+            "tags", "tags_all", "vpc", "arn", "id", "name_servers", "primary_name_server", "zone_id",
+        }),
+        evidence_components=("route53_hosted_zone_month",),
+        documents=(
+            _doc(PRICING_ROUTE53, "Hosted zones are billed per hosted zone per month ($0.50 for the first 25 hosted zones; $0.10 for additional zones)."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Account-wide volume discount above 25 hosted zones and DNS query charges are excluded.",),
+    ),
     "aws_vpc_endpoint": ModelSpec(
         resource_type="aws_vpc_endpoint",
         components=(
@@ -847,6 +893,12 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
         "cloudwatch_alarm_standard_month": lambda: pricing.fixed_fee_quote("cloudwatch_alarm_standard", region),
         "cloudwatch_alarm_high_resolution_month": lambda: pricing.fixed_fee_quote(
             "cloudwatch_alarm_high_resolution", region,
+        ),
+        "cloudwatch_alarm_composite_month": lambda: pricing.fixed_fee_quote(
+            "cloudwatch_alarm_composite", region,
+        ),
+        "route53_hosted_zone_month": lambda: pricing.fixed_fee_quote(
+            "route53_hosted_zone", region,
         ),
         "vpc_interface_endpoint_hours": lambda: pricing.fixed_fee_quote("vpc_interface_endpoint", region),
         "vpn_connection_hours": lambda: pricing.fixed_fee_quote("vpn_connection", region),

@@ -48,6 +48,8 @@ ATTRIBUTES_BY_KIND = {
     "secretsmanager_secret": ("regionCode", "usagetype"),
     "cloudwatch_alarm_standard": ("regionCode", "usagetype"),
     "cloudwatch_alarm_high_resolution": ("regionCode", "usagetype"),
+    "cloudwatch_alarm_composite": ("regionCode", "usagetype"),
+    "route53_hosted_zone": ("regionCode", "usagetype"),
     "vpc_interface_endpoint": ("regionCode", "usagetype", "endpointType"),
     "vpn_connection": ("regionCode", "usagetype", "operation"),
     "transit_gateway_vpc_attachment": ("regionCode", "usagetype", "group", "operation"),
@@ -60,10 +62,16 @@ FIXED_FEE_PRODUCTS: dict[str, tuple[str, str | None, str, str]] = {
     "secretsmanager_secret": ("AWSSecretsManager", "Secret", r"AWSSecretsManager-Secrets?", "Secrets"),
     "cloudwatch_alarm_standard": ("AmazonCloudWatch", "Alarm", r"CW:AlarmMonitorUsage", "Alarms"),
     "cloudwatch_alarm_high_resolution": ("AmazonCloudWatch", "Alarm", r"CW:HighResAlarmMonitorUsage", "Alarms"),
+    "cloudwatch_alarm_composite": ("AmazonCloudWatch", "Alarm", r"CW:CompositeAlarmMonitorUsage", "Alarms"),
+    "route53_hosted_zone": ("AmazonRoute53", "DNS Zone", r"HostedZone", "HostedZone"),
     "vpc_interface_endpoint": ("AmazonVPC", "VpcEndpoint", r"VpcEndpoint-Hours", "Hrs"),
     "vpn_connection": ("AmazonVPC", "Cloud Connectivity", r"VPN-Usage-Hours:ipsec\.1", "Hrs"),
     "transit_gateway_vpc_attachment": ("AmazonVPC", None, r"TransitGateway-Hours", "hour"),
 }
+# Global fixed-fee products carry location="Any" and no regionCode in the AWS offer file.
+GLOBAL_FIXED_FEE_KINDS = frozenset({"route53_hosted_zone"})
+# Base-tier endRange overrides where the AWS catalog uses a volume-discount tier (first 25 hosted zones).
+FIXED_FEE_END_RANGES: dict[str, str] = {"route53_hosted_zone": "25"}
 FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
     "vpc_interface_endpoint": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
     "vpn_connection": {"operation": "CreateVpnConnection"},
@@ -105,11 +113,14 @@ def _read_publication_date(index_path: Path) -> str | None:
 
 def _product_kind(product: dict[str, Any], region: str) -> str | None:
     attributes = product.get("attributes", {})
-    if attributes.get("regionCode") != region:
-        return None
     family = product.get("productFamily")
     instance_type = attributes.get("instanceType")
     for kind, (service_code, product_family, usage_pattern, _unit) in FIXED_FEE_PRODUCTS.items():
+        if kind in GLOBAL_FIXED_FEE_KINDS:
+            if attributes.get("location") != "Any":
+                continue
+        elif attributes.get("regionCode") != region:
+            continue
         if (
             family == product_family
             and attributes.get("servicecode") == service_code
@@ -117,6 +128,8 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
             and all(attributes.get(key) == value for key, value in FIXED_FEE_ATTRIBUTES.get(kind, {}).items())
         ):
             return kind
+    if attributes.get("regionCode") != region:
+        return None
     if (
         family == "Amazon OpenSearch Service Instance"
         and attributes.get("servicecode") == "AmazonES"
@@ -291,14 +304,14 @@ def _normalize_region(
         if kind is None:
             continue
         attributes = product.get("attributes", {})
-        selected[sku] = (
-            kind,
-            {
-                key: str(attributes[key])
-                for key in ATTRIBUTES_BY_KIND[kind]
-                if key in attributes
-            },
-        )
+        selected_attrs = {
+            key: str(attributes[key])
+            for key in ATTRIBUTES_BY_KIND[kind]
+            if key in attributes
+        }
+        if kind in GLOBAL_FIXED_FEE_KINDS:
+            selected_attrs["regionCode"] = region
+        selected[sku] = (kind, selected_attrs)
 
     rows: list[dict[str, Any]] = []
     for sku, sku_terms in terms:
@@ -314,8 +327,8 @@ def _normalize_region(
                 allowed_units = {fixed[3]} if fixed is not None else {"Hrs", "GB-Mo"}
                 if normalized_unit not in allowed_units or dimension.get("beginRange", "0") != "0":
                     continue
-                if fixed is not None and dimension.get("endRange") != "Inf":
-                    # A fixed fee is a single flat rate; a tiered dimension is a different product.
+                if fixed is not None and dimension.get("endRange") != FIXED_FEE_END_RANGES.get(kind, "Inf"):
+                    # A fixed fee is a single flat rate (or explicit base tier); other tiers are skipped.
                     continue
                 if kind == "ebs_storage" and (
                     normalized_unit != "GB-Mo" or dimension.get("endRange") != "Inf"

@@ -36,7 +36,8 @@ def test_registry_entries_are_complete_and_their_tests_exist():
     assert set(MODELS) == {
         "aws_nat_gateway", "aws_eip", "aws_ebs_volume", "aws_lb", "aws_instance", "aws_db_instance",
         "aws_elasticache_replication_group", "aws_redshift_cluster", "aws_opensearch_domain",
-        "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+        "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
+        "aws_cloudwatch_composite_alarm", "aws_route53_zone", "aws_vpc_endpoint",
         "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
     }
     for name, spec in MODELS.items():
@@ -70,7 +71,7 @@ def test_price_evidence_covers_every_bundled_region_with_unique_references():
         found = {name: entry for offer in offers for name, entry in offer["components"].items()}
         for name in needed:
             assert found[name]["unique"] and len(found[name]["candidates"]) == 1, (region, name)
-            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+|LoadBalancerUsage|VpcEndpoint-Hours|AWSSecretsManager-Secrets?|CW:(?:HighRes)?AlarmMonitorUsage|VPN-Usage-Hours:ipsec\.1|TransitGateway-Hours)"
+            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+|LoadBalancerUsage|VpcEndpoint-Hours|AWSSecretsManager-Secrets?|CW:(?:HighRes|Composite)?AlarmMonitorUsage|HostedZone|VPN-Usage-Hours:ipsec\.1|TransitGateway-Hours)"
                                 r"|[a-z]{2}(?:-[a-z]+)+-\d-KMS-Keys",
                                 found[name]["candidates"][0]["usage_type"]), (region, name)
 

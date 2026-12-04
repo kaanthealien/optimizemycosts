@@ -2189,6 +2189,8 @@ _FIXED_FEE_PLAN_LABELS = {
     "aws_kms_key": "KMS customer managed key",
     "aws_secretsmanager_secret": "Secrets Manager secret",
     "aws_cloudwatch_metric_alarm": "CloudWatch metric alarm",
+    "aws_cloudwatch_composite_alarm": "CloudWatch composite alarm",
+    "aws_route53_zone": "Route 53 hosted zone",
     "aws_vpc_endpoint": "VPC endpoint",
     "aws_vpn_connection": "Site-to-Site VPN connection",
     "aws_ec2_transit_gateway_vpc_attachment": "Transit Gateway VPC attachment",
@@ -2213,6 +2215,20 @@ _FIXED_FEE_PLAN_SCOPES = {
         (
             "Standard or high-resolution rate chosen from the alarm period.",
             "The account-wide alarm free tier is not applied; metric math and anomaly detection alarms are unknown.",
+        ),
+    ),
+    "aws_cloudwatch_composite_alarm": (
+        "one composite alarm's monthly charge only",
+        (
+            "Prorated hourly for the composite alarm itself.",
+            "Referenced child alarms, SNS notifications, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_route53_zone": (
+        "one hosted zone's base monthly charge only",
+        (
+            "Uses the first-25 hosted zones rate; account-wide volume discounts above 25 zones are not applied.",
+            "DNS queries, health checks, extra records beyond 10,000, taxes, and discounts are excluded.",
         ),
     ),
     "aws_vpc_endpoint": (

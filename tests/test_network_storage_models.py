@@ -60,6 +60,8 @@ class EvidencePricing(PublicCatalogPricing):
             "secretsmanager_secret": ("secretsmanager_secret_month", "Secrets"),
             "cloudwatch_alarm_standard": ("cloudwatch_alarm_standard_month", "Alarms"),
             "cloudwatch_alarm_high_resolution": ("cloudwatch_alarm_high_resolution_month", "Alarms"),
+            "cloudwatch_alarm_composite": ("cloudwatch_alarm_composite_month", "Alarms"),
+            "route53_hosted_zone": ("route53_hosted_zone_month", "HostedZone"),
             "vpc_interface_endpoint": ("vpc_interface_endpoint_hours", "Hrs"),
             "vpn_connection": ("vpn_connection_hours", "Hrs"),
             "transit_gateway_vpc_attachment": ("transit_gateway_vpc_attachment_hours", "hour"),

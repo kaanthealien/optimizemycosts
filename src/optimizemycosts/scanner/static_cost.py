@@ -159,7 +159,8 @@ def _static_resources(document: dict, variables: dict | None = None, locals_: di
 STATIC_MODELS = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster", "aws_opensearch_domain",
     "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
-    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
+    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
+    "aws_cloudwatch_composite_alarm", "aws_route53_zone", "aws_vpc_endpoint",
     "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 
@@ -235,6 +236,8 @@ _STATIC_SCOPE = {
     ),
     "aws_secretsmanager_secret": "Secret storage only; API calls are excluded and the free trial is not applied.",
     "aws_cloudwatch_metric_alarm": "Single-metric alarm charge only; the account-wide free tier is not applied.",
+    "aws_cloudwatch_composite_alarm": "Composite alarm monthly charge only; referenced child alarms and notifications are billed separately.",
+    "aws_route53_zone": "Hosted zone base monthly charge (first 25 hosted zones rate); volume discounts above 25 zones and DNS queries are excluded.",
     "aws_vpc_endpoint": (
         "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
     ),
@@ -365,6 +368,8 @@ def _price_static_model(
         "aws_kms_key": "Keys",
         "aws_secretsmanager_secret": "Secrets",
         "aws_cloudwatch_metric_alarm": "Alarms",
+        "aws_cloudwatch_composite_alarm": "Alarms",
+        "aws_route53_zone": "HostedZone",
         "aws_ec2_transit_gateway_vpc_attachment": "hour",
     }.get(resource_type, "Hrs")
     if price is None or quote is None or quantity is None or quote.unit != expected_unit:
@@ -664,28 +669,33 @@ def estimate_root_module(
                     )
                 resources.append(row)
                 continue
+            dynamic_count = "for_each" in attributes or type(count) is not int or count < 0
             if _free_reason(resource_type, zero_cost_categories, attributes) is not None and count != 0:
                 # A free resource costs nothing for any count and in any region, so an unresolved
                 # count, for_each or region does not make it unknown.
                 _apply_free(row, resource_type, zero_cost_categories, attributes)
-            elif "for_each" in attributes or type(count) is not int or count < 0:
-                row["reason"] = "Resource count or for_each cannot be resolved."
-                row["unknown_category"] = "unresolved"
             elif count == 0:
                 row["status"] = "not-created"
                 row["monthly_usd"] = 0.0
                 row["reason"] = "Literal count is zero."
             elif resource_type in _USAGE_FIELDS and resource_type not in STATIC_MODELS and not (specs and resource_type in specs):
                 # A fixed-fee model (KMS keys, secrets) prices the configured part without usage;
-                # an explicit --usage-file entry above still takes precedence. Usage-based resources
-                # without a usage scenario stay usage-based even when the provider region is unresolved.
+                # an explicit --usage-file entry above still takes precedence. Purely usage-based
+                # resources stay usage-based even when count/for_each or provider region is unresolved.
                 row["reason"] = (
                     "Usage quantities are unknown; provide supported fields in --usage-file: "
                     + ", ".join(sorted(_USAGE_FIELDS[resource_type])) + "."
                 )
+                if dynamic_count:
+                    row["reason"] += " Resource count or for_each cannot be resolved."
                 row["unknown_category"] = "usage-based"
             elif usage_reason(resource_type) is not None and resource_type not in _PRICED_TYPES and not (specs and resource_type in specs):
+                if dynamic_count:
+                    row["reason"] += " Resource count or for_each cannot be resolved."
                 row["unknown_category"] = "usage-based"
+            elif dynamic_count:
+                row["reason"] = "Resource count or for_each cannot be resolved."
+                row["unknown_category"] = "unresolved"
             elif region_error or resource_region is None:
                 row["reason"] = region_error or "Resource region cannot be resolved."
                 row["unknown_category"] = "unresolved"

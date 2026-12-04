@@ -232,9 +232,9 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("aws_eks_access_entry",),
     ),
     (
-        "ECR repository and lifecycle policies have no charge; stored images and transfer are billed.",
+        "ECR repository, registry and lifecycle policies have no charge; stored images and transfer are billed.",
         "https://aws.amazon.com/ecr/pricing/",
-        ("aws_ecr_lifecycle_policy", "aws_ecr_repository_policy"),
+        ("aws_ecr_lifecycle_policy", "aws_ecr_repository_policy", "aws_ecr_registry_policy"),
     ),
     (
         "EFS mount targets, access points and file system policies have no charge; storage and "
@@ -276,9 +276,12 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("aws_ecr_pull_through_cache_rule",),
     ),
     (
-        "CloudFront origin access controls and response headers policies have no charge; distributions, requests and data transfer are billed.",
+        "CloudFront origin access controls, origin access identities and response headers policies have no charge; distributions, requests and data transfer are billed.",
         "https://aws.amazon.com/cloudfront/pricing/",
-        ("aws_cloudfront_origin_access_control", "aws_cloudfront_response_headers_policy"),
+        (
+            "aws_cloudfront_origin_access_control", "aws_cloudfront_origin_access_identity",
+            "aws_cloudfront_response_headers_policy",
+        ),
     ),
     (
         "EventBridge bus permissions have no charge; events are billed on the bus.",
@@ -389,6 +392,77 @@ _FAMILIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "https://aws.amazon.com/aws-cost-management/aws-cost-anomaly-detection/pricing/",
         ("aws_ce_anomaly_monitor", "aws_ce_anomaly_subscription"),
     ),
+    (
+        "AWS Budgets monitoring budgets and Cost Categories have no direct charge; budget actions "
+        "(aws_budgets_budget_action) beyond the free tier are billed separately.",
+        "https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/",
+        ("aws_budgets_budget", "aws_ce_cost_category"),
+    ),
+    (
+        "AWS Backup global opt-in settings have no direct charge; backup storage and restores are billed by usage.",
+        "https://aws.amazon.com/backup/pricing/",
+        ("aws_backup_global_settings",),
+    ),
+    (
+        "AWS Compute Optimizer enrollment status has no direct charge unless enhanced infrastructure metrics are enabled.",
+        "https://aws.amazon.com/compute-optimizer/pricing/",
+        ("aws_computeoptimizer_enrollment_status",),
+    ),
+    (
+        "EC2 Transit Gateways have no hourly charge of their own; attachments and data processing are billed separately.",
+        "https://aws.amazon.com/transit-gateway/pricing/",
+        ("aws_ec2_transit_gateway",),
+    ),
+    (
+        "Route 53 DNSSEC signing configuration has no additional Route 53 charge; the KMS key and KMS requests are billed on KMS.",
+        "https://aws.amazon.com/route53/pricing/",
+        ("aws_route53_key_signing_key", "aws_route53_hosted_zone_dnssec"),
+    ),
+    (
+        "API Gateway REST configuration resources have no direct charge; API requests, data transfer and optional stage caching are billed.",
+        "https://aws.amazon.com/api-gateway/pricing/",
+        (
+            "aws_api_gateway_account", "aws_api_gateway_deployment", "aws_api_gateway_base_path_mapping",
+            "aws_api_gateway_resource", "aws_api_gateway_method", "aws_api_gateway_integration",
+            "aws_api_gateway_method_response", "aws_api_gateway_integration_response",
+            "aws_api_gateway_rest_api_policy", "aws_api_gateway_authorizer",
+            "aws_api_gateway_gateway_response", "aws_api_gateway_model",
+            "aws_api_gateway_request_validator", "aws_api_gateway_method_settings",
+        ),
+    ),
+    (
+        "AWS Glue Schema Registry is offered at no additional charge.",
+        "https://aws.amazon.com/glue/pricing/",
+        ("aws_glue_registry", "aws_glue_schema"),
+    ),
+    (
+        "AWS CodeConnections (CodeStar Connections) have no direct charge; pipeline executions are billed separately.",
+        "https://aws.amazon.com/codepipeline/pricing/",
+        ("aws_codestarconnections_connection", "aws_codeconnections_connection"),
+    ),
+    (
+        "Amazon Cognito app clients, domains and resource servers have no direct charge; monthly active users are billed on the user pool.",
+        "https://aws.amazon.com/cognito/pricing/",
+        ("aws_cognito_user_pool_client", "aws_cognito_user_pool_domain", "aws_cognito_resource_server"),
+    ),
+    (
+        "AWS Config delivery channels, recorder status switches and aggregators have no direct charge; recorded items and rule evaluations are billed.",
+        "https://aws.amazon.com/config/pricing/",
+        (
+            "aws_config_delivery_channel", "aws_config_configuration_recorder_status",
+            "aws_config_configuration_aggregator",
+        ),
+    ),
+    (
+        "Amazon Managed Service for Prometheus alert manager and rule definitions have no direct charge; ingested samples, storage and queries are billed on the workspace.",
+        "https://aws.amazon.com/prometheus/pricing/",
+        ("aws_prometheus_alert_manager_definition", "aws_prometheus_rule_group_namespace"),
+    ),
+    (
+        "Amazon Managed Grafana service account tokens have no separate charge; active users and service accounts are billed on the workspace.",
+        "https://aws.amazon.com/grafana/pricing/",
+        ("aws_grafana_workspace_service_account_token",),
+    ),
 )
 
 FAMILY_NO_DIRECT_CHARGE_RESOURCES: dict[str, tuple[str, str]] = {
@@ -428,5 +502,10 @@ CONDITIONAL_NO_DIRECT_CHARGE: dict[str, tuple[str, str, object]] = {
         "CodeDeploy deployments to EC2, Lambda and ECS have no charge; on-premises instance updates are billed.",
         "https://aws.amazon.com/codedeploy/pricing/",
         lambda attributes: not ({"on_premises_instance_tag_filter", "on_premises_instance_tag_set"} & set(attributes)),
+    ),
+    "aws_api_gateway_stage": (
+        "API Gateway REST stages without caching have no direct charge; API requests and optional cache clusters are billed.",
+        "https://aws.amazon.com/api-gateway/pricing/",
+        lambda attributes: attributes.get("cache_cluster_enabled", False) is False and "cache_cluster_size" not in attributes,
     ),
 }
