@@ -1,0 +1,98 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "expressions": {
+          "region": {"constant_value": "eu-central-1"}
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_vpc.main",
+          "mode": "managed",
+          "type": "aws_vpc",
+          "name": "main",
+          "expressions": {"cidr_block": {"constant_value": "10.0.0.0/16"}}
+        },
+        {
+          "address": "aws_nat_gateway.nat",
+          "mode": "managed",
+          "type": "aws_nat_gateway",
+          "name": "nat",
+          "expressions": {"subnet_id": {"constant_value": "subnet-1"}}
+        },
+        {
+          "address": "aws_vpc_endpoint.ecr",
+          "mode": "managed",
+          "type": "aws_vpc_endpoint",
+          "name": "ecr",
+          "expressions": {
+            "vpc_endpoint_type": {"constant_value": "Interface"},
+            "subnet_ids": {"constant_value": ["subnet-1", "subnet-2"]}
+          }
+        },
+        {
+          "address": "aws_ec2_transit_gateway_vpc_attachment.tgw",
+          "mode": "managed",
+          "type": "aws_ec2_transit_gateway_vpc_attachment",
+          "name": "tgw",
+          "expressions": {"vpc_id": {"constant_value": "vpc-1"}}
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_vpc.main",
+      "mode": "managed",
+      "type": "aws_vpc",
+      "name": "main",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"cidr_block": "10.0.0.0/16"}
+      }
+    },
+    {
+      "address": "aws_nat_gateway.nat",
+      "mode": "managed",
+      "type": "aws_nat_gateway",
+      "name": "nat",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"connectivity_type": "public", "subnet_id": "subnet-1"}
+      }
+    },
+    {
+      "address": "aws_vpc_endpoint.ecr",
+      "mode": "managed",
+      "type": "aws_vpc_endpoint",
+      "name": "ecr",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "vpc_endpoint_type": "Interface",
+          "subnet_ids": ["subnet-1", "subnet-2"]
+        }
+      }
+    },
+    {
+      "address": "aws_ec2_transit_gateway_vpc_attachment.tgw",
+      "mode": "managed",
+      "type": "aws_ec2_transit_gateway_vpc_attachment",
+      "name": "tgw",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"vpc_id": "vpc-1", "subnet_ids": ["subnet-1", "subnet-2"]}
+      }
+    }
+  ]
+}

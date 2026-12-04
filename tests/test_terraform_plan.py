@@ -2170,3 +2170,21 @@ def test_plan_scanner_rejects_non_terraform_json(tmp_path):
         assert "Unsupported Terraform plan JSON format" in str(exc)
     else:
         raise AssertionError("invalid format must be rejected")
+
+
+def test_multi_unit_terragrunt_plan_fixture_regression():
+    fixture_dir = Path(__file__).parent / "fixtures" / "terragrunt_plans"
+    result = CliRunner().invoke(
+        app, ["scan-plan", str(fixture_dir), "--offline", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    completeness = payload["cost_completeness"]
+    # 10 priced resources (NAT, VPC endpoint, TGW attachment, Aurora writer, KMS, Secret,
+    # Metric Alarm, Composite Alarm, Route53 Zone, gp3 EBS with extra IOPS/throughput),
+    # 1 no-direct-charge (aws_vpc.main), 1 usage-based unknown (aws_rds_cluster.aurora).
+    assert completeness["counts"]["priced"] == 10
+    assert completeness["counts"]["no_direct_charge"] == 1
+    assert completeness["unknown_resources"] == ["aws_rds_cluster.aurora"]
+    assert completeness["known_monthly_increase_usd"] > 0
+    assert "prod/db-credentials" not in result.output

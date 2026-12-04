@@ -71,7 +71,7 @@ def test_price_evidence_covers_every_bundled_region_with_unique_references():
         found = {name: entry for offer in offers for name, entry in offer["components"].items()}
         for name in needed:
             assert found[name]["unique"] and len(found[name]["candidates"]) == 1, (region, name)
-            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|PublicIPv4:\w+|LoadBalancerUsage|VpcEndpoint-Hours|AWSSecretsManager-Secrets?|CW:(?:HighRes|Composite)?AlarmMonitorUsage|HostedZone|VPN-Usage-Hours:ipsec\.1|TransitGateway-Hours)"
+            assert re.fullmatch(r"(?:[A-Z0-9]+-)?(?:NatGateway-Hours|EBS:VolumeUsage\.gp[23]|EBS:VolumeP-(?:IOPS|Throughput)\.gp3|PublicIPv4:\w+|LoadBalancerUsage|VpcEndpoint-Hours|AWSSecretsManager-Secrets?|CW:(?:HighRes|Composite)?AlarmMonitorUsage|HostedZone|VPN-Usage-Hours:ipsec\.1|TransitGateway-Hours)"
                                 r"|[a-z]{2}(?:-[a-z]+)+-\d-KMS-Keys",
                                 found[name]["candidates"][0]["usage_type"]), (region, name)
 

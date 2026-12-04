@@ -738,7 +738,8 @@ def test_static_ebs_uses_aws_example_rate_and_rejects_unmodeled_performance(tmp_
         tmp_path, Pricing(region="us-east-1", offline=True),
     )["resources"]}
     assert rows["aws_ebs_volume.example"]["monthly_usd"] == 200
-    assert rows["aws_ebs_volume.extra"]["monthly_usd"] is None
+    assert rows["aws_ebs_volume.extra"]["monthly_usd"] is not None
+    assert rows["aws_ebs_volume.extra"]["monthly_usd"] > 200
 
 
 def test_terragrunt_example_regression_and_generated_directories_are_skipped(tmp_path):
@@ -1464,3 +1465,60 @@ def test_terragrunt_read_config_and_repo_root_stay_within_scanned_root(tmp_path)
         _evaluate_terragrunt_expression('${read_terragrunt_config("../outside.hcl")}', root, root, root)
     with pytest.raises(_Unresolved):
         _evaluate_terragrunt_expression("${get_repo_root()}", root, root, root)
+
+
+def test_nat_gateway_data_processing_and_lb_lcu_usage_scenarios(tmp_path):
+    class UsageCatalog:
+        def prices(self, service, region, *, product_family=None, attributes=None, usage_suffix=None, **_kwargs):
+            rates = {
+                ("AmazonEC2", "NAT Gateway", "NatGateway-Hours"): ("Hrs", "0.045"),
+                ("AmazonEC2", "NAT Gateway", "NatGateway-Bytes"): ("GB", "0.045"),
+                ("AWSELB", "Load Balancer-Application", "LoadBalancerUsage"): ("Hrs", "0.0225"),
+                ("AWSELB", "Load Balancer-Application", "LCUUsage"): ("LCU-Hrs", "0.008"),
+                ("AWSELB", "Load Balancer-Network", "LoadBalancerUsage"): ("Hrs", "0.0225"),
+                ("AWSELB", "Load Balancer-Network", "LCUUsage"): ("LCU-Hrs", "0.006"),
+            }
+            unit, usd = rates[(service, product_family, usage_suffix)]
+            return {
+                "products": [{
+                    "product": {
+                        "sku": f"sku-{usage_suffix}",
+                        "productFamily": product_family,
+                        "attributes": {"regionCode": region, **(attributes or {}), "usagetype": f"EUC1-{usage_suffix}"},
+                    },
+                    "terms": {"OnDemand": {"term": {
+                        "effectiveDate": "2026-11-01T00:00:00Z",
+                        "priceDimensions": {"d": {
+                            "unit": unit, "beginRange": "0", "endRange": "Inf",
+                            "pricePerUnit": {"USD": usd},
+                        }},
+                    }}},
+                }],
+                "next_offset": None, "publication_date": "2026-11-01T00:00:00Z", "warnings": [],
+            }
+
+    (tmp_path / "main.tf").write_text("""
+        provider "aws" { region = "eu-central-1" }
+        resource "aws_nat_gateway" "nat" { subnet_id = "subnet-1" }
+        resource "aws_lb" "alb" { load_balancer_type = "application" }
+        resource "aws_lb" "nlb" { load_balancer_type = "network" }
+    """)
+    usage_file = tmp_path / "usage.json"
+    usage_file.write_text(json.dumps({
+        "aws_nat_gateway.nat": {"monthly_gateway_hours": 730, "monthly_data_processed_gb": 1000},
+        "aws_lb.alb": {"monthly_alb_hours": 730, "monthly_alb_lcu_hours": 500},
+        "aws_lb.nlb": {"monthly_nlb_hours": 730, "monthly_nlb_lcu_hours": 500},
+    }))
+    rows = {r["address"]: r for r in estimate_root_module(
+        tmp_path, FixturePricing(), usage=load_usage(usage_file), usage_catalog=UsageCatalog(),
+    )["resources"]}
+    assert rows["aws_nat_gateway.nat"]["status"] == "scenario"
+    assert rows["aws_nat_gateway.nat"]["monthly_usd"] == 77.85
+    assert rows["aws_lb.alb"]["monthly_usd"] == 20.43
+    assert rows["aws_lb.nlb"]["monthly_usd"] == 19.43
+
+    # Mismatched ALB/NLB usage fields are rejected.
+    bad_usage = tmp_path / "bad_usage.json"
+    bad_usage.write_text(json.dumps({"aws_lb.alb": {"monthly_nlb_lcu_hours": 100}}))
+    with pytest.raises(ValueError, match="NLB usage fields"):
+        estimate_root_module(tmp_path, FixturePricing(), usage=load_usage(bad_usage), usage_catalog=UsageCatalog())

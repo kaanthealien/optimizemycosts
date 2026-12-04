@@ -1,0 +1,100 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "expressions": {
+          "region": {"constant_value": "eu-central-1"}
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_rds_cluster.aurora",
+          "mode": "managed",
+          "type": "aws_rds_cluster",
+          "name": "aurora",
+          "expressions": {
+            "engine": {"constant_value": "aurora-postgresql"},
+            "storage_type": {"constant_value": "aurora-iopt1"}
+          }
+        },
+        {
+          "address": "aws_rds_cluster_instance.writer",
+          "mode": "managed",
+          "type": "aws_rds_cluster_instance",
+          "name": "writer",
+          "expressions": {
+            "cluster_identifier": {"references": ["aws_rds_cluster.aurora"]},
+            "instance_class": {"constant_value": "db.r6g.large"},
+            "engine": {"constant_value": "aurora-postgresql"}
+          }
+        },
+        {
+          "address": "aws_kms_key.db",
+          "mode": "managed",
+          "type": "aws_kms_key",
+          "name": "db",
+          "expressions": {"enable_key_rotation": {"constant_value": true}}
+        },
+        {
+          "address": "aws_secretsmanager_secret.db",
+          "mode": "managed",
+          "type": "aws_secretsmanager_secret",
+          "name": "db",
+          "expressions": {"name": {"constant_value": "prod/db-credentials"}}
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_rds_cluster.aurora",
+      "mode": "managed",
+      "type": "aws_rds_cluster",
+      "name": "aurora",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"engine": "aurora-postgresql", "storage_type": "aurora-iopt1"}
+      }
+    },
+    {
+      "address": "aws_rds_cluster_instance.writer",
+      "mode": "managed",
+      "type": "aws_rds_cluster_instance",
+      "name": "writer",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"instance_class": "db.r6g.large", "engine": "aurora-postgresql"}
+      }
+    },
+    {
+      "address": "aws_kms_key.db",
+      "mode": "managed",
+      "type": "aws_kms_key",
+      "name": "db",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"enable_key_rotation": true}
+      }
+    },
+    {
+      "address": "aws_secretsmanager_secret.db",
+      "mode": "managed",
+      "type": "aws_secretsmanager_secret",
+      "name": "db",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"name": "prod/db-credentials"},
+        "after_sensitive": {"name": true}
+      }
+    }
+  ]
+}

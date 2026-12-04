@@ -491,8 +491,10 @@ def test_static_estimate_prices_rds_and_ebs_only_with_known_inputs(monkeypatch, 
         assert row["status"] == "partial"
         assert row["catalog_pricing"]["quantity"] == quantity
         assert row["monthly_usd"] == round(row["catalog_pricing"]["unit_price"] * quantity, 2)
+    assert rows["aws_ebs_volume.extra_iops"]["status"] == "partial"
+    assert rows["aws_ebs_volume.extra_iops"]["monthly_usd"] > rows["aws_ebs_volume.unknown_performance"]["monthly_usd"]
     for address in ("aws_db_instance.unresolved",
-                    "aws_ebs_volume.extra_iops", "aws_ebs_volume.dynamic_size",
+                    "aws_ebs_volume.dynamic_size",
                     "aws_eks_cluster.outposts"):
         assert rows[address]["status"] == "unknown"
         assert rows[address]["monthly_usd"] is None

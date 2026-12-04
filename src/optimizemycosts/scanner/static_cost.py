@@ -194,9 +194,9 @@ def _static_values(resource_type: str, attributes: dict) -> dict:
     return apply_defaults(resource_type, values, frozenset(attributes))
 
 
-def _fill_priced_row(row: dict, quote, quantity: int, count: int, reason: str) -> None:
+def _fill_priced_row(row: dict, quote, quantity: int, count: int, reason: str, monthly_usd: float | None = None) -> None:
     row["status"] = "partial"
-    row["monthly_usd"] = round(quote.amount * quantity * count, 2)
+    row["monthly_usd"] = round(monthly_usd * count, 2) if monthly_usd is not None else round(quote.amount * quantity * count, 2)
     row["reason"] = reason
     row["catalog_pricing"] = {
         "sku": quote.sku,
@@ -375,7 +375,10 @@ def _price_static_model(
     if price is None or quote is None or quantity is None or quote.unit != expected_unit:
         row["reason"] = "A literal supported configuration and a matching catalog price are required."
         return
-    _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type])
+    override_monthly = price if resource_type == "aws_ebs_volume" and values.get("type") == "gp3" and (
+        values.get("iops", 3000) != 3000 or values.get("throughput", 125) != 125
+    ) else None
+    _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type], monthly_usd=override_monthly)
     # The recommendation rules re-price alternatives from exactly these values.
     row["_values"] = values
     if resource_type == "aws_instance":
@@ -640,6 +643,21 @@ def estimate_root_module(
                         or type(shard_count) is not int or shard_count < 1
                     ):
                         raise ValueError(f"{address}: explicit PROVISIONED stream mode and positive shard_count are required.")
+                elif resource_type == "aws_nat_gateway":
+                    connectivity = _scalar(attributes.get("connectivity_type", "public"))
+                    availability = _scalar(attributes.get("availability_mode", "zonal"))
+                    if connectivity != "public" or availability != "zonal":
+                        raise ValueError(f"{address}: NAT Gateway usage scenarios require public zonal connectivity.")
+                elif resource_type == "aws_lb":
+                    lb_type = _scalar(attributes.get("load_balancer_type", "application"))
+                    if lb_type not in ("application", "network"):
+                        raise ValueError(f"{address}: explicit application or network load_balancer_type is required.")
+                    alb_fields = {"monthly_alb_hours", "monthly_alb_lcu_hours"}
+                    nlb_fields = {"monthly_nlb_hours", "monthly_nlb_lcu_hours"}
+                    if lb_type == "application" and (set(selected_usage) & nlb_fields):
+                        raise ValueError(f"{address}: NLB usage fields require load_balancer_type = \"network\".")
+                    if lb_type == "network" and (set(selected_usage) & alb_fields):
+                        raise ValueError(f"{address}: ALB usage fields require load_balancer_type = \"application\".")
                 try:
                     amount, quote, catalog_warnings = estimate_usage(
                         usage_catalog, resource_region, resource_type, selected_usage, architecture=architecture

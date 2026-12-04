@@ -32,6 +32,8 @@ _USAGE_FIELDS = {
     "aws_kinesis_stream": {"monthly_standard_shard_hours", "monthly_put_payload_units"},
     "aws_secretsmanager_secret": {"secret_months", "monthly_api_calls"},
     "aws_kms_key": {"key_version_months", "monthly_billable_standard_requests"},
+    "aws_nat_gateway": {"monthly_gateway_hours", "monthly_data_processed_gb"},
+    "aws_lb": {"monthly_alb_hours", "monthly_alb_lcu_hours", "monthly_nlb_hours", "monthly_nlb_lcu_hours"},
 }
 _INTEGER_FIELDS = {
     "monthly_requests", "monthly_http_request_units", "monthly_standard_request_units",
@@ -555,6 +557,30 @@ def usage_component_rules(
             "monthly_billable_standard_requests": ("awskms", "API Request",
                 {"group": "awskms-APIRequest-All", "operation": ""},
                 "KMS-Requests", ("Requests",)),
+        }
+    elif resource_type == "aws_nat_gateway":
+        configs = {
+            "monthly_gateway_hours": ("AmazonEC2", "NAT Gateway",
+                {"operation": "NatGateway", "locationType": "AWS Region"},
+                "NatGateway-Hours", ("Hrs",)),
+            "monthly_data_processed_gb": ("AmazonEC2", "NAT Gateway",
+                {"operation": "NatGateway", "locationType": "AWS Region"},
+                "NatGateway-Bytes", ("GB",)),
+        }
+    elif resource_type == "aws_lb":
+        configs = {
+            "monthly_alb_hours": ("AWSELB", "Load Balancer-Application",
+                {"locationType": "AWS Region", "operation": "LoadBalancing:Application"},
+                "LoadBalancerUsage", ("Hrs",)),
+            "monthly_alb_lcu_hours": ("AWSELB", "Load Balancer-Application",
+                {"locationType": "AWS Region", "operation": "LoadBalancing:Application"},
+                "LCUUsage", ("LCU-Hrs",)),
+            "monthly_nlb_hours": ("AWSELB", "Load Balancer-Network",
+                {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
+                "LoadBalancerUsage", ("Hrs",)),
+            "monthly_nlb_lcu_hours": ("AWSELB", "Load Balancer-Network",
+                {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
+                "LCUUsage", ("LCU-Hrs",)),
         }
     else:
         raise ValueError(f"Unsupported usage resource: {resource_type}.")
