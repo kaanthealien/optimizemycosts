@@ -72,7 +72,7 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
     priced = no_direct = not_created = 0
     unknown: list[str] = []
     partial: list[str] = []
-    breakdown = {"usage_based": 0, "unresolved": 0, "unsupported": 0}
+    breakdown = {"usage_based": 0, "remote_modules": 0, "unresolved": 0, "unsupported": 0}
     excluded: dict[str, list[str]] = {}
     applied: list[dict[str, Any]] = []
     for row in resources:
@@ -86,6 +86,8 @@ def static_completeness(resources: Iterable[dict]) -> dict[str, Any]:
             category = row.get("unknown_category")
             if category == "usage-based":
                 breakdown["usage_based"] += 1
+            elif category == "remote-module":
+                breakdown["remote_modules"] += 1
             elif category == "unsupported":
                 breakdown["unsupported"] += 1
             else:

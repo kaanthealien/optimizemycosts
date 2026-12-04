@@ -581,11 +581,8 @@ def estimate(
                     f"\n{comparison['region']}: ${region_amount:.2f}/month "
                     f"({comparison['difference_usd']:+.2f} USD). {comparison['reason']}"
                 )
-        status_label = (
-            "usage-based"
-            if resource["status"] == "unknown" and resource.get("unknown_category") == "usage-based"
-            else resource["status"]
-        )
+        category = resource.get("unknown_category") if resource["status"] == "unknown" else None
+        status_label = category if category in {"usage-based", "remote-module"} else resource["status"]
         table.add_row(
             resource["address"], f"${amount:.2f}" if amount is not None else status_label,
             status_label, reason
@@ -598,6 +595,7 @@ def estimate(
         f"{breakdown[key]} {label}"
         for key, label in (
             ("usage_based", "usage-based"),
+            ("remote_modules", "remote modules"),
             ("unresolved", "unresolved"),
             ("unsupported", "unsupported"),
         )

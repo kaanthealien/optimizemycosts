@@ -176,13 +176,20 @@ class _Parser:
                 return ("literal", _KEYWORDS[value])
             if self.accept("("):
                 arguments = []
+                expand = False
                 if not self.accept(")"):
                     while True:
                         arguments.append(self.expression())
+                        if self.accept("..."):
+                            expand = True
+                            self.expect(")")
+                            break
                         if self.accept(")"):
                             break
                         self.expect(",")
-                return ("call", value, arguments)
+                        if self.accept(")"):
+                            break
+                return ("call", value, arguments, expand)
             return ("name", value)
         if (kind, value) == ("op", "("):
             node = self.expression()
@@ -218,6 +225,8 @@ class _Parser:
                     if self.accept("]"):
                         break
                     self.expect(",")
+                    if self.accept("]"):
+                        break
             return ("list", items)
         if (kind, value) == ("op", "{"):
             if self.accept("}"):
@@ -355,7 +364,7 @@ def _evaluate(node: Node, lookup: Callable[[str], Any], scope: dict[str, Any]) -
     if kind == "binary":
         return _binary(node[1], node[2], node[3], lookup, scope)
     if kind == "call":
-        return _call(node[1], node[2], lookup, scope)
+        return _call(node[1], node[2], node[3], lookup, scope)
     if kind == "for":
         _, key_name, value_name, collection_node, condition = node
         collection = _evaluate(collection_node, lookup, scope)
@@ -475,15 +484,26 @@ def _binary(op: str, left_node: Node, right_node: Node, lookup, scope) -> Any:
     return left / right if op == "/" else left % right
 
 
-def _call(name: str, arguments: list[Node], lookup, scope) -> Any:
+def _call(name: str, arguments: list[Node], expand: bool, lookup, scope) -> Any:
     if name == "try":
+        if expand:
+            raise Unresolved
         for argument in arguments:
             try:
                 return _known(_evaluate(argument, lookup, scope))
             except _EvaluationError:
                 continue
         raise Unresolved
-    values = [_evaluate(argument, lookup, scope) for argument in arguments]
+    if expand:
+        if not arguments:
+            raise Unresolved
+        values = [_evaluate(argument, lookup, scope) for argument in arguments[:-1]]
+        tail = _evaluate(arguments[-1], lookup, scope)
+        if not isinstance(tail, list):
+            raise Unresolved
+        values.extend(tail)
+    else:
+        values = [_evaluate(argument, lookup, scope) for argument in arguments]
     if name == "length" and len(values) == 1:
         value = _known(values[0])
         if isinstance(value, (list, dict, str)):

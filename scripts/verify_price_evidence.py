@@ -75,6 +75,12 @@ SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
     "cloudwatch_alarm_high_resolution_month": (
         "AmazonCloudWatch", "Alarm", rf"^{P}CW:HighResAlarmMonitorUsage$", "Alarms",
     ),
+    "cloudwatch_alarm_composite_month": (
+        "AmazonCloudWatch", "Alarm", rf"^{P}CW:CompositeAlarmMonitorUsage$", "Alarms",
+    ),
+    "route53_hosted_zone_month": (
+        "AmazonRoute53", "DNS Zone", r"^HostedZone$", "HostedZone",
+    ),
     "nlb_hours": ("AWSELB", "Load Balancer-Network", rf"^{P}LoadBalancerUsage$", "Hrs"),
 }
 # Extra attribute equality required next to the usage type; keeps Outposts and other locations out.

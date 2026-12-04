@@ -1140,9 +1140,18 @@ def resolve_static_project(
         return context
 
     def unknown(address: str, reason: str) -> None:
+        category = (
+            "remote-module"
+            if reason.startswith((
+                "Remote module source is not available locally",
+                "Terragrunt source is not available locally",
+            ))
+            else "unresolved"
+        )
         unresolved.append({
             "address": address, "file": "", "region": None, "region_source": None,
             "status": "unknown", "monthly_usd": None, "reason": reason, "catalog_pricing": None,
+            "unknown_category": category,
         })
 
     def visit(directory: Path, prefix: str, supplied: dict, inherited: ProviderRegions,

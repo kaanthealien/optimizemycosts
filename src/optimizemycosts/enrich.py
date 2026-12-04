@@ -18,8 +18,9 @@ from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_
 
 
 FIXED_FEE_RESOURCES = frozenset({
-    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm", "aws_vpc_endpoint",
-    "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
+    "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
+    "aws_cloudwatch_composite_alarm", "aws_route53_zone",
+    "aws_vpc_endpoint", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
 
@@ -47,6 +48,10 @@ def _fixed_fee_price(
             kind = "cloudwatch_alarm_high_resolution"
         else:
             return None, None, None
+    elif resource_type == "aws_cloudwatch_composite_alarm":
+        kind = "cloudwatch_alarm_composite"
+    elif resource_type == "aws_route53_zone":
+        kind = "route53_hosted_zone"
     elif resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         # One network interface per subnet (Availability Zone); the subnet IDs need not be resolved.

@@ -30,8 +30,12 @@ jobs:
       - name: Download AWS public offer files
         run: |
           mkdir -p .catalog-input
+          curl --fail --location --retry 3 \
+            "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json" \
+            --output ".catalog-input/AmazonRoute53.json"
           while IFS= read -r region; do
             mkdir -p ".catalog-input/$region"
+            cp ".catalog-input/AmazonRoute53.json" ".catalog-input/$region/AmazonRoute53.json"
             for service in AmazonEC2 AmazonRDS AmazonElastiCache AmazonECS AmazonVPC AWSELB AmazonEKS AmazonRedshift AmazonES awskms AWSSecretsManager AmazonCloudWatch; do
               curl --fail --location --retry 3 \
                 "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/$service/current/$region/index.json" \

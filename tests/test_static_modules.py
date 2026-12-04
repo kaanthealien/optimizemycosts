@@ -565,6 +565,8 @@ def test_free_resource_families_and_conditional_free_types(tmp_path):
         resource "aws_acm_certificate_validation" "validation" {}
         resource "aws_acm_certificate" "public" { domain_name = "a.example.com" }
         resource "aws_acm_certificate" "private" { certificate_authority_arn = "arn:aws:acm-pca:x" }
+        resource "aws_api_gateway_stage" "uncached" {}
+        resource "aws_api_gateway_stage" "cached" { cache_cluster_enabled = true }
     """)
     rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
     for address in (
@@ -576,9 +578,11 @@ def test_free_resource_families_and_conditional_free_types(tmp_path):
         "aws_cloudwatch_event_connection.connection", "aws_acm_certificate.public",
         "aws_scheduler_schedule_group.group",
         "aws_acm_certificate_validation.validation",
+        "aws_api_gateway_stage.uncached",
     ):
         assert rows[address]["status"] == "no-direct-charge", address
         assert rows[address]["documentation_url"].startswith("https://aws.amazon.com/")
+    assert rows["aws_api_gateway_stage.cached"]["status"] == "unknown"
     for address in (
         "aws_ssm_parameter.advanced", "aws_ssm_parameter.dynamic",
         "aws_codedeploy_deployment_group.onprem", "aws_cloudwatch_log_metric_filter.m",
