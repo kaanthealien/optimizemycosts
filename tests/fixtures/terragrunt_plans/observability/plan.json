@@ -1,0 +1,100 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "configuration": {
+    "provider_config": {
+      "aws": {
+        "name": "aws",
+        "expressions": {
+          "region": {"constant_value": "eu-central-1"}
+        }
+      }
+    },
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_cloudwatch_metric_alarm.cpu",
+          "mode": "managed",
+          "type": "aws_cloudwatch_metric_alarm",
+          "name": "cpu",
+          "expressions": {
+            "metric_name": {"constant_value": "CPUUtilization"},
+            "period": {"constant_value": 300}
+          }
+        },
+        {
+          "address": "aws_cloudwatch_composite_alarm.rollup",
+          "mode": "managed",
+          "type": "aws_cloudwatch_composite_alarm",
+          "name": "rollup",
+          "expressions": {"alarm_name": {"constant_value": "service-health"}}
+        },
+        {
+          "address": "aws_route53_zone.main",
+          "mode": "managed",
+          "type": "aws_route53_zone",
+          "name": "main",
+          "expressions": {"name": {"constant_value": "example.internal"}}
+        },
+        {
+          "address": "aws_ebs_volume.logs",
+          "mode": "managed",
+          "type": "aws_ebs_volume",
+          "name": "logs",
+          "expressions": {
+            "type": {"constant_value": "gp3"},
+            "size": {"constant_value": 100},
+            "iops": {"constant_value": 4000},
+            "throughput": {"constant_value": 250}
+          }
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "aws_cloudwatch_metric_alarm.cpu",
+      "mode": "managed",
+      "type": "aws_cloudwatch_metric_alarm",
+      "name": "cpu",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"metric_name": "CPUUtilization", "period": 300}
+      }
+    },
+    {
+      "address": "aws_cloudwatch_composite_alarm.rollup",
+      "mode": "managed",
+      "type": "aws_cloudwatch_composite_alarm",
+      "name": "rollup",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"alarm_name": "service-health"}
+      }
+    },
+    {
+      "address": "aws_route53_zone.main",
+      "mode": "managed",
+      "type": "aws_route53_zone",
+      "name": "main",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"name": "example.internal"}
+      }
+    },
+    {
+      "address": "aws_ebs_volume.logs",
+      "mode": "managed",
+      "type": "aws_ebs_volume",
+      "name": "logs",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {"type": "gp3", "size": 100, "iops": 4000, "throughput": 250}
+      }
+    }
+  ]
+}

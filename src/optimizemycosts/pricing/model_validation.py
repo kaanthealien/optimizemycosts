@@ -309,7 +309,9 @@ MODELS: dict[str, ModelSpec] = {
             "arn", "create_time", "encrypted", "final_snapshot", "id", "kms_key_id",
             "multi_attach_enabled", "snapshot_id", "tags", "tags_all", "timeouts", "region",
         }),
-        evidence_components=("ebs_gp2_storage", "ebs_gp3_storage"),
+        evidence_components=(
+            "ebs_gp2_storage", "ebs_gp3_storage", "ebs_gp3_extra_iops", "ebs_gp3_extra_throughput",
+        ),
         documents=(
             _doc(PRICING_EBS, "gp2 and gp3 storage is billed by provisioned GB-month; gp2 includes I/O."),
             _doc(PRICING_EBS, "All gp3 volumes include a free baseline of 3,000 IOPS and 125 MB/s; additional "
@@ -885,6 +887,8 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
         "nat_gateway_hours": lambda: pricing.nat_gateway_hourly_quote(region),
         "ebs_gp2_storage": lambda: pricing.ebs_storage_quote("gp2", region),
         "ebs_gp3_storage": lambda: pricing.ebs_storage_quote("gp3", region),
+        "ebs_gp3_extra_iops": lambda: pricing.ebs_gp3_iops_quote(region),
+        "ebs_gp3_extra_throughput": lambda: pricing.ebs_gp3_throughput_quote(region),
         "public_ipv4_in_use": lambda: pricing.public_ipv4_hourly_quote(region),
         "alb_hours": lambda: pricing.load_balancer_hourly_quote("application", region),
         "nlb_hours": lambda: pricing.load_balancer_hourly_quote("network", region),

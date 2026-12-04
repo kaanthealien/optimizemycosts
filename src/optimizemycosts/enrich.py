@@ -236,10 +236,11 @@ def _monthly_plan_price(
             size_gib = int(size)
             iops, throughput = values.get("iops"), values.get("throughput")
             if volume_type == "gp3":
-                # Only the included gp3 baseline is priced; extra IOPS or throughput are separate charges.
                 if (
                     isinstance(iops, bool) or isinstance(throughput, bool)
-                    or iops != 3000 or throughput != 125
+                    or not isinstance(iops, (int, float)) or not isinstance(throughput, (int, float))
+                    or iops != int(iops) or throughput != int(throughput)
+                    or iops < 3000 or throughput < 125
                 ):
                     return None, None, None
             iops = int(iops) if volume_type == "gp3" else None

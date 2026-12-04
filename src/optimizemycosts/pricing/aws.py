@@ -302,6 +302,22 @@ class AWSPricing:
             units=("GB-Mo",),
         )
 
+    def ebs_gp3_iops_quote(self, region: Optional[str] = None) -> Optional[CatalogPrice]:
+        """Return the catalog rate per extra provisioned IOPS-month above 3,000 for gp3."""
+        return self._catalog_price(
+            "AmazonEC2",
+            [{"Field": "regionCode", "Value": region or self.region}, {"Field": _KIND_FIELD, "Value": "ebs_gp3_iops"}],
+            units=("IOPS-Mo",),
+        )
+
+    def ebs_gp3_throughput_quote(self, region: Optional[str] = None) -> Optional[CatalogPrice]:
+        """Return the catalog rate per extra provisioned GiBps-month above 125 MiB/s for gp3."""
+        return self._catalog_price(
+            "AmazonEC2",
+            [{"Field": "regionCode", "Value": region or self.region}, {"Field": _KIND_FIELD, "Value": "ebs_gp3_throughput"}],
+            units=("GiBps-mo",),
+        )
+
     def ebs_storage_monthly(
         self,
         volume_type: str,
@@ -311,23 +327,35 @@ class AWSPricing:
         iops: Optional[int] = None,
         throughput: Optional[int] = None,
     ) -> Optional[float]:
-        """Estimate gp2/gp3 storage only when gp3 add-on settings are known."""
+        """Estimate gp2/gp3 storage plus any provisioned gp3 IOPS (>3,000) and throughput (>125 MiB/s)."""
         if not isinstance(volume_type, str):
             return None
         if size_gib <= 0:
             return None
         normalized_type = volume_type.lower()
-        if normalized_type == "gp3" and (
-            iops is None
-            or throughput is None
-            or iops != 3000
-            or throughput != 125
-        ):
-            return None
+        if normalized_type == "gp3":
+            if (
+                isinstance(iops, bool) or isinstance(throughput, bool)
+                or not isinstance(iops, int) or not isinstance(throughput, int)
+                or iops < 3000 or throughput < 125
+            ):
+                return None
         quote = self.ebs_storage_quote(normalized_type, region)
         if quote is None or quote.currency != "USD":
             return None
-        return round(quote.amount * size_gib, 2)
+        total = quote.amount * size_gib
+        if normalized_type == "gp3":
+            if iops > 3000:
+                iops_quote = self.ebs_gp3_iops_quote(region)
+                if iops_quote is None or iops_quote.currency != "USD":
+                    return None
+                total += iops_quote.amount * (iops - 3000)
+            if throughput > 125:
+                tp_quote = self.ebs_gp3_throughput_quote(region)
+                if tp_quote is None or tp_quote.currency != "USD":
+                    return None
+                total += tp_quote.amount * ((throughput - 125) / 1024)
+        return round(total, 2)
 
     def nat_gateway_hourly_quote(
         self, region: Optional[str] = None

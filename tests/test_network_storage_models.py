@@ -345,11 +345,17 @@ def test_ebs_gp3_baseline_default_and_above_baseline_unknown(tmp_path):
     configured = configuration(("aws_ebs_volume.d", {"iops": {"references": ["var.iops"]}}))
     prices, _ = plan_prices(tmp_path, [change("aws_ebs_volume", "aws_ebs_volume.d", ["create"], None, omitted, **flags)], configured)
     assert prices["aws_ebs_volume.d"][1] is None
-    for extra in ({"iops": 6000, "throughput": 125}, {"iops": 3000, "throughput": 250},
-                  {"iops": 100, "throughput": 125}):
-        prices, _ = plan_prices(tmp_path, [change("aws_ebs_volume", "aws_ebs_volume.e", ["create"], None,
-                                                  ebs(type="gp3", **extra))])
-        assert prices["aws_ebs_volume.e"][1] is None, extra
+    prices, _ = plan_prices(tmp_path, [change("aws_ebs_volume", "aws_ebs_volume.e", ["create"], None,
+                                              ebs(type="gp3", iops=6000, throughput=125))])
+    expected_iops = round(monthly(REGION, "ebs_gp3_storage", 100) + float(rate(REGION, "ebs_gp3_extra_iops")["usd"]) * 3000, 2)
+    assert prices["aws_ebs_volume.e"][1] == expected_iops
+    prices, _ = plan_prices(tmp_path, [change("aws_ebs_volume", "aws_ebs_volume.t", ["create"], None,
+                                              ebs(type="gp3", iops=3000, throughput=250))])
+    expected_tp = round(monthly(REGION, "ebs_gp3_storage", 100) + float(rate(REGION, "ebs_gp3_extra_throughput")["usd"]) * (125 / 1024), 2)
+    assert prices["aws_ebs_volume.t"][1] == expected_tp
+    prices, _ = plan_prices(tmp_path, [change("aws_ebs_volume", "aws_ebs_volume.bad", ["create"], None,
+                                              ebs(type="gp3", iops=100, throughput=125))])
+    assert prices["aws_ebs_volume.bad"][1] is None
 
 
 @pytest.mark.parametrize("overrides, flags", [
@@ -433,6 +439,12 @@ resource "aws_ebs_volume" "local_zone" {
     assert rows["aws_ebs_volume.gp3_baseline"]["catalog_pricing"]["sku"] == (
         rate("ap-northeast-1", "ebs_gp3_storage")["sku"]
     )
-    for name in ("extra", "outpost", "init_rate", "io", "dynamic", "local_zone"):
+    expected_extra = round(
+        monthly("ap-northeast-1", "ebs_gp3_storage", 50)
+        + float(rate("ap-northeast-1", "ebs_gp3_extra_iops")["usd"]) * 1000,
+        2,
+    )
+    assert rows["aws_ebs_volume.extra"]["monthly_usd"] == expected_extra
+    for name in ("outpost", "init_rate", "io", "dynamic", "local_zone"):
         assert rows[f"aws_ebs_volume.{name}"]["monthly_usd"] is None, name
         assert rows[f"aws_ebs_volume.{name}"]["status"] == "unknown"
