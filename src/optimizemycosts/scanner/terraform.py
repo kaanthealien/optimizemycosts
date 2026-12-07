@@ -2182,6 +2182,8 @@ _PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "aws_route53_health_check": ("type",),
     "aws_wafv2_web_acl": ("scope",),
     "aws_dynamodb_table": ("billing_mode", "table_class", "read_capacity", "write_capacity"),
+    "aws_elasticache_cluster": ("node_type", "engine", "num_cache_nodes"),
+    "aws_mq_broker": ("host_instance_type", "engine_type", "deployment_mode"),
     "aws_rds_cluster_instance": ("instance_class", "engine"),
 }
 _AURORA_CLUSTER_FIELDS = ("engine", "storage_type", *guard_attributes("aws_rds_cluster"))
@@ -2199,6 +2201,8 @@ _FIXED_FEE_PLAN_LABELS = {
     "aws_route53profiles_profile": "Route 53 Profile",
     "aws_wafv2_web_acl": "WAFv2 Web ACL",
     "aws_dynamodb_table": "DynamoDB table",
+    "aws_elasticache_cluster": "ElastiCache cluster",
+    "aws_mq_broker": "Amazon MQ broker",
     "aws_vpc_endpoint": "VPC endpoint",
     "aws_vpn_connection": "Site-to-Site VPN connection",
     "aws_ec2_transit_gateway_vpc_attachment": "Transit Gateway VPC attachment",
@@ -2274,6 +2278,20 @@ _FIXED_FEE_PLAN_SCOPES = {
             "Storage, backups, streams, GSIs, global table replicas, PAY_PER_REQUEST usage, taxes, and discounts are excluded.",
         ),
     ),
+    "aws_elasticache_cluster": (
+        "standalone ElastiCache On-Demand node-hours only",
+        (
+            "Assumes 730 hours per month per node for Redis, Memcached or Valkey.",
+            "Backups, data transfer, replication group clusters, Outposts, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_mq_broker": (
+        "Amazon MQ broker instance hours only",
+        (
+            "Assumes 730 hours per month for ActiveMQ or RabbitMQ Single-AZ or Multi-AZ brokers.",
+            "EFS/EBS storage, data transfer, CRDR replication, taxes, and discounts are excluded.",
+        ),
+    ),
     "aws_vpc_endpoint": (
         "interface endpoint hours per Availability Zone only",
         (
@@ -2315,6 +2333,18 @@ def _fixed_fee_values(resource_type: str, values: dict) -> dict:
             "table_class": values.get("table_class"),
             "read_capacity": values.get("read_capacity"),
             "write_capacity": values.get("write_capacity"),
+        }
+    if resource_type == "aws_elasticache_cluster":
+        return {
+            "node_type": values.get("node_type"),
+            "engine": values.get("engine"),
+            "num_cache_nodes": values.get("num_cache_nodes"),
+        }
+    if resource_type == "aws_mq_broker":
+        return {
+            "host_instance_type": values.get("host_instance_type"),
+            "engine_type": values.get("engine_type"),
+            "deployment_mode": values.get("deployment_mode"),
         }
     if resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")

@@ -44,6 +44,7 @@ ATTRIBUTES_BY_KIND = {
     "eks_standard_cluster": ("regionCode",),
     "redshift_node": ("regionCode", "instanceType", "locationType", "operation"),
     "opensearch_node": ("regionCode", "instanceType", "locationType", "operation"),
+    "mq_broker": ("regionCode", "instanceType", "brokerEngine", "deploymentOption", "locationType", "operation"),
     "kms_key": ("regionCode", "usagetype"),
     "secretsmanager_secret": ("regionCode", "usagetype"),
     "cloudwatch_alarm_standard": ("regionCode", "usagetype"),
@@ -131,6 +132,7 @@ REQUIRED_CATALOG_KINDS = frozenset(
         "eks_standard_cluster",
         "redshift_node",
         "opensearch_node",
+        "mq_broker",
         *FIXED_FEE_PRODUCTS,
     }
 )
@@ -162,6 +164,16 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
             return kind
     if attributes.get("regionCode") != region:
         return None
+    if (
+        family == "Broker Instances"
+        and attributes.get("servicecode") == "AmazonMQ"
+        and attributes.get("locationType") == "AWS Region"
+        and attributes.get("operation") == "CreateBroker:0001"
+        and attributes.get("brokerEngine") in {"ActiveMQ", "RabbitMQ"}
+        and attributes.get("deploymentOption") in {"Single-AZ", "Multi-AZ"}
+        and isinstance(instance_type, str)
+    ):
+        return "mq_broker"
     if (
         family == "Amazon OpenSearch Service Instance"
         and attributes.get("servicecode") == "AmazonES"
@@ -366,7 +378,7 @@ def _normalize_region(
                     normalized_unit != "GB-Mo" or dimension.get("endRange") != "Inf"
                 ):
                     continue
-                if kind in {"redshift_node", "opensearch_node"} and dimension.get("endRange") != "Inf":
+                if kind in {"redshift_node", "opensearch_node", "mq_broker"} and dimension.get("endRange") != "Inf":
                     continue
                 raw_amount = dimension.get("pricePerUnit", {}).get("USD")
                 try:
@@ -496,6 +508,7 @@ def main() -> None:
             "awswaf",
             "awswafGlobal",
             "AmazonDynamoDB",
+            "AmazonMQ",
         )
     }
     missing = [str(path) for path in files.values() if not path.is_file()]
