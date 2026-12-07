@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T16:41:41Z",
+  "generated_at": "2026-12-07T16:53:11Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -556,6 +556,15 @@
           "APN1-"
         ],
         "publication_date": "2026-11-25T15:02:09Z"
+      },
+      {
+        "components": {},
+        "offer": "AmazonMQ",
+        "offer_version": "20260911124456",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-09-11T12:44:56Z"
       }
     ],
     "ap-southeast-1": [
@@ -1110,6 +1119,15 @@
           "APS1-"
         ],
         "publication_date": "2026-11-25T15:02:09Z"
+      },
+      {
+        "components": {},
+        "offer": "AmazonMQ",
+        "offer_version": "20260911124456",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-09-11T12:44:56Z"
       }
     ],
     "eu-central-1": [
@@ -1664,6 +1682,15 @@
           "EUC1-"
         ],
         "publication_date": "2026-11-25T15:02:09Z"
+      },
+      {
+        "components": {},
+        "offer": "AmazonMQ",
+        "offer_version": "20260911124456",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-09-11T12:44:56Z"
       }
     ],
     "eu-west-1": [
@@ -2220,6 +2247,16 @@
           "EU-"
         ],
         "publication_date": "2026-11-25T15:02:09Z"
+      },
+      {
+        "components": {},
+        "offer": "AmazonMQ",
+        "offer_version": "20260911124456",
+        "prefixes": [
+          "EU-",
+          "EUW1-"
+        ],
+        "publication_date": "2026-09-11T12:44:56Z"
       }
     ],
     "us-east-1": [
@@ -2782,6 +2819,16 @@
           ""
         ],
         "publication_date": "2026-11-25T15:02:09Z"
+      },
+      {
+        "components": {},
+        "offer": "AmazonMQ",
+        "offer_version": "20260911124456",
+        "prefixes": [
+          "",
+          "USE1-"
+        ],
+        "publication_date": "2026-09-11T12:44:56Z"
       }
     ],
     "us-west-2": [
@@ -3338,6 +3385,15 @@
           "USW2-"
         ],
         "publication_date": "2026-11-25T15:02:09Z"
+      },
+      {
+        "components": {},
+        "offer": "AmazonMQ",
+        "offer_version": "20260911124456",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-09-11T12:44:56Z"
       }
     ]
   },
@@ -3615,6 +3671,32 @@
         "": "NodeUsage"
       }
     },
+    "mq_broker": {
+      "abbreviate_xlarge": true,
+      "attributes": {
+        "locationType": "AWS Region",
+        "operation": "CreateBroker:0001"
+      },
+      "engines": [
+        "ActiveMQ",
+        "RabbitMQ"
+      ],
+      "family": "Broker Instances",
+      "instance_prefix": "mq.",
+      "key": [
+        "instanceType",
+        "brokerEngine",
+        "deploymentOption"
+      ],
+      "offer": "AmazonMQ",
+      "unit": "Hrs",
+      "usage": {
+        "ActiveMQ:Multi-AZ": "Multi-AZUsage",
+        "ActiveMQ:Single-AZ": "Single-AZUsage",
+        "RabbitMQ:Multi-AZ": "RabbitMQ-3-InstanceUsage",
+        "RabbitMQ:Single-AZ": "RabbitMQ-Single-InstanceUsage"
+      }
+    },
     "opensearch_data_node": {
       "attributes": {
         "locationType": "AWS Region",
@@ -3693,6 +3775,11 @@
         "count": 235,
         "digest": "8d1b6c4423631361f472926a155c95909313cfe6c10b37c2fb0729af73319f57"
       },
+      "mq_broker": {
+        "ambiguous_keys": 0,
+        "count": 39,
+        "digest": "4893475ac26f3b0d7e50606a717602a98bfcb7a656526d9eae2d63f41f5ee7d6"
+      },
       "opensearch_data_node": {
         "ambiguous_keys": 0,
         "count": 231,
@@ -3729,6 +3816,11 @@
         "ambiguous_keys": 0,
         "count": 235,
         "digest": "0f4df5ccc562e41633ede1839ca20bd1a9208175f115a960412bf069115de9d0"
+      },
+      "mq_broker": {
+        "ambiguous_keys": 0,
+        "count": 39,
+        "digest": "ff72c26b671cf6489c081f53da997211b8b2094725283afb5224ce27018c809b"
       },
       "opensearch_data_node": {
         "ambiguous_keys": 0,
@@ -3767,6 +3859,11 @@
         "count": 235,
         "digest": "af0f8f41b6c95a3d8b2e43ee66be4bed092413fd43ece1e03f3582f2a52ead58"
       },
+      "mq_broker": {
+        "ambiguous_keys": 0,
+        "count": 39,
+        "digest": "16d275ab70481fe66eeffe34a721f8e4bd5ccc4a70f6c2104c95b9756f0be352"
+      },
       "opensearch_data_node": {
         "ambiguous_keys": 0,
         "count": 231,
@@ -3803,6 +3900,11 @@
         "ambiguous_keys": 0,
         "count": 256,
         "digest": "78a4a63adf11fea5c5349f535601dddde7b872d337f0a73b5fcbb48daaa79501"
+      },
+      "mq_broker": {
+        "ambiguous_keys": 0,
+        "count": 39,
+        "digest": "2697b0753244090942a6082d77cd9054ef4e1689cbff1755de855ce70aba1cdd"
       },
       "opensearch_data_node": {
         "ambiguous_keys": 0,
@@ -3841,6 +3943,11 @@
         "count": 256,
         "digest": "77b0fe498877049eb15ae25b43b7fb02486c1b1a67f66598bc36cb3e38f3c347"
       },
+      "mq_broker": {
+        "ambiguous_keys": 0,
+        "count": 39,
+        "digest": "b5b8074c67b9294cbe9f8e0ed9516c98822e3c7a553d8b4a9c97fa44835ae7bd"
+      },
       "opensearch_data_node": {
         "ambiguous_keys": 0,
         "count": 237,
@@ -3877,6 +3984,11 @@
         "ambiguous_keys": 0,
         "count": 256,
         "digest": "88ef865d31af6162db1f865fdb3e272b78e64f34be57ba3c074c0551d1dc13c5"
+      },
+      "mq_broker": {
+        "ambiguous_keys": 0,
+        "count": 39,
+        "digest": "1e6f4351627bb8761fe0fdbc0f16795d0192dd120f22b75fa9727d6804638576"
       },
       "opensearch_data_node": {
         "ambiguous_keys": 0,

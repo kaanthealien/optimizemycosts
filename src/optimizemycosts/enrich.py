@@ -21,7 +21,8 @@ FIXED_FEE_RESOURCES = frozenset({
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
     "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
     "aws_route53_zone", "aws_route53_health_check", "aws_route53profiles_profile", "aws_wafv2_web_acl",
-    "aws_dynamodb_table", "aws_vpc_endpoint", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
+    "aws_dynamodb_table", "aws_elasticache_cluster", "aws_mq_broker", "aws_autoscaling_group",
+    "aws_vpc_endpoint", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
 
@@ -86,6 +87,48 @@ def _fixed_fee_price(
         ):
             return None, None, None
         return round((rcu_quote.amount * rcu + wcu_quote.amount * wcu) * 730, 2), wcu_quote, 730 * wcu
+    elif resource_type == "aws_elasticache_cluster":
+        node_type, engine = values.get("node_type"), values.get("engine")
+        nodes = values.get("num_cache_nodes")
+        if (
+            not isinstance(node_type, str) or not isinstance(engine, str)
+            or type(nodes) is not int or nodes < 1
+        ):
+            return None, None, None
+        ec_method = getattr(pricing, "elasticache_on_demand_hourly_quote", None)
+        if not callable(ec_method):
+            return None, None, None
+        ec_quote = ec_method(node_type, engine.lower(), region)
+        if ec_quote is None or ec_quote.currency != "USD":
+            return None, None, None
+        return round(ec_quote.amount * 730 * nodes, 2), ec_quote, 730 * nodes
+    elif resource_type == "aws_mq_broker":
+        host_type, engine = values.get("host_instance_type"), values.get("engine_type")
+        mode = values.get("deployment_mode")
+        if not isinstance(host_type, str) or not isinstance(engine, str) or not isinstance(mode, str):
+            return None, None, None
+        mq_method = getattr(pricing, "mq_broker_hourly_quote", None)
+        if not callable(mq_method):
+            return None, None, None
+        mq_quote = mq_method(host_type, engine, mode, region)
+        if mq_quote is None or mq_quote.currency != "USD":
+            return None, None, None
+        return round(mq_quote.amount * 730, 2), mq_quote, 730
+    elif resource_type == "aws_autoscaling_group":
+        instance_type = values.get("instance_type")
+        capacity = values.get("desired_capacity")
+        if (
+            not isinstance(instance_type, str) or type(capacity) is not int or capacity < 1
+            or getattr(pricing, "assumed_operating_system", "linux") != "linux"
+        ):
+            return None, None, None
+        ec2_method = getattr(pricing, "on_demand_hourly_quote", None)
+        if not callable(ec2_method):
+            return None, None, None
+        ec2_quote = ec2_method(instance_type, region)
+        if ec2_quote is None or ec2_quote.currency != "USD":
+            return None, None, None
+        return round(ec2_quote.amount * 730 * capacity, 2), ec2_quote, 730 * capacity
     elif resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         # One network interface per subnet (Availability Zone); the subnet IDs need not be resolved.

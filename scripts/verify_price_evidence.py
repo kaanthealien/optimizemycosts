@@ -44,7 +44,7 @@ DEFAULT_REGIONS = (
 OFFERS = (
     "AmazonEC2", "AmazonVPC", "AWSELB", "AmazonRDS", "AmazonElastiCache", "AmazonRedshift", "AmazonES",
     "awskms", "AWSSecretsManager", "AmazonCloudWatch", "AmazonCloudWatchGlobal",
-    "AmazonRoute53", "awswaf", "awswafGlobal", "AmazonDynamoDB",
+    "AmazonRoute53", "awswaf", "awswafGlobal", "AmazonDynamoDB", "AmazonMQ",
 )
 P = "{P}"  # region usage-type prefix placeholder
 R = "{R}"  # full region code prefix placeholder ("eu-central-1-")
@@ -183,6 +183,20 @@ TABLES: dict[str, dict] = {
         "attributes": {"locationType": "AWS Region", "operation": "ESDomain"},
         "usage": {"": "ESInstance"}, "key": ("instanceType",), "strip_suffix": ".search",
     },
+    "mq_broker": {
+        "offer": "AmazonMQ", "family": "Broker Instances", "unit": "Hrs",
+        "attributes": {"locationType": "AWS Region", "operation": "CreateBroker:0001"},
+        "engines": ("ActiveMQ", "RabbitMQ"),
+        "usage": {
+            "ActiveMQ:Single-AZ": "Single-AZUsage",
+            "ActiveMQ:Multi-AZ": "Multi-AZUsage",
+            "RabbitMQ:Single-AZ": "RabbitMQ-Single-InstanceUsage",
+            "RabbitMQ:Multi-AZ": "RabbitMQ-3-InstanceUsage",
+        },
+        "key": ("instanceType", "brokerEngine", "deploymentOption"),
+        "abbreviate_xlarge": True,
+        "instance_prefix": "mq.",
+    },
 }
 
 # Families kept while streaming products; everything else is skipped early.
@@ -202,6 +216,7 @@ RELEVANT_FAMILIES = {
     "awswaf": {"Web Application Firewall"},
     "awswafGlobal": {"Web Application Firewall"},
     "AmazonDynamoDB": {"Provisioned IOPS"},
+    "AmazonMQ": {"Broker Instances"},
 }
 _VPC_GROUPS = {"VPCPublicIPv4Address", "VPCIPv4ContiguousBlocks", "AWSTransitGateway"}
 _GP2 = re.compile(r"^(?P<prefix>(?:[A-Z0-9]+-)?)EBS:VolumeUsage\.gp2$")
@@ -226,7 +241,11 @@ def _table_candidate(spec: dict, attributes: dict) -> bool:
     if any(attributes.get(name) != value for name, value in spec["attributes"].items()):
         return False
     engines = spec.get("engines")
-    engine_field = "databaseEngine" if spec["offer"] == "AmazonRDS" else "cacheEngine"
+    engine_field = (
+        "databaseEngine" if spec["offer"] == "AmazonRDS"
+        else "brokerEngine" if spec["offer"] == "AmazonMQ"
+        else "cacheEngine"
+    )
     if engines is not None and attributes.get(engine_field) not in engines:
         return False
     return isinstance(attributes.get("instanceType"), str)
@@ -266,7 +285,7 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
                 _table_candidate(spec, attributes) for spec in table_specs.values()
             ):
                 continue
-            if offer in {"AmazonRDS", "AmazonElastiCache", "AmazonES"} and not any(
+            if offer in {"AmazonRDS", "AmazonElastiCache", "AmazonES", "AmazonMQ"} and not any(
                 _table_candidate(spec, attributes) for spec in table_specs.values()
             ):
                 continue
@@ -284,7 +303,9 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
     # The VPC, CloudWatch and Secrets Manager offers may do the same; adding the alternative only widens
     # the match for those offers.
     effective = prefixes + (
-        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager", "AmazonRoute53", "awswaf"} and prefixes == ("",) else ()
+        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager", "AmazonRoute53", "awswaf", "AmazonMQ"} and prefixes == ("",) else ()
+    ) + (
+        ("EUW1-",) if offer == "AmazonMQ" and prefixes == ("EU-",) else ()
     )
     prefix_regex = "(?:" + "|".join(re.escape(p) for p in effective) + ")"
 
@@ -308,11 +329,15 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
             attrs = p["attributes"]
             if p["family"] != spec["family"] or not _table_candidate(spec, attrs):
                 continue
-            deployment = attrs.get("deploymentOption", "") if offer == "AmazonRDS" else ""
+            if offer == "AmazonMQ":
+                deployment = f"{attrs.get('brokerEngine', '')}:{attrs.get('deploymentOption', '')}"
+            else:
+                deployment = attrs.get("deploymentOption", "") if offer == "AmazonRDS" else ""
             stem = spec["usage"].get(deployment)
             if stem is None or (offer == "AmazonRDS" and deployment not in spec["usage"]):
                 continue
-            if not _usage_regex(spec, stem, attrs["instanceType"], effective).fullmatch(attrs.get("usagetype", "")):
+            instance_name = spec.get("instance_prefix", "") + attrs["instanceType"]
+            if not _usage_regex(spec, stem, instance_name, effective).fullmatch(attrs.get("usagetype", "")):
                 continue
             key = "|".join(str(attrs.get(field, "")) for field in spec["key"])
             selected.setdefault(key, []).append(sku)

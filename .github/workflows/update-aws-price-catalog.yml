@@ -44,7 +44,7 @@ jobs:
             cp ".catalog-input/AmazonRoute53.json" ".catalog-input/$region/AmazonRoute53.json"
             cp ".catalog-input/AmazonCloudWatchGlobal.json" ".catalog-input/$region/AmazonCloudWatchGlobal.json"
             cp ".catalog-input/awswafGlobal.json" ".catalog-input/$region/awswafGlobal.json"
-            for service in AmazonEC2 AmazonRDS AmazonElastiCache AmazonECS AmazonVPC AWSELB AmazonEKS AmazonRedshift AmazonES awskms AWSSecretsManager AmazonCloudWatch awswaf AmazonDynamoDB; do
+            for service in AmazonEC2 AmazonRDS AmazonElastiCache AmazonECS AmazonVPC AWSELB AmazonEKS AmazonRedshift AmazonES awskms AWSSecretsManager AmazonCloudWatch awswaf AmazonDynamoDB AmazonMQ; do
               curl --fail --location --retry 3 \
                 "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/$service/current/$region/index.json" \
                 --output ".catalog-input/$region/$service.json"
