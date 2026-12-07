@@ -51,6 +51,8 @@ USAGE_BASED: dict[str, str] = {
     "aws_ecr_replication_configuration": "cross-region/cross-account data transfer and replicated image storage",
     "aws_vpc_peering_connection": "cross-AZ or cross-region data transfer over the peering connection",
     "aws_bcmdataexports_export": "S3 storage and delivery of exported billing data",
+    "aws_msk_serverless_cluster": "cluster hours, partition hours, storage consumed and data transferred",
+    "aws_wafv2_web_acl_logging_configuration": "the log volume delivered to CloudWatch Logs, S3 or Firehose",
 }
 
 
