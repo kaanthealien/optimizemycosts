@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T16:16:24Z",
+  "generated_at": "2026-12-07T16:41:41Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -438,6 +438,22 @@
             ],
             "expected_unit": "HostedZone",
             "unique": true
+          },
+          "route53_profile_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.75 per hour for up to 100 Profile-VPC associations in Asia Pacific (Tokyo)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "2FHDGJPYG8QCHNMT",
+                "unit": "hours",
+                "usage_type": "APN1-DNS-ProfileBasePackage",
+                "usd": "0.7500000000"
+              }
+            ],
+            "expected_unit": "hours",
+            "unique": true
           }
         },
         "offer": "AmazonRoute53",
@@ -498,6 +514,48 @@
           "APN1-"
         ],
         "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "dynamodb_provisioned_rcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.0001484 per hour for units of read capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "QS5WYUWZHW5DU5CA",
+                "unit": "ReadCapacityUnit-Hrs",
+                "usage_type": "APN1-ReadCapacityUnit-Hrs",
+                "usd": "0.0001484000"
+              }
+            ],
+            "expected_unit": "ReadCapacityUnit-Hrs",
+            "unique": true
+          },
+          "dynamodb_provisioned_wcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.000742 per hour for units of write capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "GVBT7JN4X2B6STN4",
+                "unit": "WriteCapacityUnit-Hrs",
+                "usage_type": "APN1-WriteCapacityUnit-Hrs",
+                "usd": "0.0007420000"
+              }
+            ],
+            "expected_unit": "WriteCapacityUnit-Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonDynamoDB",
+        "offer_version": "20261125150209",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-11-25T15:02:09Z"
       }
     ],
     "ap-southeast-1": [
@@ -934,6 +992,22 @@
             ],
             "expected_unit": "HostedZone",
             "unique": true
+          },
+          "route53_profile_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.75 per hour for up to 100 Profile-VPC associations in Asia Pacific (Singapore)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "4PZXBJKGFY7JCRKC",
+                "unit": "hours",
+                "usage_type": "APS1-DNS-ProfileBasePackage",
+                "usd": "0.7500000000"
+              }
+            ],
+            "expected_unit": "hours",
+            "unique": true
           }
         },
         "offer": "AmazonRoute53",
@@ -994,6 +1068,48 @@
           "APS1-"
         ],
         "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "dynamodb_provisioned_rcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.000148 per hour for units of read capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "28F5UUC3ZUDFGPU8",
+                "unit": "ReadCapacityUnit-Hrs",
+                "usage_type": "APS1-ReadCapacityUnit-Hrs",
+                "usd": "0.0001480000"
+              }
+            ],
+            "expected_unit": "ReadCapacityUnit-Hrs",
+            "unique": true
+          },
+          "dynamodb_provisioned_wcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.00074 per hour for units of write capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "HKAXA28QKWPC5UR9",
+                "unit": "WriteCapacityUnit-Hrs",
+                "usage_type": "APS1-WriteCapacityUnit-Hrs",
+                "usd": "0.0007400000"
+              }
+            ],
+            "expected_unit": "WriteCapacityUnit-Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonDynamoDB",
+        "offer_version": "20261125150209",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-11-25T15:02:09Z"
       }
     ],
     "eu-central-1": [
@@ -1430,6 +1546,22 @@
             ],
             "expected_unit": "HostedZone",
             "unique": true
+          },
+          "route53_profile_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.75 per hour for up to 100 Profile-VPC associations in Europe (Frankfurt)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "FTHSXUQ8AE42Z4KP",
+                "unit": "hours",
+                "usage_type": "EUC1-DNS-ProfileBasePackage",
+                "usd": "0.7500000000"
+              }
+            ],
+            "expected_unit": "hours",
+            "unique": true
           }
         },
         "offer": "AmazonRoute53",
@@ -1490,6 +1622,48 @@
           "EUC1-"
         ],
         "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "dynamodb_provisioned_rcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.0001586 per hour for units of read capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "G2FC6NXKVCPW4SSW",
+                "unit": "ReadCapacityUnit-Hrs",
+                "usage_type": "EUC1-ReadCapacityUnit-Hrs",
+                "usd": "0.0001586000"
+              }
+            ],
+            "expected_unit": "ReadCapacityUnit-Hrs",
+            "unique": true
+          },
+          "dynamodb_provisioned_wcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.000793 per hour for units of write capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "N4S9SSK4DZCKR6BW",
+                "unit": "WriteCapacityUnit-Hrs",
+                "usage_type": "EUC1-WriteCapacityUnit-Hrs",
+                "usd": "0.0007930000"
+              }
+            ],
+            "expected_unit": "WriteCapacityUnit-Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonDynamoDB",
+        "offer_version": "20261125150209",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-11-25T15:02:09Z"
       }
     ],
     "eu-west-1": [
@@ -1928,6 +2102,22 @@
             ],
             "expected_unit": "HostedZone",
             "unique": true
+          },
+          "route53_profile_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.75 per hour for up to 100 Profile-VPC associations in Europe (Ireland)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "WCSJ5CT95MRSSKYG",
+                "unit": "hours",
+                "usage_type": "EU-DNS-ProfileBasePackage",
+                "usd": "0.7500000000"
+              }
+            ],
+            "expected_unit": "hours",
+            "unique": true
           }
         },
         "offer": "AmazonRoute53",
@@ -1988,6 +2178,48 @@
           "EU-"
         ],
         "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "dynamodb_provisioned_rcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.000147 per hour for units of read capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "J7FH9ZNSN6J2RR9Q",
+                "unit": "ReadCapacityUnit-Hrs",
+                "usage_type": "EU-ReadCapacityUnit-Hrs",
+                "usd": "0.0001470000"
+              }
+            ],
+            "expected_unit": "ReadCapacityUnit-Hrs",
+            "unique": true
+          },
+          "dynamodb_provisioned_wcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.000735 per hour for units of write capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "36CGV8QUHJZG65HD",
+                "unit": "WriteCapacityUnit-Hrs",
+                "usage_type": "EU-WriteCapacityUnit-Hrs",
+                "usd": "0.0007350000"
+              }
+            ],
+            "expected_unit": "WriteCapacityUnit-Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonDynamoDB",
+        "offer_version": "20261125150209",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-11-25T15:02:09Z"
       }
     ],
     "us-east-1": [
@@ -2430,12 +2662,29 @@
             ],
             "expected_unit": "HostedZone",
             "unique": true
+          },
+          "route53_profile_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.75 per hour for up to 100 Profile-VPC associations in US East (N. Virginia)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "9DYPVERWUDGFFGQG",
+                "unit": "hours",
+                "usage_type": "USE1-DNS-ProfileBasePackage",
+                "usd": "0.7500000000"
+              }
+            ],
+            "expected_unit": "hours",
+            "unique": true
           }
         },
         "offer": "AmazonRoute53",
         "offer_version": "20261204183658",
         "prefixes": [
-          ""
+          "",
+          "USE1-"
         ],
         "publication_date": "2026-12-04T18:36:58Z"
       },
@@ -2491,6 +2740,48 @@
           ""
         ],
         "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "dynamodb_provisioned_rcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.00013 per hour for units of read capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "4V475Q49DCKGXQZ2",
+                "unit": "ReadCapacityUnit-Hrs",
+                "usage_type": "ReadCapacityUnit-Hrs",
+                "usd": "0.0001300000"
+              }
+            ],
+            "expected_unit": "ReadCapacityUnit-Hrs",
+            "unique": true
+          },
+          "dynamodb_provisioned_wcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.00065 per hour for units of write capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "R6PXMNYCEDGZ2EYN",
+                "unit": "WriteCapacityUnit-Hrs",
+                "usage_type": "WriteCapacityUnit-Hrs",
+                "usd": "0.0006500000"
+              }
+            ],
+            "expected_unit": "WriteCapacityUnit-Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonDynamoDB",
+        "offer_version": "20261125150209",
+        "prefixes": [
+          ""
+        ],
+        "publication_date": "2026-11-25T15:02:09Z"
       }
     ],
     "us-west-2": [
@@ -2929,6 +3220,22 @@
             ],
             "expected_unit": "HostedZone",
             "unique": true
+          },
+          "route53_profile_hours": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$0.75 per hour for up to 100 Profile-VPC associations in US West (Oregon)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DSJMRFJSYGDBU2M5",
+                "unit": "hours",
+                "usage_type": "USW2-DNS-ProfileBasePackage",
+                "usd": "0.7500000000"
+              }
+            ],
+            "expected_unit": "hours",
+            "unique": true
           }
         },
         "offer": "AmazonRoute53",
@@ -2989,6 +3296,48 @@
           "USW2-"
         ],
         "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "dynamodb_provisioned_rcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.00013 per hour for units of read capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "W7QHZRBMSZ94SXJ5",
+                "unit": "ReadCapacityUnit-Hrs",
+                "usage_type": "USW2-ReadCapacityUnit-Hrs",
+                "usd": "0.0001300000"
+              }
+            ],
+            "expected_unit": "ReadCapacityUnit-Hrs",
+            "unique": true
+          },
+          "dynamodb_provisioned_wcu_hours": {
+            "candidates": [
+              {
+                "begin": "18600",
+                "description": "$0.00065 per hour for units of write capacity beyond the free tier",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "YSHGCBPMUVPMDF79",
+                "unit": "WriteCapacityUnit-Hrs",
+                "usage_type": "USW2-WriteCapacityUnit-Hrs",
+                "usd": "0.0006500000"
+              }
+            ],
+            "expected_unit": "WriteCapacityUnit-Hrs",
+            "unique": true
+          }
+        },
+        "offer": "AmazonDynamoDB",
+        "offer_version": "20261125150209",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-11-25T15:02:09Z"
       }
     ]
   },
@@ -3027,6 +3376,26 @@
       "product_family": "Dashboard",
       "unit": "Dashboards",
       "usage_type_regex": "^DashboardsUsageHour-Basic$"
+    },
+    "dynamodb_provisioned_rcu_hours": {
+      "attributes": {
+        "group": "DDB-ReadUnits",
+        "operation": "CommittedThroughput"
+      },
+      "offer": "AmazonDynamoDB",
+      "product_family": "Provisioned IOPS",
+      "unit": "ReadCapacityUnit-Hrs",
+      "usage_type_regex": "^{P}ReadCapacityUnit-Hrs$"
+    },
+    "dynamodb_provisioned_wcu_hours": {
+      "attributes": {
+        "group": "DDB-WriteUnits",
+        "operation": "CommittedThroughput"
+      },
+      "offer": "AmazonDynamoDB",
+      "product_family": "Provisioned IOPS",
+      "unit": "WriteCapacityUnit-Hrs",
+      "usage_type_regex": "^{P}WriteCapacityUnit-Hrs$"
     },
     "ebs_gp2_storage": {
       "offer": "AmazonEC2",
@@ -3097,6 +3466,12 @@
       "product_family": "DNS Zone",
       "unit": "HostedZone",
       "usage_type_regex": "^HostedZone$"
+    },
+    "route53_profile_hours": {
+      "offer": "AmazonRoute53",
+      "product_family": "DNS Query",
+      "unit": "hours",
+      "usage_type_regex": "^{P}DNS-ProfileBasePackage$"
     },
     "secretsmanager_secret_month": {
       "offer": "AWSSecretsManager",

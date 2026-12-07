@@ -2181,6 +2181,7 @@ _PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "aws_vpn_connection": ("type",),
     "aws_route53_health_check": ("type",),
     "aws_wafv2_web_acl": ("scope",),
+    "aws_dynamodb_table": ("billing_mode", "table_class", "read_capacity", "write_capacity"),
     "aws_rds_cluster_instance": ("instance_class", "engine"),
 }
 _AURORA_CLUSTER_FIELDS = ("engine", "storage_type", *guard_attributes("aws_rds_cluster"))
@@ -2195,7 +2196,9 @@ _FIXED_FEE_PLAN_LABELS = {
     "aws_cloudwatch_dashboard": "CloudWatch dashboard",
     "aws_route53_zone": "Route 53 hosted zone",
     "aws_route53_health_check": "Route 53 health check",
+    "aws_route53profiles_profile": "Route 53 Profile",
     "aws_wafv2_web_acl": "WAFv2 Web ACL",
+    "aws_dynamodb_table": "DynamoDB table",
     "aws_vpc_endpoint": "VPC endpoint",
     "aws_vpn_connection": "Site-to-Site VPN connection",
     "aws_ec2_transit_gateway_vpc_attachment": "Transit Gateway VPC attachment",
@@ -2250,11 +2253,25 @@ _FIXED_FEE_PLAN_SCOPES = {
             "HTTP/HTTPS/TCP endpoint health checks stay unknown; taxes and discounts are excluded.",
         ),
     ),
+    "aws_route53profiles_profile": (
+        "Route 53 Profile base package hours only",
+        (
+            "Assumes 730 hours per month (includes up to 100 VPC associations).",
+            "Additional VPC associations beyond 100, taxes, and discounts are excluded.",
+        ),
+    ),
     "aws_wafv2_web_acl": (
         "one WAFv2 Web ACL's base monthly charge only",
         (
             "Prorated hourly for the Web ACL itself (REGIONAL or CLOUDFRONT scope).",
             "Rules, managed rule groups, requests, CAPTCHA/challenge, Shield Advanced waivers, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_dynamodb_table": (
+        "provisioned STANDARD RCU/WCU hours only",
+        (
+            "Assumes 730 hours per month for table read_capacity and write_capacity; the 25 RCU/WCU free tier is not applied.",
+            "Storage, backups, streams, GSIs, global table replicas, PAY_PER_REQUEST usage, taxes, and discounts are excluded.",
         ),
     ),
     "aws_vpc_endpoint": (
@@ -2292,6 +2309,13 @@ def _fixed_fee_values(resource_type: str, values: dict) -> dict:
         return {"type": values.get("type")}
     if resource_type == "aws_wafv2_web_acl":
         return {"scope": values.get("scope")}
+    if resource_type == "aws_dynamodb_table":
+        return {
+            "billing_mode": values.get("billing_mode"),
+            "table_class": values.get("table_class"),
+            "read_capacity": values.get("read_capacity"),
+            "write_capacity": values.get("write_capacity"),
+        }
     if resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         return {

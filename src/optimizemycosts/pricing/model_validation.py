@@ -55,6 +55,7 @@ PRICING_KMS = "https://aws.amazon.com/kms/pricing/"
 PRICING_SECRETS_MANAGER = "https://aws.amazon.com/secrets-manager/pricing/"
 PRICING_CLOUDWATCH = "https://aws.amazon.com/cloudwatch/pricing/"
 PRICING_WAF = "https://aws.amazon.com/waf/pricing/"
+PRICING_DYNAMODB = "https://aws.amazon.com/dynamodb/pricing/provisioned/"
 PRICING_PRIVATELINK = "https://aws.amazon.com/privatelink/pricing/"
 PRICING_VPN = "https://aws.amazon.com/vpn/pricing/"
 PRICING_TRANSIT_GATEWAY = "https://aws.amazon.com/transit-gateway/pricing/"
@@ -855,6 +856,28 @@ MODELS: dict[str, ModelSpec] = {
             "Only CALCULATED and CLOUDWATCH_METRIC health checks are priced; endpoint health checks stay unknown because configuration does not state whether the target is an AWS or non-AWS endpoint.",
         ),
     ),
+    "aws_route53profiles_profile": ModelSpec(
+        resource_type="aws_route53profiles_profile",
+        components=(
+            Component("profile_base_package_hours", "priced", "730 hours per month for the Route 53 Profile base package (includes up to 100 VPC associations)"),
+            Component("extra_vpc_associations", "usage", "VPC associations beyond 100 per profile are billed separately per VPC-hour"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "arn", "id", "name", "region", "share_status", "status", "status_message",
+            "tags", "tags_all", "timeouts",
+        }),
+        evidence_components=("route53_profile_hours",),
+        documents=(
+            _doc(PRICING_ROUTE53, "Route 53 Profiles are billed $0.75 per profile per hour (includes up to 100 VPC associations)."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Profile base package hours only (includes up to 100 VPC associations); additional VPC associations are billed separately.",),
+    ),
     "aws_wafv2_web_acl": ModelSpec(
         resource_type="aws_wafv2_web_acl",
         components=(
@@ -880,6 +903,37 @@ MODELS: dict[str, ModelSpec] = {
             "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
         ),
         limitations=("Base Web ACL monthly charge only; rules, managed rule groups, requests, CAPTCHA/challenge and Shield Advanced waivers are excluded.",),
+    ),
+    "aws_dynamodb_table": ModelSpec(
+        resource_type="aws_dynamodb_table",
+        components=(
+            Component("provisioned_rcu_hours", "priced", "730 hours per provisioned read capacity unit (STANDARD table class)"),
+            Component("provisioned_wcu_hours", "priced", "730 hours per provisioned write capacity unit (STANDARD table class)"),
+            Component("free_tier_25_rcu_wcu", "external", "account-wide 25 RCU / 25 WCU free tier is not applied"),
+            Component("storage_backups_streams_and_transfer", "usage", "table storage, PITR/on-demand backups, streams and data transfer are usage-based"),
+            Component("pay_per_request_ia_gsi_and_replicas", "unmodeled-configuration", "PAY_PER_REQUEST tables use usage scenarios; IA class, GSIs and global table replicas are unknown"),
+        ),
+        priced_attributes=frozenset({"billing_mode", "table_class", "read_capacity", "write_capacity"}),
+        guard_attributes=frozenset({"replica", "global_secondary_index"}),
+        neutral_attributes=frozenset({
+            "account_id", "arn", "attribute", "deletion_protection_enabled", "global_table_witness",
+            "hash_key", "id", "import_table", "local_secondary_index", "name", "on_demand_throughput",
+            "point_in_time_recovery", "range_key", "region", "restore_backup_arn", "restore_date_time",
+            "restore_source_name", "restore_source_table_arn", "restore_to_latest_time",
+            "server_side_encryption", "stream_arn", "stream_enabled", "stream_label", "stream_view_type",
+            "tags", "tags_all", "timeouts", "ttl", "warm_throughput",
+        }),
+        evidence_components=("dynamodb_provisioned_rcu_hours", "dynamodb_provisioned_wcu_hours"),
+        documents=(
+            _doc(PRICING_DYNAMODB, "DynamoDB STANDARD tables in PROVISIONED mode are billed per provisioned RCU-hour and WCU-hour; the 25 RCU / 25 WCU account-wide free tier is not applied."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=(
+            "Provisioned STANDARD RCU/WCU hours only (without GSIs or global replicas); storage, backups, streams, free tier and PAY_PER_REQUEST usage are excluded.",
+        ),
     ),
     "aws_vpc_endpoint": ModelSpec(
         resource_type="aws_vpc_endpoint",
@@ -987,11 +1041,20 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
         "route53_health_check_aws_month": lambda: pricing.fixed_fee_quote(
             "route53_health_check_aws", region,
         ),
+        "route53_profile_hours": lambda: pricing.fixed_fee_quote(
+            "route53_profile", region,
+        ),
         "wafv2_web_acl_month": lambda: pricing.fixed_fee_quote(
             "wafv2_web_acl", region,
         ),
         "wafv2_web_acl_global_month": lambda: pricing.fixed_fee_quote(
             "wafv2_web_acl_global", region,
+        ),
+        "dynamodb_provisioned_rcu_hours": lambda: pricing.fixed_fee_quote(
+            "dynamodb_provisioned_rcu", region,
+        ),
+        "dynamodb_provisioned_wcu_hours": lambda: pricing.fixed_fee_quote(
+            "dynamodb_provisioned_wcu", region,
         ),
         "vpc_interface_endpoint_hours": lambda: pricing.fixed_fee_quote("vpc_interface_endpoint", region),
         "vpn_connection_hours": lambda: pricing.fixed_fee_quote("vpn_connection", region),
