@@ -720,7 +720,8 @@ def test_usage_profiles_preserve_baseline_and_explicit_overrides(tmp_path):
         resource "aws_lambda_function" "worker" { architectures = ["x86_64"] memory_size = 512 }
         resource "aws_lambda_function" "unknown" { architectures = var.architecture }
         resource "aws_sqs_queue" "fifo" { fifo_queue = true }
-        resource "aws_sqs_queue" "missing" {}
+        resource "aws_sqs_queue" "default_standard" {}
+        resource "aws_sqs_queue" "dynamic_fifo" { fifo_queue = var.fifo }
         resource "aws_kms_key" "key" {}
         resource "aws_secretsmanager_secret" "secret" {}
     """)
@@ -745,14 +746,20 @@ def test_usage_profiles_preserve_baseline_and_explicit_overrides(tmp_path):
     assert "usage_profile" not in rows["aws_s3_bucket.override"]
     assert rows["aws_lambda_function.worker"]["usage_profile"]["quantities"]["monthly_duration_gb_seconds"] == "100000"
     assert rows["aws_sqs_queue.fifo"]["usage_profile"]["quantities"] == {"monthly_fifo_request_units": "1000000"}
+    assert rows["aws_sqs_queue.default_standard"]["status"] == "unknown"
+    assert rows["aws_sqs_queue.default_standard"]["monthly_usd"] is None
+    assert rows["aws_sqs_queue.default_standard"]["usage_profile"]["status"] == "scenario"
+    assert rows["aws_sqs_queue.default_standard"]["usage_profile"]["quantities"] == {
+        "monthly_standard_request_units": "1000000",
+    }
     for address in ("aws_kms_key.key", "aws_secretsmanager_secret.secret"):
         assert rows[address]["status"] == baseline_rows[address]["status"] == "partial"
         assert rows[address]["monthly_usd"] == baseline_rows[address]["monthly_usd"]
         assert rows[address]["usage_profile"]["status"] == "scenario"
-    for address in ("aws_s3_bucket.dynamic", "aws_lambda_function.unknown", "aws_sqs_queue.missing"):
+    for address in ("aws_s3_bucket.dynamic", "aws_lambda_function.unknown", "aws_sqs_queue.dynamic_fifo"):
         assert rows[address]["usage_profile"]["status"] == "unavailable"
         assert rows[address]["usage_profile"]["reason"]
-    assert result["usage_profile"]["calculated"] == 5
+    assert result["usage_profile"]["calculated"] == 6
     assert result["usage_profile"]["unavailable"] == 3
     assert result["cost_completeness"]["is_complete"] is False
     assert "usage_profile" not in baseline
@@ -1020,24 +1027,33 @@ def test_sqs_supports_us_east_regional_usage_types(tmp_path, field, sku, usage_t
 
 
 @pytest.mark.parametrize(("resource", "entry", "message"), [
-    ('resource "aws_lambda_function" "data" {}', {"monthly_requests": 1}, "architecture is required"),
+    ('resource "aws_lambda_function" "data" { architectures = var.arch }', {"monthly_requests": 1}, "architecture is required"),
     ('resource "aws_lambda_function" "data" { architectures = ["x86_64"] }',
      {"monthly_requests": 0.5}, "must be an integer"),
     ('resource "aws_cloudwatch_log_group" "data" { log_group_class = "INFREQUENT_ACCESS" }',
+     {"stored_gb_month": 1}, "explicit STANDARD"),
+    ('resource "aws_cloudwatch_log_group" "data" { log_group_class = var.cls }',
      {"stored_gb_month": 1}, "explicit STANDARD"),
     ('resource "aws_apigatewayv2_api" "data" { protocol_type = "WEBSOCKET" }',
      {"monthly_http_request_units": 1}, "explicit HTTP"),
     ('resource "aws_ecr_repository" "data" {}', {"active_storage_gb_month": -1}, "must be between"),
     ('resource "aws_ecr_repository" "data" {}', {}, "requires only"),
-    ('resource "aws_sqs_queue" "data" {}', {"monthly_standard_request_units": 1}, "explicit boolean fifo_queue"),
+    ('resource "aws_sqs_queue" "data" { fifo_queue = var.fifo }', {"monthly_standard_request_units": 1}, "explicit boolean fifo_queue"),
+    ('resource "aws_sqs_queue" "data" {}', {"monthly_fifo_request_units": 1}, "require a FIFO queue"),
     ('resource "aws_sqs_queue" "data" { fifo_queue = false }', {"monthly_fifo_request_units": 1}, "require a FIFO queue"),
+    ('resource "aws_dynamodb_table" "data" {}',
+     {"monthly_read_request_units": 1}, "PAY_PER_REQUEST"),
     ('resource "aws_dynamodb_table" "data" { billing_mode = "PROVISIONED" table_class = "STANDARD" }',
      {"monthly_read_request_units": 1}, "PAY_PER_REQUEST"),
+    ('resource "aws_dynamodb_table" "data" { billing_mode = "PAY_PER_REQUEST" table_class = var.cls }',
+     {"monthly_read_request_units": 1}, "STANDARD table class"),
     ('resource "aws_sns_topic" "data" { fifo_topic = false }',
      {"monthly_fifo_publish_requests": 1}, "FIFO publish requests require a FIFO topic"),
     ('resource "aws_sns_topic" "data" { fifo_topic = true }',
      {"monthly_standard_request_units": 1}, "Standard request units require a Standard topic"),
     ('resource "aws_sns_topic" "data" {}',
+     {"monthly_fifo_publish_requests": 1}, "FIFO publish requests require a FIFO topic"),
+    ('resource "aws_sns_topic" "data" { fifo_topic = var.fifo }',
      {"monthly_standard_request_units": 1}, "explicit boolean fifo_topic"),
     ('resource "aws_athena_workgroup" "data" {}',
      {"monthly_on_demand_sql_billable_tb": 1}, "explicit Athena engine version 3"),

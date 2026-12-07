@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 TF_DOCS = "https://registry.terraform.io/providers/hashicorp/aws/6.74.0/docs/resources/"
 RDS_API = "https://docs.aws.amazon.com/AmazonRDS/latest/APIReference/API_CreateDBInstance.html"
+LOGS_API = "https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html"
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,16 @@ DEFAULTS: tuple[Default, ...] = (
         "aws_eip", "public_ipv4_pool", "amazon", TF_DOCS + "eip (public_ipv4_pool: EC2 pool identifier or amazon)",
         unless_configured=("customer_owned_ipv4_pool", "ipam_pool_id", "address"),
     ),
+    Default("aws_sqs_queue", "fifo_queue", False, TF_DOCS + "sqs_queue (fifo_queue: defaults to false)"),
+    Default("aws_sns_topic", "fifo_topic", False, TF_DOCS + "sns_topic (fifo_topic: Default is false)"),
+    Default(
+        "aws_cloudwatch_log_group", "log_group_class", "STANDARD",
+        LOGS_API + " (logGroupClass defaults to STANDARD when omitted)",
+    ),
+    Default("aws_lambda_function", "architectures", ["x86_64"], TF_DOCS + 'lambda_function (architectures: Default is ["x86_64"])'),
+    Default("aws_lambda_function", "memory_size", 128, TF_DOCS + "lambda_function (memory_size: Defaults to 128)"),
+    Default("aws_dynamodb_table", "billing_mode", "PROVISIONED", TF_DOCS + "dynamodb_table (billing_mode: Defaults to PROVISIONED)"),
+    Default("aws_dynamodb_table", "table_class", "STANDARD", TF_DOCS + "dynamodb_table (table_class: Default STANDARD)"),
 )
 
 _BY_TYPE: dict[str, tuple[Default, ...]] = {}

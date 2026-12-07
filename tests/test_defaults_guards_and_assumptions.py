@@ -125,6 +125,17 @@ def test_gp3_baseline_applies_only_to_gp3_and_redshift_nodes_only_below_multi_no
     assert "iops" not in apply_defaults("aws_ebs_volume", {}, frozenset())  # gp2 has no performance setting
     assert apply_defaults("aws_redshift_cluster", {}, frozenset())["number_of_nodes"] == 1
     assert "number_of_nodes" not in apply_defaults("aws_redshift_cluster", {"cluster_type": "multi-node"}, frozenset())
+    assert apply_defaults("aws_sqs_queue", {}, frozenset())["fifo_queue"] is False
+    assert "fifo_queue" not in apply_defaults("aws_sqs_queue", {}, frozenset({"fifo_queue"}))
+    assert apply_defaults("aws_sns_topic", {}, frozenset())["fifo_topic"] is False
+    assert apply_defaults("aws_cloudwatch_log_group", {}, frozenset())["log_group_class"] == "STANDARD"
+    assert apply_defaults("aws_lambda_function", {}, frozenset()) == {"architectures": ["x86_64"], "memory_size": 128}
+    assert apply_defaults("aws_dynamodb_table", {"billing_mode": "PAY_PER_REQUEST"}, frozenset({"billing_mode"})) == {
+        "billing_mode": "PAY_PER_REQUEST", "table_class": "STANDARD",
+    }
+    assert apply_defaults("aws_dynamodb_table", {}, frozenset()) == {
+        "billing_mode": "PROVISIONED", "table_class": "STANDARD",
+    }
 
 
 # ----------------------------------------------------------------------- operating-system assumption
