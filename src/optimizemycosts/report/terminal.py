@@ -230,7 +230,7 @@ def _render_cost_findings(console: Console, findings: list[Finding]) -> None:
     ]
     if not rows:
         return
-    table = Table(title="Monthly cost estimate vs. alternative", title_style="bold", show_lines=False)
+    table = Table(title="Monthly cost estimate vs. alternative", title_style="bold", show_lines=True)
     table.add_column("File", style="dim", overflow="fold")
     table.add_column("Resource")
     table.add_column("Category")
@@ -303,7 +303,7 @@ def _render_compliance_findings(console: Console, findings: list[Finding]) -> No
     rows = [f for f in findings if f.category == Category.COMPLIANCE_RISK]
     if not rows:
         return
-    table = Table(title="Privacy & Compliance Risks", title_style="bold", show_lines=False)
+    table = Table(title="Privacy & Compliance Risks", title_style="bold", show_lines=True)
     table.add_column("Severity")
     table.add_column("File", style="dim", overflow="fold")
     table.add_column("Description", overflow="fold")
@@ -327,7 +327,7 @@ def _render_quick_fixes(console: Console, findings: list[Finding]) -> None:
     ]
     if not rows:
         return
-    table = Table(title="Quick Fix", title_style="bold", show_lines=False)
+    table = Table(title="Quick Fix", title_style="bold", show_lines=True)
     table.add_column("Title")
     table.add_column("File", style="dim", overflow="fold")
     table.add_column("Recommendation", overflow="fold")

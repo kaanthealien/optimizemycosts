@@ -10,12 +10,14 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, NoReturn, Optional
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -488,6 +490,9 @@ def estimate(
     module_source_map: Optional[Path] = typer.Option(
         None, "--module-source-map", help="JSON mapping exact remote module sources to local directories."
     ),
+    show_all: bool = typer.Option(
+        False, "--all", help="Include not-created (count = 0) resources in the terminal table."
+    ),
 ) -> None:
     """Estimate selected components from local Terraform or Terragrunt code."""
     if not path.is_dir():
@@ -535,14 +540,20 @@ def estimate(
                 usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
             else:
                 raise ValueError("--usage-file, --usage-profile or --specs/--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.")
-        result = estimate_root_module(
-            path, pricing, usage=usage, usage_catalog=usage_catalog,
-            resource_specs=resource_specs, zero_cost_categories=zero_cost_categories,
-            compare_regions=tuple(compare_region or ()),
-            source_map=load_module_source_map(module_source_map) if module_source_map is not None else None,
-            assume_unresolved_region=region_source == "cli", assumed_region_source=region_source,
-            usage_profile=usage_profile,
+        status_ctx = (
+            console.status("[cyan]Scanning Terraform/Terragrunt resources...[/cyan]", spinner="dots")
+            if not json_output and console.is_terminal
+            else nullcontext()
         )
+        with status_ctx:
+            result = estimate_root_module(
+                path, pricing, usage=usage, usage_catalog=usage_catalog,
+                resource_specs=resource_specs, zero_cost_categories=zero_cost_categories,
+                compare_regions=tuple(compare_region or ()),
+                source_map=load_module_source_map(module_source_map) if module_source_map is not None else None,
+                assume_unresolved_region=region_source == "cli", assumed_region_source=region_source,
+                usage_profile=usage_profile,
+            )
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
@@ -550,12 +561,14 @@ def estimate(
     if json_output:
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
         return
-    table = Table(title="Static Terraform/Terragrunt component estimates (partial)")
+    table = Table(title="Static Terraform/Terragrunt component estimates (partial)", show_lines=True)
     table.add_column("Resource")
     table.add_column("USD/month", justify="right")
     table.add_column("Status")
     table.add_column("Limitations")
     for resource in result["resources"]:
+        if not show_all and resource["status"] == "not-created":
+            continue
         amount = resource["monthly_usd"]
         reason = Text(resource["reason"])
         profile = resource.get("usage_profile")
@@ -618,10 +631,17 @@ def estimate(
         if breakdown.get(key)
     ]
     unknown_detail = f" ({', '.join(unknown_parts)})" if unknown_parts else ""
+    not_created_count = counts.get("not_created", 0)
+    not_created_detail = (
+        f"  ·  not created {not_created_count}"
+        + ("" if show_all else " (hidden; use --all to show)")
+        if not_created_count
+        else ""
+    )
     console.print(
         f"Known subtotal (modeled components only): ${completeness['known_subtotal_monthly_usd']:,.2f}/month  ·  "
         f"priced {counts['priced']}  ·  no direct charge {counts['no_direct_charge']}  ·  "
-        f"unknown {counts['unknown']}{unknown_detail}"
+        f"unknown {counts['unknown']}{unknown_detail}{not_created_detail}"
     )
     summary = result.get("recommendation_summary") or {}
     if summary.get("count"):
@@ -631,24 +651,45 @@ def estimate(
             f"${summary['conditional_monthly_savings_usd']:,.2f}/month  ·  "
             f"{summary['configuration_count']} usage-dependent[/green]"
         )
+    notes = Text()
+    def _add_note(line: str, style: str = "") -> None:
+        if notes.plain:
+            notes.append("\n")
+        notes.append(line, style=style)
+
     for resource_type, names in completeness.get("excluded_components", {}).items():
-        console.print(f"Not included for {resource_type}: {', '.join(names)}")
+        _add_note(f"Not included for {resource_type}: {', '.join(names)}", "dim")
     for address in completeness.get("partial_resources", []):
-        console.print(f"[yellow]Partial or scenario: {address}[/yellow]")
+        _add_note(f"Partial or scenario: {address}", "yellow")
     for assumption in completeness.get("assumptions", []):
-        console.print(
-            f"[yellow]Assumption ({assumption['id']} = {assumption['value']}, {assumption['source']}, "
-            f"{assumption['applies_to_resources']} resource(s)): {assumption['effect']}[/yellow]"
+        _add_note(
+            f"Assumption ({assumption['id']} = {assumption['value']}, {assumption['source']}, "
+            f"{assumption['applies_to_resources']} resource(s)): {assumption['effect']}",
+            "yellow",
         )
     if not completeness["is_complete"]:
-        console.print(f"[yellow]{completeness['notice']}[/yellow]")
+        _add_note(completeness["notice"], "yellow")
     if "usage_profile" in result:
-        console.print(f"[yellow]{result['usage_profile']['notice']}[/yellow]")
+        _add_note(result["usage_profile"]["notice"], "yellow")
     for text in result["assumptions"] + result["warnings"]:
-        console.print(f"[yellow]{text}[/yellow]")
-    console.print(f"Catalog publication date: {result['catalog_publication_date'] or 'unknown'}")
+        _add_note(text, "yellow")
+    pub_date = result["catalog_publication_date"]
+    if pub_date:
+        _add_note(f"Catalog publication date: {pub_date}", "dim")
+    else:
+        dates = sorted({
+            r["catalog_pricing"]["catalog_publication_date"]
+            for r in result["resources"]
+            if r.get("catalog_pricing") and r["catalog_pricing"].get("catalog_publication_date")
+        })
+        if len(dates) > 1:
+            _add_note(f"Catalog publication dates: {dates[0]} .. {dates[-1]}", "dim")
+        else:
+            _add_note("Catalog publication date: unknown", "dim")
     if result["pricing_note"]:
-        console.print(result["pricing_note"])
+        _add_note(result["pricing_note"], "yellow")
+    if notes.plain:
+        console.print(Panel(notes, title="Notes", title_align="left", border_style="dim"))
 
 
 def _version_callback(value: bool) -> None:
