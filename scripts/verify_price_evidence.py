@@ -44,7 +44,7 @@ DEFAULT_REGIONS = (
 OFFERS = (
     "AmazonEC2", "AmazonVPC", "AWSELB", "AmazonRDS", "AmazonElastiCache", "AmazonRedshift", "AmazonES",
     "awskms", "AWSSecretsManager", "AmazonCloudWatch", "AmazonCloudWatchGlobal",
-    "AmazonRoute53", "awswaf", "awswafGlobal",
+    "AmazonRoute53", "awswaf", "awswafGlobal", "AmazonDynamoDB",
 )
 P = "{P}"  # region usage-type prefix placeholder
 R = "{R}"  # full region code prefix placeholder ("eu-central-1-")
@@ -88,15 +88,28 @@ SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
     "route53_health_check_aws_month": (
         "AmazonRoute53", "DNS Health Check", r"^Health-Check-AWS$", "Mo",
     ),
+    "route53_profile_hours": (
+        "AmazonRoute53", "DNS Query", rf"^{P}DNS-ProfileBasePackage$", "hours",
+    ),
     "wafv2_web_acl_month": (
         "awswaf", "Web Application Firewall", rf"^{P}WebACLV2$", "Month",
     ),
     "wafv2_web_acl_global_month": (
         "awswafGlobal", "Web Application Firewall", r"^Global-WebACLV2$", "Month",
     ),
+    "dynamodb_provisioned_rcu_hours": (
+        "AmazonDynamoDB", "Provisioned IOPS", rf"^{P}ReadCapacityUnit-Hrs$", "ReadCapacityUnit-Hrs",
+    ),
+    "dynamodb_provisioned_wcu_hours": (
+        "AmazonDynamoDB", "Provisioned IOPS", rf"^{P}WriteCapacityUnit-Hrs$", "WriteCapacityUnit-Hrs",
+    ),
     "nlb_hours": ("AWSELB", "Load Balancer-Network", rf"^{P}LoadBalancerUsage$", "Hrs"),
 }
-BEGIN_RANGES: dict[str, str] = {"route53_health_check_aws_month": "50"}
+BEGIN_RANGES: dict[str, str] = {
+    "route53_health_check_aws_month": "50",
+    "dynamodb_provisioned_rcu_hours": "18600",
+    "dynamodb_provisioned_wcu_hours": "18600",
+}
 # Extra attribute equality required next to the usage type; keeps Outposts and other locations out.
 EXTRA_ATTRIBUTES: dict[str, dict[str, str]] = {
     "vpc_interface_endpoint_hours": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
@@ -109,6 +122,8 @@ EXTRA_ATTRIBUTES: dict[str, dict[str, str]] = {
     "nlb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
     "wafv2_web_acl_month": {"group": "Web ACL"},
     "wafv2_web_acl_global_month": {"group": "Web ACL"},
+    "dynamodb_provisioned_rcu_hours": {"operation": "CommittedThroughput", "group": "DDB-ReadUnits"},
+    "dynamodb_provisioned_wcu_hours": {"operation": "CommittedThroughput", "group": "DDB-WriteUnits"},
 }
 
 # table -> selector. ``usage`` maps a deployment/variant label to the usage-type stem that follows
@@ -183,9 +198,10 @@ RELEVANT_FAMILIES = {
     "AWSSecretsManager": {"Secret"},
     "AmazonCloudWatch": {"Alarm"},
     "AmazonCloudWatchGlobal": {"Dashboard"},
-    "AmazonRoute53": {"DNS Zone", "DNS Health Check"},
+    "AmazonRoute53": {"DNS Zone", "DNS Health Check", "DNS Query"},
     "awswaf": {"Web Application Firewall"},
     "awswafGlobal": {"Web Application Firewall"},
+    "AmazonDynamoDB": {"Provisioned IOPS"},
 }
 _VPC_GROUPS = {"VPCPublicIPv4Address", "VPCIPv4ContiguousBlocks", "AWSTransitGateway"}
 _GP2 = re.compile(r"^(?P<prefix>(?:[A-Z0-9]+-)?)EBS:VolumeUsage\.gp2$")
@@ -268,7 +284,7 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
     # The VPC, CloudWatch and Secrets Manager offers may do the same; adding the alternative only widens
     # the match for those offers.
     effective = prefixes + (
-        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager", "awswaf"} and prefixes == ("",) else ()
+        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager", "AmazonRoute53", "awswaf"} and prefixes == ("",) else ()
     )
     prefix_regex = "(?:" + "|".join(re.escape(p) for p in effective) + ")"
 

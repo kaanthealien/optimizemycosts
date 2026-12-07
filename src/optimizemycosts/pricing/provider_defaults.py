@@ -80,6 +80,7 @@ DEFAULTS: tuple[Default, ...] = (
     Default("aws_lambda_function", "memory_size", 128, TF_DOCS + "lambda_function (memory_size: Defaults to 128)"),
     Default("aws_dynamodb_table", "billing_mode", "PROVISIONED", TF_DOCS + "dynamodb_table (billing_mode: Defaults to PROVISIONED)"),
     Default("aws_dynamodb_table", "table_class", "STANDARD", TF_DOCS + "dynamodb_table (table_class: Default STANDARD)"),
+    Default("aws_flow_log", "log_destination_type", "cloud-watch-logs", TF_DOCS + "flow_log (log_destination_type: Default cloud-watch-logs)"),
 )
 
 _BY_TYPE: dict[str, tuple[Default, ...]] = {}
