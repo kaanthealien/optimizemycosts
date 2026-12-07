@@ -865,6 +865,34 @@ EOF
     assert row["monthly_usd"] is None and "Several .terragrunt-cache entries" in row["reason"]
 
 
+def test_terragrunt_tfr_registry_version_and_dot_subdirectory_are_supported(tmp_path):
+    from optimizemycosts.scanner.static_modules import _split_remote_source
+
+    assert _split_remote_source("tfr:///terraform-aws-modules/eks/aws//.?version=20.10.0") == (
+        "tfr:///terraform-aws-modules/eks/aws", "", "20.10.0",
+    )
+    assert _split_remote_source("tfr:///terraform-aws-modules/eks/aws//modules/node?version=20.10.0") == (
+        "tfr:///terraform-aws-modules/eks/aws", "modules/node", "20.10.0",
+    )
+    assert _split_remote_source("git::https://example.invalid/repo.git?version=1.0.0") is None
+    assert _split_remote_source("tfr:///terraform-aws-modules/eks/aws//..?version=20.10.0") is None
+
+    unit = tmp_path / "live" / "eks"
+    unit.mkdir(parents=True)
+    (unit / "terragrunt.hcl").write_text("""
+        terraform { source = "tfr:///terraform-aws-modules/eks/aws//.?version=20.10.0" }
+    """)
+    uncached = estimate_root_module(tmp_path / "live", FixturePricing())
+    assert uncached["resources"][0]["unknown_category"] == "remote-module"
+
+    working = unit / ".terragrunt-cache" / "h1" / "h2"
+    working.mkdir(parents=True)
+    (working / "main.tf").write_text('provider "aws" { region = "us-east-1" }\nresource "aws_instance" "this" { instance_type = "t3.micro" }')
+    cached = estimate_root_module(tmp_path / "live", FixturePricing())
+    rows = {r["address"]: r for r in cached["resources"]}
+    assert rows["eks::aws_instance.this"]["monthly_usd"] == 73.0
+
+
 def test_explicit_remote_source_map_is_offline_with_exact_and_prefix_entries(
     monkeypatch, tmp_path,
 ):

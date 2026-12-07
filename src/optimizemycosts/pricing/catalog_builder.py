@@ -49,7 +49,11 @@ ATTRIBUTES_BY_KIND = {
     "cloudwatch_alarm_standard": ("regionCode", "usagetype"),
     "cloudwatch_alarm_high_resolution": ("regionCode", "usagetype"),
     "cloudwatch_alarm_composite": ("regionCode", "usagetype"),
+    "cloudwatch_dashboard": ("regionCode", "usagetype"),
     "route53_hosted_zone": ("regionCode", "usagetype"),
+    "route53_health_check_aws": ("regionCode", "usagetype"),
+    "wafv2_web_acl": ("regionCode", "usagetype", "group"),
+    "wafv2_web_acl_global": ("regionCode", "usagetype", "group"),
     "ebs_gp3_iops": ("regionCode", "usagetype"),
     "ebs_gp3_throughput": ("regionCode", "usagetype"),
     "vpc_interface_endpoint": ("regionCode", "usagetype", "endpointType"),
@@ -65,7 +69,11 @@ FIXED_FEE_PRODUCTS: dict[str, tuple[str, str | None, str, str]] = {
     "cloudwatch_alarm_standard": ("AmazonCloudWatch", "Alarm", r"CW:AlarmMonitorUsage", "Alarms"),
     "cloudwatch_alarm_high_resolution": ("AmazonCloudWatch", "Alarm", r"CW:HighResAlarmMonitorUsage", "Alarms"),
     "cloudwatch_alarm_composite": ("AmazonCloudWatch", "Alarm", r"CW:CompositeAlarmMonitorUsage", "Alarms"),
+    "cloudwatch_dashboard": ("AmazonCloudWatch", "Dashboard", r"DashboardsUsageHour-Basic", "Dashboards"),
     "route53_hosted_zone": ("AmazonRoute53", "DNS Zone", r"HostedZone", "HostedZone"),
+    "route53_health_check_aws": ("AmazonRoute53", "DNS Health Check", r"Health-Check-AWS", "Mo"),
+    "wafv2_web_acl": ("awswaf", "Web Application Firewall", r"WebACLV2", "Month"),
+    "wafv2_web_acl_global": ("awswaf", "Web Application Firewall", r"Global-WebACLV2", "Month"),
     "ebs_gp3_iops": ("AmazonEC2", "System Operation", r"EBS:VolumeP-IOPS\.gp3", "IOPS-Mo"),
     "ebs_gp3_throughput": ("AmazonEC2", "Provisioned Throughput", r"EBS:VolumeP-Throughput\.gp3", "GiBps-mo"),
     "vpc_interface_endpoint": ("AmazonVPC", "VpcEndpoint", r"VpcEndpoint-Hours", "Hrs"),
@@ -73,8 +81,14 @@ FIXED_FEE_PRODUCTS: dict[str, tuple[str, str | None, str, str]] = {
     "transit_gateway_vpc_attachment": ("AmazonVPC", None, r"TransitGateway-Hours", "hour"),
 }
 # Global fixed-fee products carry location="Any" and no regionCode in the AWS offer file.
-GLOBAL_FIXED_FEE_KINDS = frozenset({"route53_hosted_zone"})
-# Base-tier endRange overrides where the AWS catalog uses a volume-discount tier (first 25 hosted zones).
+GLOBAL_FIXED_FEE_KINDS = frozenset({
+    "route53_hosted_zone",
+    "cloudwatch_dashboard",
+    "route53_health_check_aws",
+    "wafv2_web_acl_global",
+})
+# Base-tier beginRange/endRange overrides where the AWS catalog uses a volume-discount or free-tier split.
+FIXED_FEE_BEGIN_RANGES: dict[str, str] = {"route53_health_check_aws": "50"}
 FIXED_FEE_END_RANGES: dict[str, str] = {"route53_hosted_zone": "25"}
 FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
     "vpc_interface_endpoint": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
@@ -83,6 +97,8 @@ FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
         "group": "AWSTransitGateway",
         "operation": "TransitGatewayVPC",
     },
+    "wafv2_web_acl": {"group": "Web ACL"},
+    "wafv2_web_acl_global": {"group": "Web ACL"},
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
@@ -329,7 +345,7 @@ def _normalize_region(
                 normalized_unit = "Hrs" if unit in {"Hrs", "hours", "Hours"} else unit
                 fixed = FIXED_FEE_PRODUCTS.get(kind)
                 allowed_units = {fixed[3]} if fixed is not None else {"Hrs", "GB-Mo"}
-                if normalized_unit not in allowed_units or dimension.get("beginRange", "0") != "0":
+                if normalized_unit not in allowed_units or dimension.get("beginRange", "0") != FIXED_FEE_BEGIN_RANGES.get(kind, "0"):
                     continue
                 if fixed is not None and dimension.get("endRange") != FIXED_FEE_END_RANGES.get(kind, "Inf"):
                     # A fixed fee is a single flat rate (or explicit base tier); other tiers are skipped.
@@ -463,6 +479,10 @@ def main() -> None:
             "awskms",
             "AWSSecretsManager",
             "AmazonCloudWatch",
+            "AmazonCloudWatchGlobal",
+            "AmazonRoute53",
+            "awswaf",
+            "awswafGlobal",
         )
     }
     missing = [str(path) for path in files.values() if not path.is_file()]

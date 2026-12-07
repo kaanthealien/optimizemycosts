@@ -17,7 +17,8 @@ _STATIC_PARTIAL = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster",
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
-    "aws_cloudwatch_composite_alarm", "aws_route53_zone", "aws_vpc_endpoint",
+    "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
+    "aws_route53_zone", "aws_route53_health_check", "aws_wafv2_web_acl", "aws_vpc_endpoint",
     "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _PLAN_PARTIAL = frozenset({
@@ -25,7 +26,8 @@ _PLAN_PARTIAL = frozenset({
     "aws_opensearch_domain", "aws_ebs_volume", "aws_lb", "aws_eip",
     "aws_elasticache_replication_group", "aws_ecs_service",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
-    "aws_cloudwatch_composite_alarm", "aws_route53_zone", "aws_vpc_endpoint",
+    "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
+    "aws_route53_zone", "aws_route53_health_check", "aws_wafv2_web_acl", "aws_vpc_endpoint",
     "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _STATIC_SCENARIO = frozenset({"aws_eks_cluster"})

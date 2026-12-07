@@ -1,14 +1,14 @@
 [project]
 name = "optimizemycosts"
 version = "1.0.0"
-description = "Local, zero-trust CLI that scans IaC and AI code for cloud cost waste and privacy risks, then estimates savings."
+description = "Local CLI for evidence-backed AWS cost estimation on Terraform and Terragrunt configurations and plans."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "OptimizeMyCosts" }]
-keywords = ["aws", "terraform", "cost", "optimization", "llm", "privacy", "compliance", "cli"]
+keywords = ["aws", "terraform", "terragrunt", "finops", "cost", "pricing", "cli"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Environment :: Console",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
