@@ -774,6 +774,48 @@ def test_usage_profiles_preserve_baseline_and_explicit_overrides(tmp_path):
     assert "Offer is not cached" in missing_rows["aws_s3_bucket.profile"]["usage_profile"]["reason"]
 
 
+def test_static_null_and_default_null_vars_apply_provider_defaults_in_usage_paths(tmp_path):
+    _create_usage_fixtures(tmp_path)
+    source = tmp_path / "null_defaults"
+    source.mkdir()
+    (source / "main.tf").write_text("""
+        provider "aws" { region = "eu-central-1" }
+        variable "arch" { default = null }
+        variable "unset_fifo" {}
+        resource "aws_lambda_function" "null_defaults" {
+          architectures = var.arch
+          memory_size   = null
+        }
+        resource "aws_sqs_queue" "null_fifo" { fifo_queue = null }
+        resource "aws_sqs_queue" "unset_fifo" { fifo_queue = var.unset_fifo }
+    """)
+    class FixtureCatalog(OfferCatalog):
+        def fetch(self, service, region, **kwargs):
+            return self.root / "offers" / service / f"{region}.sqlite3", {"publicationDate": "2026-01-02T00:00:00Z"}
+
+    catalog = FixtureCatalog(cache_dir=tmp_path / "producer", offline=True)
+    pricing = PublicCatalogPricing(region="eu-central-1", offline=True)
+    profiled = estimate_root_module(source, pricing, usage_catalog=catalog, usage_profile="small")
+    rows = {row["address"]: row for row in profiled["resources"]}
+    assert rows["aws_lambda_function.null_defaults"]["usage_profile"]["status"] == "scenario"
+    assert rows["aws_lambda_function.null_defaults"]["usage_profile"]["quantities"] == {
+        "monthly_requests": "1000000", "monthly_duration_gb_seconds": "25000",
+    }
+    assert rows["aws_sqs_queue.null_fifo"]["usage_profile"]["status"] == "scenario"
+    assert rows["aws_sqs_queue.null_fifo"]["usage_profile"]["quantities"] == {
+        "monthly_standard_request_units": "1000000",
+    }
+    assert rows["aws_sqs_queue.unset_fifo"]["usage_profile"]["status"] == "unavailable"
+
+    explicit = estimate_root_module(
+        source, pricing, usage_catalog=catalog,
+        usage={"aws_sqs_queue.null_fifo": {"monthly_standard_request_units": 1_000_000}},
+    )
+    explicit_rows = {row["address"]: row for row in explicit["resources"]}
+    assert explicit_rows["aws_sqs_queue.null_fifo"]["status"] == "scenario"
+    assert explicit_rows["aws_sqs_queue.null_fifo"]["monthly_usd"] is not None
+
+
 def test_profile_values_cover_existing_models_and_scale_usage():
     from optimizemycosts.pricing.usage import _USAGE_FIELDS
 
