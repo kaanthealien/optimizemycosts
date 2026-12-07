@@ -163,7 +163,7 @@ STATIC_MODELS = frozenset({
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
     "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
     "aws_route53_zone", "aws_route53_health_check", "aws_route53profiles_profile", "aws_wafv2_web_acl",
-    "aws_dynamodb_table", "aws_vpc_endpoint",
+    "aws_dynamodb_table", "aws_elasticache_cluster", "aws_mq_broker", "aws_autoscaling_group", "aws_vpc_endpoint",
     "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 
@@ -251,6 +251,9 @@ _STATIC_SCOPE = {
     "aws_route53profiles_profile": "Route 53 Profile base package hours only (includes up to 100 VPC associations); extra VPC associations are billed separately.",
     "aws_wafv2_web_acl": "Base WAFv2 Web ACL monthly charge only; rules, managed rule groups, requests and Shield Advanced waivers are excluded.",
     "aws_dynamodb_table": "Provisioned STANDARD RCU/WCU hours only (730h/month); storage, backups, streams, GSIs, replicas and the 25 RCU/WCU free tier are excluded.",
+    "aws_elasticache_cluster": "Standalone ElastiCache On-Demand node-hours only; backups and data transfer are excluded.",
+    "aws_mq_broker": "Amazon MQ broker instance hours only; EFS/EBS storage, data transfer and CRDR replication are excluded.",
+    "aws_autoscaling_group": "Linux shared-tenancy On-Demand compute for fixed desired_capacity/min_size from a same-module launch_template; dynamic scaling, storage and transfer are excluded.",
     "aws_vpc_endpoint": (
         "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
     ),
@@ -322,6 +325,31 @@ def _static_aurora_tier(values: dict, siblings: dict, prefix: str) -> tuple[dict
     return {"instance_class": values.get("instance_class"), "engine": engine, "storage_tier": tier}, None
 
 
+_LAUNCH_TEMPLATE_REF = re.compile(r"^\$\{aws_launch_template\.([A-Za-z0-9_-]+)\.(?:id|name)\}$")
+
+
+def _static_asg_values(values: dict, siblings: dict, prefix: str) -> tuple[dict | None, str]:
+    capacity = values.get("desired_capacity")
+    if capacity is None:
+        capacity = values.get("min_size")
+    if type(capacity) is not int or capacity < 1:
+        return None, "A literal positive desired_capacity (or min_size when desired_capacity is omitted) is required."
+    lt_block = _scalar(values.get("launch_template"))
+    if not isinstance(lt_block, dict):
+        return None, "A launch_template block referencing a same-module aws_launch_template is required."
+    ref = _scalar(lt_block.get("id")) or _scalar(lt_block.get("name"))
+    match = _LAUNCH_TEMPLATE_REF.fullmatch(ref) if isinstance(ref, str) else None
+    template = siblings.get((prefix, "aws_launch_template", match.group(1))) if match else None
+    if template is None:
+        return None, "The launch_template must reference an aws_launch_template in the same module."
+    if _scalar(template.get("instance_market_options")) not in (None, [], {}):
+        return None, "Spot or custom instance_market_options on the launch template are not modeled."
+    instance_type = _scalar(template.get("instance_type"))
+    if not (isinstance(instance_type, str) and _INSTANCE_TYPE.fullmatch(instance_type)):
+        return None, "Launch template instance_type cannot be resolved to a literal."
+    return {"instance_type": instance_type, "desired_capacity": capacity}, ""
+
+
 def _price_static_model(
     row: dict, resource_type: str, attributes: dict, pricing, region: str, count: int,
     siblings: dict | None = None, prefix: str = "",
@@ -364,6 +392,14 @@ def _price_static_model(
         if nodes is None:
             row["reason"] = "A literal node count (or shard and replica counts) is required."
             return
+    elif resource_type == "aws_autoscaling_group":
+        if operating_system_assumption(pricing) is None:
+            row["reason"] = "The operating system is not assumed (--assume-os none), so the EC2 price is unknown."
+            return
+        values, reason = _static_asg_values(values, siblings or {}, prefix)
+        if values is None:
+            row["reason"] = reason
+            return
     price, quote, quantity = _monthly_plan_price(pricing, resource_type, values, region)
     if resource_type == "aws_eip" and price == 0.0 and quote is None and values.get("customer_owned_ipv4_pool"):
         row["status"] = "no-direct-charge"
@@ -399,7 +435,7 @@ def _price_static_model(
     _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type], monthly_usd=override_monthly)
     # The recommendation rules re-price alternatives from exactly these values.
     row["_values"] = values
-    if resource_type == "aws_instance":
+    if resource_type in ("aws_instance", "aws_autoscaling_group"):
         assumption = operating_system_assumption(pricing)
         row["applied_assumptions"] = [assumption] if assumption else []
 

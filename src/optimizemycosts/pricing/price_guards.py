@@ -129,6 +129,19 @@ GUARDS: dict[str, tuple[Guard, ...]] = {
         _unset_guard("replica", "Global table replicas add replicated write capacity and cross-Region charges."),
         _unset_guard("global_secondary_index", "Global secondary indexes provision their own read and write capacity."),
     ),
+    "aws_elasticache_cluster": (
+        _unset_guard("replication_group_id", "Clusters belonging to a replication group are billed on the replication group."),
+        _unset_guard("preferred_outpost_arn", "Outposts clusters use a different price list."),
+        _unset_guard("outpost_mode", "Outposts clusters use a different price list."),
+        Guard("availability_zone", standard_zone, "Local Zone clusters use a different price list."),
+    ),
+    "aws_mq_broker": (
+        Guard("data_replication_mode", lambda v: unset(v) or v == "NONE", "Cross-region data replication (CRDR) brokers use a separate price list."),
+    ),
+    "aws_autoscaling_group": (
+        _unset_guard("mixed_instances_policy", "Mixed instance policies combine instance types and purchase options."),
+        _unset_guard("launch_configuration", "Launch configurations are not modeled; use launch_template."),
+    ),
 }
 
 

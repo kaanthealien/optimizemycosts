@@ -81,6 +81,7 @@ DEFAULTS: tuple[Default, ...] = (
     Default("aws_dynamodb_table", "billing_mode", "PROVISIONED", TF_DOCS + "dynamodb_table (billing_mode: Defaults to PROVISIONED)"),
     Default("aws_dynamodb_table", "table_class", "STANDARD", TF_DOCS + "dynamodb_table (table_class: Default STANDARD)"),
     Default("aws_flow_log", "log_destination_type", "cloud-watch-logs", TF_DOCS + "flow_log (log_destination_type: Default cloud-watch-logs)"),
+    Default("aws_mq_broker", "deployment_mode", "SINGLE_INSTANCE", TF_DOCS + "mq_broker (deployment_mode: Default SINGLE_INSTANCE)"),
 )
 
 _BY_TYPE: dict[str, tuple[Default, ...]] = {}

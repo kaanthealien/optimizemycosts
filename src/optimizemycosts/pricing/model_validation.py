@@ -56,6 +56,7 @@ PRICING_SECRETS_MANAGER = "https://aws.amazon.com/secrets-manager/pricing/"
 PRICING_CLOUDWATCH = "https://aws.amazon.com/cloudwatch/pricing/"
 PRICING_WAF = "https://aws.amazon.com/waf/pricing/"
 PRICING_DYNAMODB = "https://aws.amazon.com/dynamodb/pricing/provisioned/"
+PRICING_MQ = "https://aws.amazon.com/amazon-mq/pricing/"
 PRICING_PRIVATELINK = "https://aws.amazon.com/privatelink/pricing/"
 PRICING_VPN = "https://aws.amazon.com/vpn/pricing/"
 PRICING_TRANSIT_GATEWAY = "https://aws.amazon.com/transit-gateway/pricing/"
@@ -935,6 +936,95 @@ MODELS: dict[str, ModelSpec] = {
             "Provisioned STANDARD RCU/WCU hours only (without GSIs or global replicas); storage, backups, streams, free tier and PAY_PER_REQUEST usage are excluded.",
         ),
     ),
+    "aws_elasticache_cluster": ModelSpec(
+        resource_type="aws_elasticache_cluster",
+        components=(
+            Component("cache_node_hours", "priced", "730 hours per node for standalone Redis, Memcached or Valkey clusters"),
+            Component("backups_and_transfer", "usage", "snapshot storage and data transfer are usage-based"),
+            Component("replication_group_and_outposts", "unmodeled-configuration", "replication group member clusters, Outposts and Local Zones stay unknown"),
+        ),
+        priced_attributes=frozenset({"node_type", "engine", "num_cache_nodes"}),
+        guard_attributes=frozenset({"replication_group_id", "preferred_outpost_arn", "outpost_mode", "availability_zone"}),
+        neutral_attributes=frozenset({
+            "apply_immediately", "arn", "auto_minor_version_upgrade", "az_mode", "cache_nodes",
+            "cluster_address", "cluster_id", "configuration_endpoint", "engine_version",
+            "engine_version_actual", "final_snapshot_identifier", "id", "ip_discovery",
+            "log_delivery_configuration", "maintenance_window", "network_type", "notification_topic_arn",
+            "parameter_group_name", "port", "preferred_availability_zones", "region",
+            "security_group_ids", "snapshot_arns", "snapshot_name", "snapshot_retention_limit",
+            "snapshot_window", "subnet_group_name", "tags", "tags_all", "transit_encryption_enabled",
+        }),
+        evidence_components=("elasticache_node",),
+        documents=(
+            _doc(PRICING_ELASTICACHE, "Standalone ElastiCache clusters are billed per cache node-hour for Redis, Memcached and Valkey."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Standalone On-Demand node-hours only; clusters attached to a replication group, backups and data transfer are excluded.",),
+    ),
+    "aws_mq_broker": ModelSpec(
+        resource_type="aws_mq_broker",
+        components=(
+            Component("broker_instance_hours", "priced", "730 hours per month for ActiveMQ/RabbitMQ Single-AZ or Multi-AZ brokers"),
+            Component("storage_and_transfer", "usage", "EFS/EBS broker storage and data transfer are usage-based"),
+            Component("crdr_replication", "unmodeled-configuration", "Cross-region data replication (CRDR) uses a separate rate"),
+        ),
+        priced_attributes=frozenset({"host_instance_type", "engine_type", "deployment_mode"}),
+        guard_attributes=frozenset({"data_replication_mode"}),
+        neutral_attributes=frozenset({
+            "apply_immediately", "arn", "authentication_strategy", "auto_minor_version_upgrade",
+            "broker_name", "configuration", "data_replication_primary_broker_arn", "encryption_options",
+            "engine_version", "id", "instances", "ldap_server_metadata", "logs",
+            "maintenance_window_start_time", "pending_data_replication_mode", "publicly_accessible",
+            "region", "security_groups", "storage_type", "subnet_ids", "tags", "tags_all",
+            "timeouts", "user",
+        }),
+        evidence_components=("mq_broker",),
+        documents=(
+            _doc(PRICING_MQ, "Amazon MQ brokers are billed per broker instance-hour by engine (ActiveMQ/RabbitMQ), instance type and deployment mode."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Broker instance hours only; EFS/EBS storage, data transfer and CRDR replication are excluded.",),
+    ),
+    "aws_autoscaling_group": ModelSpec(
+        resource_type="aws_autoscaling_group",
+        components=(
+            Component("on_demand_compute_hours", "priced", "730 hours per instance for resolved launch_template instance_type and desired_capacity/min_size (Linux shared-tenancy On-Demand)"),
+            Component("dynamic_scaling_storage_and_transfer", "usage", "auto-scaling fluctuations, EBS volumes and data transfer are excluded"),
+            Component("mixed_policies_and_spot", "unmodeled-configuration", "mixed_instances_policy, launch_configuration and Spot launch templates stay unknown"),
+        ),
+        priced_attributes=frozenset({"launch_template", "desired_capacity", "min_size"}),
+        guard_attributes=frozenset({"mixed_instances_policy", "launch_configuration"}),
+        neutral_attributes=frozenset({
+            "account_id", "arn", "availability_zone_distribution", "availability_zones",
+            "capacity_rebalance", "capacity_reservation_specification", "context", "default_cooldown",
+            "default_instance_warmup", "desired_capacity_type", "enabled_metrics", "force_delete",
+            "force_delete_warm_pool", "health_check_grace_period", "health_check_type", "id",
+            "ignore_failed_scaling_activities", "initial_lifecycle_hook", "instance_maintenance_policy",
+            "instance_refresh", "load_balancers", "max_instance_lifetime", "max_size", "metrics_granularity",
+            "min_elb_capacity", "name", "name_prefix", "placement_group", "predicted_capacity",
+            "protect_from_scale_in", "region", "service_linked_role_arn", "suspended_processes",
+            "tag", "target_group_arns", "termination_policies", "timeouts", "traffic_source",
+            "vpc_zone_identifier", "wait_for_capacity_timeout", "wait_for_elb_capacity", "warm_pool",
+            "warm_pool_size",
+        }),
+        assumed_attributes=frozenset({"ami"}),
+        evidence_components=("ec2_linux_shared",),
+        documents=(
+            _doc(PRICING_EC2, "EC2 Auto Scaling has no additional charge; EC2 instances launched by the group are billed at standard On-Demand EC2 rates."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+        ),
+        limitations=(
+            "Linux shared-tenancy On-Demand compute for fixed desired_capacity (or min_size when omitted) from a same-module launch_template; dynamic scaling, Spot, storage and transfer are excluded.",
+        ),
+    ),
     "aws_vpc_endpoint": ModelSpec(
         resource_type="aws_vpc_endpoint",
         components=(
@@ -1080,6 +1170,9 @@ _TABLE_CATALOG = {
     "elasticache_node": ("elasticache_instance", lambda a: "|".join([a["instanceType"], a["cacheEngine"]])),
     "redshift_node": ("redshift_node", lambda a: a["instanceType"]),
     "opensearch_data_node": ("opensearch_node", lambda a: a["instanceType"]),
+    "mq_broker": (
+        "mq_broker", lambda a: "|".join([a["instanceType"], a["brokerEngine"], a["deploymentOption"]]),
+    ),
 }
 
 
@@ -1100,6 +1193,13 @@ def _table_quote(pricing: Any, name: str, region: str, key: str) -> Any:
         return pricing.elasticache_on_demand_hourly_quote(parts[0], parts[1].lower(), region)
     if name == "redshift_node":
         return pricing.redshift_node_hourly_quote(parts[0], region)
+    if name == "mq_broker":
+        mode = (
+            "SINGLE_INSTANCE" if parts[2] == "Single-AZ"
+            else "ACTIVE_STANDBY_MULTI_AZ" if parts[1] == "ActiveMQ"
+            else "CLUSTER_MULTI_AZ"
+        )
+        return pricing.mq_broker_hourly_quote(f"mq.{parts[0]}", parts[1], mode, region)
     return pricing.opensearch_node_hourly_quote(parts[0], region)
 
 
