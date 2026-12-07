@@ -483,28 +483,33 @@ def _price_ecs_service(
 def _validate_usage_configuration(
     address: str, resource_type: str, attributes: dict, selected_usage: dict,
 ) -> str | None:
+    values = apply_defaults(
+        resource_type,
+        {key: _scalar(value) for key, value in attributes.items()},
+        frozenset(attributes),
+    )
     if resource_type == "aws_lambda_function":
-        architecture = _scalar(attributes.get("architectures"))
+        architecture = _scalar(values.get("architectures"))
         if architecture not in ("x86_64", "arm64"):
             raise ValueError(f"{address}: a literal x86_64 or arm64 architecture is required.")
         return architecture
     if resource_type == "aws_cloudwatch_log_group":
-        if _scalar(attributes.get("log_group_class")) != "STANDARD":
+        if values.get("log_group_class") != "STANDARD":
             raise ValueError(f"{address}: explicit STANDARD log_group_class is required.")
     elif resource_type == "aws_apigatewayv2_api":
-        if _scalar(attributes.get("protocol_type")) != "HTTP":
+        if values.get("protocol_type") != "HTTP":
             raise ValueError(f"{address}: explicit HTTP protocol_type is required.")
     elif resource_type == "aws_sqs_queue":
-        fifo = _scalar(attributes.get("fifo_queue"))
+        fifo = values.get("fifo_queue")
         if type(fifo) is not bool:
             raise ValueError(f"{address}: explicit boolean fifo_queue is required.")
         if not fifo and "monthly_fifo_request_units" in selected_usage:
             raise ValueError(f"{address}: FIFO request units require a FIFO queue.")
     elif resource_type == "aws_dynamodb_table":
-        if _scalar(attributes.get("billing_mode")) != "PAY_PER_REQUEST" or _scalar(attributes.get("table_class")) != "STANDARD":
+        if values.get("billing_mode") != "PAY_PER_REQUEST" or values.get("table_class") != "STANDARD":
             raise ValueError(f"{address}: explicit PAY_PER_REQUEST billing and STANDARD table class are required.")
     elif resource_type == "aws_sns_topic":
-        fifo = _scalar(attributes.get("fifo_topic"))
+        fifo = values.get("fifo_topic")
         if type(fifo) is not bool:
             raise ValueError(f"{address}: explicit boolean fifo_topic is required.")
         if fifo and "monthly_standard_request_units" in selected_usage:
@@ -512,7 +517,7 @@ def _validate_usage_configuration(
         if not fifo and "monthly_fifo_publish_requests" in selected_usage:
             raise ValueError(f"{address}: FIFO publish requests require a FIFO topic.")
     elif resource_type == "aws_athena_workgroup":
-        configuration = _scalar(attributes.get("configuration"))
+        configuration = values.get("configuration")
         engine = _scalar(configuration.get("engine_version")) if isinstance(configuration, dict) else None
         version = _scalar(engine.get("selected_engine_version")) if isinstance(engine, dict) else None
         expected = (
@@ -526,8 +531,8 @@ def _validate_usage_configuration(
         ):
             raise ValueError(f"{address}: one usage field matching explicit {expected} configuration is required.")
     elif resource_type == "aws_kinesis_stream":
-        mode = _scalar(attributes.get("stream_mode_details"))
-        shard_count = _scalar(attributes.get("shard_count"))
+        mode = values.get("stream_mode_details")
+        shard_count = values.get("shard_count")
         if (
             "dynamic" in attributes or not isinstance(mode, dict)
             or _scalar(mode.get("stream_mode")) != "PROVISIONED"
@@ -535,12 +540,10 @@ def _validate_usage_configuration(
         ):
             raise ValueError(f"{address}: explicit PROVISIONED stream mode and positive shard_count are required.")
     elif resource_type == "aws_nat_gateway":
-        connectivity = _scalar(attributes.get("connectivity_type", "public"))
-        availability = _scalar(attributes.get("availability_mode", "zonal"))
-        if connectivity != "public" or availability != "zonal":
+        if values.get("connectivity_type") != "public" or values.get("availability_mode") != "zonal":
             raise ValueError(f"{address}: NAT Gateway usage scenarios require public zonal connectivity.")
     elif resource_type == "aws_lb":
-        lb_type = _scalar(attributes.get("load_balancer_type", "application"))
+        lb_type = values.get("load_balancer_type")
         if lb_type not in ("application", "network"):
             raise ValueError(f"{address}: explicit application or network load_balancer_type is required.")
         if lb_type == "application" and set(selected_usage) & {"monthly_nlb_hours", "monthly_nlb_lcu_hours"}:
@@ -820,7 +823,11 @@ def estimate_root_module(
                         raise ValueError(region_error or "Resource region cannot be resolved.")
                     if resource_type in STATIC_MODELS and row["monthly_usd"] is None:
                         raise ValueError("The fixed-cost configuration could not be priced.")
-                    normalized = {key: _scalar(value) for key, value in attributes.items()}
+                    normalized = apply_defaults(
+                        resource_type,
+                        {key: _scalar(value) for key, value in attributes.items()},
+                        frozenset(attributes),
+                    )
                     configuration = normalized.get("configuration")
                     if isinstance(configuration, dict):
                         configuration = {key: _scalar(value) for key, value in configuration.items()}

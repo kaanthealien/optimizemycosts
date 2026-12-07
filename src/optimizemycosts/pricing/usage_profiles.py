@@ -28,7 +28,7 @@ def profile_usage(profile: UsageProfile, resource_type: str, attributes: dict) -
     quantities = {key: Decimal(value * factor) for key, value in _BASE.get(resource_type, {}).items()}
     if resource_type == "aws_lambda_function":
         memory = attributes.get("memory_size")
-        if type(memory) is int and 128 <= memory <= 10240:
+        if type(memory) is int and 128 <= memory <= 32768:
             quantities["monthly_duration_gb_seconds"] = Decimal(1_000_000 * factor * memory) / Decimal(5120)
     elif resource_type == "aws_sqs_queue":
         fifo = attributes.get("fifo_queue")
