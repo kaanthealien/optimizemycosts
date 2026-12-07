@@ -2,9 +2,9 @@ Output assets/demo.gif
 
 Set Shell "bash"
 Set FontFamily "DejaVu Sans Mono"
-Set FontSize 13
-Set Width 1500
-Set Height 820
+Set FontSize 12
+Set Width 1550
+Set Height 1120
 Set Padding 20
 Set Theme "Catppuccin Mocha"
 Set WindowBar Colorful
@@ -16,7 +16,7 @@ Sleep 500ms
 Show
 
 Sleep 1s
-Type "optimizemycosts scan --pricing-source public examples/demo.tf"
+Type "optimizemycosts estimate examples/ --offline"
 Sleep 500ms
 Enter
 
