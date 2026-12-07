@@ -57,8 +57,34 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
           alarm_name = "rollup"
           alarm_rule = "ALARM(cpu) OR ALARM(fast)"
         }
+        resource "aws_cloudwatch_dashboard" "ops" {
+          dashboard_name = "ops"
+          dashboard_body = "{}"
+        }
         resource "aws_route53_zone" "primary" {
           name = "example.com"
+        }
+        resource "aws_route53_health_check" "calc" {
+          type = "CALCULATED"
+        }
+        resource "aws_route53_health_check" "cw" {
+          type = "CLOUDWATCH_METRIC"
+        }
+        resource "aws_route53_health_check" "http_unknown" {
+          type = "HTTPS"
+          fqdn = "example.com"
+        }
+        resource "aws_wafv2_web_acl" "regional" {
+          name  = "regional"
+          scope = "REGIONAL"
+        }
+        resource "aws_wafv2_web_acl" "cloudfront" {
+          name  = "cf"
+          scope = "CLOUDFRONT"
+        }
+        resource "aws_wafv2_web_acl" "unknown_scope" {
+          name  = "dyn"
+          scope = var.scope
         }
         resource "aws_vpc_endpoint" "ecr" {
           vpc_endpoint_type = "Interface"
@@ -83,7 +109,12 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
         "aws_cloudwatch_metric_alarm.cpu": rate(region, "cloudwatch_alarm_standard_month"),
         "aws_cloudwatch_metric_alarm.fast": rate(region, "cloudwatch_alarm_high_resolution_month"),
         "aws_cloudwatch_composite_alarm.rollup": rate(region, "cloudwatch_alarm_composite_month"),
+        "aws_cloudwatch_dashboard.ops": rate(region, "cloudwatch_dashboard_month"),
         "aws_route53_zone.primary": rate(region, "route53_hosted_zone_month"),
+        "aws_route53_health_check.calc": rate(region, "route53_health_check_aws_month"),
+        "aws_route53_health_check.cw": rate(region, "route53_health_check_aws_month"),
+        "aws_wafv2_web_acl.regional": rate(region, "wafv2_web_acl_month"),
+        "aws_wafv2_web_acl.cloudfront": rate(region, "wafv2_web_acl_global_month"),
         # One network interface per subnet; the subnet IDs themselves need not be resolved.
         "aws_vpc_endpoint.ecr": rate(region, "vpc_interface_endpoint_hours") * 730 * 3,
         "aws_vpn_connection.site": rate(region, "vpn_connection_hours") * 730,
@@ -97,6 +128,8 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
         assert row["monthly_usd"] == round(float(amount), 2), address
         assert row["excluded_components"], address
     assert rows["aws_kms_key.keys"]["catalog_pricing"]["quantity"] == 3
+    for address in ("aws_route53_health_check.http_unknown", "aws_wafv2_web_acl.unknown_scope"):
+        assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
 
 
 def test_fixed_fee_models_match_independent_evidence():
@@ -106,6 +139,10 @@ def test_fixed_fee_models_match_independent_evidence():
         "secretsmanager_secret": "secretsmanager_secret_month",
         "cloudwatch_alarm_standard": "cloudwatch_alarm_standard_month",
         "cloudwatch_alarm_high_resolution": "cloudwatch_alarm_high_resolution_month",
+        "cloudwatch_dashboard": "cloudwatch_dashboard_month",
+        "route53_health_check_aws": "route53_health_check_aws_month",
+        "wafv2_web_acl": "wafv2_web_acl_month",
+        "wafv2_web_acl_global": "wafv2_web_acl_global_month",
         "cloudwatch_alarm_composite": "cloudwatch_alarm_composite_month",
         "route53_hosted_zone": "route53_hosted_zone_month",
         "vpc_interface_endpoint": "vpc_interface_endpoint_hours",
@@ -256,7 +293,11 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
         plan_change("aws_vpn_connection", "site", ["create"], None, vpn),
         plan_change("aws_ec2_transit_gateway_vpc_attachment", "app", ["create"], None, attachment),
         plan_change("aws_cloudwatch_composite_alarm", "rollup", ["create"], None, {"alarm_name": "rollup"}),
+        plan_change("aws_cloudwatch_dashboard", "ops", ["create"], None, {"dashboard_name": "ops"}),
         plan_change("aws_route53_zone", "primary", ["create"], None, {"name": "example.com"}),
+        plan_change("aws_route53_health_check", "calc", ["create"], None, {"type": "CALCULATED"}),
+        plan_change("aws_wafv2_web_acl", "regional", ["create"], None, {"name": "r", "scope": "REGIONAL"}),
+        plan_change("aws_wafv2_web_acl", "cf", ["create"], None, {"name": "c", "scope": "CLOUDFRONT"}),
     ])
     hours = float(rate(PLAN_REGION, "vpc_interface_endpoint_hours"))
     assert by_name["aws_kms_key.k"].optimized_monthly_cost == round(float(rate(PLAN_REGION, "kms_key_month")), 2)
@@ -280,8 +321,16 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
         float(rate(PLAN_REGION, "transit_gateway_vpc_attachment_hours") * 730), 2)
     assert by_name["aws_cloudwatch_composite_alarm.rollup"].optimized_monthly_cost == round(
         float(rate(PLAN_REGION, "cloudwatch_alarm_composite_month")), 2)
+    assert by_name["aws_cloudwatch_dashboard.ops"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "cloudwatch_dashboard_month")), 2)
     assert by_name["aws_route53_zone.primary"].optimized_monthly_cost == round(
         float(rate(PLAN_REGION, "route53_hosted_zone_month")), 2)
+    assert by_name["aws_route53_health_check.calc"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "route53_health_check_aws_month")), 2)
+    assert by_name["aws_wafv2_web_acl.regional"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "wafv2_web_acl_month")), 2)
+    assert by_name["aws_wafv2_web_acl.cf"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "wafv2_web_acl_global_month")), 2)
     assert plan_completeness(findings)["counts"]["unknown"] == 0
 
 

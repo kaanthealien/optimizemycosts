@@ -43,7 +43,8 @@ DEFAULT_REGIONS = (
 )
 OFFERS = (
     "AmazonEC2", "AmazonVPC", "AWSELB", "AmazonRDS", "AmazonElastiCache", "AmazonRedshift", "AmazonES",
-    "awskms", "AWSSecretsManager", "AmazonCloudWatch",
+    "awskms", "AWSSecretsManager", "AmazonCloudWatch", "AmazonCloudWatchGlobal",
+    "AmazonRoute53", "awswaf", "awswafGlobal",
 )
 P = "{P}"  # region usage-type prefix placeholder
 R = "{R}"  # full region code prefix placeholder ("eu-central-1-")
@@ -78,11 +79,24 @@ SELECTORS: dict[str, tuple[str, str | None, str, str]] = {
     "cloudwatch_alarm_composite_month": (
         "AmazonCloudWatch", "Alarm", rf"^{P}CW:CompositeAlarmMonitorUsage$", "Alarms",
     ),
+    "cloudwatch_dashboard_month": (
+        "AmazonCloudWatchGlobal", "Dashboard", r"^DashboardsUsageHour-Basic$", "Dashboards",
+    ),
     "route53_hosted_zone_month": (
         "AmazonRoute53", "DNS Zone", r"^HostedZone$", "HostedZone",
     ),
+    "route53_health_check_aws_month": (
+        "AmazonRoute53", "DNS Health Check", r"^Health-Check-AWS$", "Mo",
+    ),
+    "wafv2_web_acl_month": (
+        "awswaf", "Web Application Firewall", rf"^{P}WebACLV2$", "Month",
+    ),
+    "wafv2_web_acl_global_month": (
+        "awswafGlobal", "Web Application Firewall", r"^Global-WebACLV2$", "Month",
+    ),
     "nlb_hours": ("AWSELB", "Load Balancer-Network", rf"^{P}LoadBalancerUsage$", "Hrs"),
 }
+BEGIN_RANGES: dict[str, str] = {"route53_health_check_aws_month": "50"}
 # Extra attribute equality required next to the usage type; keeps Outposts and other locations out.
 EXTRA_ATTRIBUTES: dict[str, dict[str, str]] = {
     "vpc_interface_endpoint_hours": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
@@ -93,6 +107,8 @@ EXTRA_ATTRIBUTES: dict[str, dict[str, str]] = {
     },
     "alb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Application"},
     "nlb_hours": {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
+    "wafv2_web_acl_month": {"group": "Web ACL"},
+    "wafv2_web_acl_global_month": {"group": "Web ACL"},
 }
 
 # table -> selector. ``usage`` maps a deployment/variant label to the usage-type stem that follows
@@ -166,6 +182,10 @@ RELEVANT_FAMILIES = {
     "awskms": {"Encryption Key"},
     "AWSSecretsManager": {"Secret"},
     "AmazonCloudWatch": {"Alarm"},
+    "AmazonCloudWatchGlobal": {"Dashboard"},
+    "AmazonRoute53": {"DNS Zone", "DNS Health Check"},
+    "awswaf": {"Web Application Firewall"},
+    "awswafGlobal": {"Web Application Firewall"},
 }
 _VPC_GROUPS = {"VPCPublicIPv4Address", "VPCIPv4ContiguousBlocks", "AWSTransitGateway"}
 _GP2 = re.compile(r"^(?P<prefix>(?:[A-Z0-9]+-)?)EBS:VolumeUsage\.gp2$")
@@ -248,7 +268,7 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
     # The VPC, CloudWatch and Secrets Manager offers may do the same; adding the alternative only widens
     # the match for those offers.
     effective = prefixes + (
-        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager"} and prefixes == ("",) else ()
+        ("USE1-",) if offer in {"AmazonVPC", "AmazonCloudWatch", "AWSSecretsManager", "awswaf"} and prefixes == ("",) else ()
     )
     prefix_regex = "(?:" + "|".join(re.escape(p) for p in effective) + ")"
 
@@ -303,9 +323,10 @@ def _scan_offer(path: Path, offer: str, prefixes: tuple[str, ...] | None, region
     components = {}
     for name, skus in chosen.items():
         unit = SELECTORS[name][3]
+        expected_begin = BEGIN_RANGES.get(name, "0")
         found = [
             {**rate, "sku": sku, "usage_type": products[sku]["attributes"].get("usagetype")}
-            for sku in skus for rate in rates.get(sku, []) if rate["unit"] == unit and rate["begin"] == "0"
+            for sku in skus for rate in rates.get(sku, []) if rate["unit"] == unit and rate["begin"] == expected_begin
         ]
         components[name] = {"expected_unit": unit, "candidates": found, "unique": len(found) == 1}
 

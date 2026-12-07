@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-03T14:58:20Z",
+  "generated_at": "2026-12-07T16:16:24Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -381,12 +381,54 @@
       },
       {
         "components": {
+          "cloudwatch_dashboard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$3.00 per Dashboard per Month",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "5P8PBB6MXV325TDC",
+                "unit": "Dashboards",
+                "usage_type": "DashboardsUsageHour-Basic",
+                "usd": "3.0000000000"
+              }
+            ],
+            "expected_unit": "Dashboards",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatchGlobal",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
+      },
+      {
+        "components": {
+          "route53_health_check_aws_month": {
+            "candidates": [
+              {
+                "begin": "50",
+                "description": "$0.50 per Health Check for additional Health Checks of AWS endpoints",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "URRRFRNVRT3XZBG6",
+                "unit": "Mo",
+                "usage_type": "Health-Check-AWS",
+                "usd": "0.5000000000"
+              }
+            ],
+            "expected_unit": "Mo",
+            "unique": true
+          },
           "route53_hosted_zone_month": {
             "candidates": [
               {
                 "begin": "0",
                 "description": "$0.50 per Hosted Zone for the first 25 Hosted Zones",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "25",
                 "sku": "KVPGEJE88UW8S779",
                 "unit": "HostedZone",
@@ -399,8 +441,63 @@
           }
         },
         "offer": "AmazonRoute53",
-        "publication_date": "2026-11-18T19:15:48Z",
-        "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json"
+        "offer_version": "20261204183658",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-12-04T18:36:58Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "MNHRZ7S2CTEJFVAQ",
+                "unit": "Month",
+                "usage_type": "APN1-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswaf",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_global_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DYTQ8YBXB7SEXYTZ",
+                "unit": "Month",
+                "usage_type": "Global-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswafGlobal",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "APN1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
       }
     ],
     "ap-southeast-1": [
@@ -780,12 +877,54 @@
       },
       {
         "components": {
+          "cloudwatch_dashboard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$3.00 per Dashboard per Month",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "5P8PBB6MXV325TDC",
+                "unit": "Dashboards",
+                "usage_type": "DashboardsUsageHour-Basic",
+                "usd": "3.0000000000"
+              }
+            ],
+            "expected_unit": "Dashboards",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatchGlobal",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
+      },
+      {
+        "components": {
+          "route53_health_check_aws_month": {
+            "candidates": [
+              {
+                "begin": "50",
+                "description": "$0.50 per Health Check for additional Health Checks of AWS endpoints",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "URRRFRNVRT3XZBG6",
+                "unit": "Mo",
+                "usage_type": "Health-Check-AWS",
+                "usd": "0.5000000000"
+              }
+            ],
+            "expected_unit": "Mo",
+            "unique": true
+          },
           "route53_hosted_zone_month": {
             "candidates": [
               {
                 "begin": "0",
                 "description": "$0.50 per Hosted Zone for the first 25 Hosted Zones",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "25",
                 "sku": "KVPGEJE88UW8S779",
                 "unit": "HostedZone",
@@ -798,8 +937,63 @@
           }
         },
         "offer": "AmazonRoute53",
-        "publication_date": "2026-11-18T19:15:48Z",
-        "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json"
+        "offer_version": "20261204183658",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-12-04T18:36:58Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "662KTAGFABFH9R5Q",
+                "unit": "Month",
+                "usage_type": "APS1-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswaf",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_global_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DYTQ8YBXB7SEXYTZ",
+                "unit": "Month",
+                "usage_type": "Global-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswafGlobal",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "APS1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
       }
     ],
     "eu-central-1": [
@@ -1179,12 +1373,54 @@
       },
       {
         "components": {
+          "cloudwatch_dashboard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$3.00 per Dashboard per Month",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "5P8PBB6MXV325TDC",
+                "unit": "Dashboards",
+                "usage_type": "DashboardsUsageHour-Basic",
+                "usd": "3.0000000000"
+              }
+            ],
+            "expected_unit": "Dashboards",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatchGlobal",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
+      },
+      {
+        "components": {
+          "route53_health_check_aws_month": {
+            "candidates": [
+              {
+                "begin": "50",
+                "description": "$0.50 per Health Check for additional Health Checks of AWS endpoints",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "URRRFRNVRT3XZBG6",
+                "unit": "Mo",
+                "usage_type": "Health-Check-AWS",
+                "usd": "0.5000000000"
+              }
+            ],
+            "expected_unit": "Mo",
+            "unique": true
+          },
           "route53_hosted_zone_month": {
             "candidates": [
               {
                 "begin": "0",
                 "description": "$0.50 per Hosted Zone for the first 25 Hosted Zones",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "25",
                 "sku": "KVPGEJE88UW8S779",
                 "unit": "HostedZone",
@@ -1197,8 +1433,63 @@
           }
         },
         "offer": "AmazonRoute53",
-        "publication_date": "2026-11-18T19:15:48Z",
-        "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json"
+        "offer_version": "20261204183658",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-12-04T18:36:58Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "VVVXD45JXDPJHEXT",
+                "unit": "Month",
+                "usage_type": "EUC1-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswaf",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_global_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DYTQ8YBXB7SEXYTZ",
+                "unit": "Month",
+                "usage_type": "Global-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswafGlobal",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "EUC1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
       }
     ],
     "eu-west-1": [
@@ -1580,12 +1871,54 @@
       },
       {
         "components": {
+          "cloudwatch_dashboard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$3.00 per Dashboard per Month",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "5P8PBB6MXV325TDC",
+                "unit": "Dashboards",
+                "usage_type": "DashboardsUsageHour-Basic",
+                "usd": "3.0000000000"
+              }
+            ],
+            "expected_unit": "Dashboards",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatchGlobal",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
+      },
+      {
+        "components": {
+          "route53_health_check_aws_month": {
+            "candidates": [
+              {
+                "begin": "50",
+                "description": "$0.50 per Health Check for additional Health Checks of AWS endpoints",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "URRRFRNVRT3XZBG6",
+                "unit": "Mo",
+                "usage_type": "Health-Check-AWS",
+                "usd": "0.5000000000"
+              }
+            ],
+            "expected_unit": "Mo",
+            "unique": true
+          },
           "route53_hosted_zone_month": {
             "candidates": [
               {
                 "begin": "0",
                 "description": "$0.50 per Hosted Zone for the first 25 Hosted Zones",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "25",
                 "sku": "KVPGEJE88UW8S779",
                 "unit": "HostedZone",
@@ -1598,8 +1931,63 @@
           }
         },
         "offer": "AmazonRoute53",
-        "publication_date": "2026-11-18T19:15:48Z",
-        "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json"
+        "offer_version": "20261204183658",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-12-04T18:36:58Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "KUST4FYHWUQZAFNN",
+                "unit": "Month",
+                "usage_type": "EU-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswaf",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_global_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DYTQ8YBXB7SEXYTZ",
+                "unit": "Month",
+                "usage_type": "Global-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswafGlobal",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "EU-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
       }
     ],
     "us-east-1": [
@@ -1985,12 +2373,54 @@
       },
       {
         "components": {
+          "cloudwatch_dashboard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$3.00 per Dashboard per Month",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "5P8PBB6MXV325TDC",
+                "unit": "Dashboards",
+                "usage_type": "DashboardsUsageHour-Basic",
+                "usd": "3.0000000000"
+              }
+            ],
+            "expected_unit": "Dashboards",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatchGlobal",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          ""
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
+      },
+      {
+        "components": {
+          "route53_health_check_aws_month": {
+            "candidates": [
+              {
+                "begin": "50",
+                "description": "$0.50 per Health Check for additional Health Checks of AWS endpoints",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "URRRFRNVRT3XZBG6",
+                "unit": "Mo",
+                "usage_type": "Health-Check-AWS",
+                "usd": "0.5000000000"
+              }
+            ],
+            "expected_unit": "Mo",
+            "unique": true
+          },
           "route53_hosted_zone_month": {
             "candidates": [
               {
                 "begin": "0",
                 "description": "$0.50 per Hosted Zone for the first 25 Hosted Zones",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "25",
                 "sku": "KVPGEJE88UW8S779",
                 "unit": "HostedZone",
@@ -2003,8 +2433,64 @@
           }
         },
         "offer": "AmazonRoute53",
-        "publication_date": "2026-11-18T19:15:48Z",
-        "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json"
+        "offer_version": "20261204183658",
+        "prefixes": [
+          ""
+        ],
+        "publication_date": "2026-12-04T18:36:58Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "KF2QAJUBXF7XNYSM",
+                "unit": "Month",
+                "usage_type": "USE1-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswaf",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "",
+          "USE1-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_global_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DYTQ8YBXB7SEXYTZ",
+                "unit": "Month",
+                "usage_type": "Global-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswafGlobal",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          ""
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
       }
     ],
     "us-west-2": [
@@ -2386,12 +2872,54 @@
       },
       {
         "components": {
+          "cloudwatch_dashboard_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$3.00 per Dashboard per Month",
+                "effective_date": "2026-11-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "5P8PBB6MXV325TDC",
+                "unit": "Dashboards",
+                "usage_type": "DashboardsUsageHour-Basic",
+                "usd": "3.0000000000"
+              }
+            ],
+            "expected_unit": "Dashboards",
+            "unique": true
+          }
+        },
+        "offer": "AmazonCloudWatchGlobal",
+        "offer_version": "20261125150240",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-11-25T15:02:40Z"
+      },
+      {
+        "components": {
+          "route53_health_check_aws_month": {
+            "candidates": [
+              {
+                "begin": "50",
+                "description": "$0.50 per Health Check for additional Health Checks of AWS endpoints",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "URRRFRNVRT3XZBG6",
+                "unit": "Mo",
+                "usage_type": "Health-Check-AWS",
+                "usd": "0.5000000000"
+              }
+            ],
+            "expected_unit": "Mo",
+            "unique": true
+          },
           "route53_hosted_zone_month": {
             "candidates": [
               {
                 "begin": "0",
                 "description": "$0.50 per Hosted Zone for the first 25 Hosted Zones",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "25",
                 "sku": "KVPGEJE88UW8S779",
                 "unit": "HostedZone",
@@ -2404,8 +2932,63 @@
           }
         },
         "offer": "AmazonRoute53",
-        "publication_date": "2026-11-18T19:15:48Z",
-        "url": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json"
+        "offer_version": "20261204183658",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-12-04T18:36:58Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "P8U9MVA785NR2FUT",
+                "unit": "Month",
+                "usage_type": "USW2-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswaf",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
+      },
+      {
+        "components": {
+          "wafv2_web_acl_global_month": {
+            "candidates": [
+              {
+                "begin": "0",
+                "description": "$5.00 per web ACL created (prorated hourly)",
+                "effective_date": "2026-12-01T00:00:00Z",
+                "end": "Inf",
+                "sku": "DYTQ8YBXB7SEXYTZ",
+                "unit": "Month",
+                "usage_type": "Global-WebACLV2",
+                "usd": "5.0000000000"
+              }
+            ],
+            "expected_unit": "Month",
+            "unique": true
+          }
+        },
+        "offer": "awswafGlobal",
+        "offer_version": "20261203020826",
+        "prefixes": [
+          "USW2-"
+        ],
+        "publication_date": "2026-12-03T02:08:26Z"
       }
     ]
   },
@@ -2438,6 +3021,12 @@
       "product_family": "Alarm",
       "unit": "Alarms",
       "usage_type_regex": "^{P}CW:AlarmMonitorUsage$"
+    },
+    "cloudwatch_dashboard_month": {
+      "offer": "AmazonCloudWatchGlobal",
+      "product_family": "Dashboard",
+      "unit": "Dashboards",
+      "usage_type_regex": "^DashboardsUsageHour-Basic$"
     },
     "ebs_gp2_storage": {
       "offer": "AmazonEC2",
@@ -2497,6 +3086,12 @@
       "unit": "Hrs",
       "usage_type_regex": "^{P}PublicIPv4:InUseAddress$"
     },
+    "route53_health_check_aws_month": {
+      "offer": "AmazonRoute53",
+      "product_family": "DNS Health Check",
+      "unit": "Mo",
+      "usage_type_regex": "^Health-Check-AWS$"
+    },
     "route53_hosted_zone_month": {
       "offer": "AmazonRoute53",
       "product_family": "DNS Zone",
@@ -2537,6 +3132,24 @@
       "product_family": "Cloud Connectivity",
       "unit": "Hrs",
       "usage_type_regex": "^{P}VPN-Usage-Hours:ipsec\\.1$"
+    },
+    "wafv2_web_acl_global_month": {
+      "attributes": {
+        "group": "Web ACL"
+      },
+      "offer": "awswafGlobal",
+      "product_family": "Web Application Firewall",
+      "unit": "Month",
+      "usage_type_regex": "^Global-WebACLV2$"
+    },
+    "wafv2_web_acl_month": {
+      "attributes": {
+        "group": "Web ACL"
+      },
+      "offer": "awswaf",
+      "product_family": "Web Application Firewall",
+      "unit": "Month",
+      "usage_type_regex": "^{P}WebACLV2$"
     }
   },
   "table_selectors": {

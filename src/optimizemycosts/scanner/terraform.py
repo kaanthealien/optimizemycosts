@@ -2179,6 +2179,8 @@ _PRICED_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "aws_cloudwatch_metric_alarm": ("metric_name", "period"),
     "aws_vpc_endpoint": ("vpc_endpoint_type", "subnet_ids"),
     "aws_vpn_connection": ("type",),
+    "aws_route53_health_check": ("type",),
+    "aws_wafv2_web_acl": ("scope",),
     "aws_rds_cluster_instance": ("instance_class", "engine"),
 }
 _AURORA_CLUSTER_FIELDS = ("engine", "storage_type", *guard_attributes("aws_rds_cluster"))
@@ -2190,7 +2192,10 @@ _FIXED_FEE_PLAN_LABELS = {
     "aws_secretsmanager_secret": "Secrets Manager secret",
     "aws_cloudwatch_metric_alarm": "CloudWatch metric alarm",
     "aws_cloudwatch_composite_alarm": "CloudWatch composite alarm",
+    "aws_cloudwatch_dashboard": "CloudWatch dashboard",
     "aws_route53_zone": "Route 53 hosted zone",
+    "aws_route53_health_check": "Route 53 health check",
+    "aws_wafv2_web_acl": "WAFv2 Web ACL",
     "aws_vpc_endpoint": "VPC endpoint",
     "aws_vpn_connection": "Site-to-Site VPN connection",
     "aws_ec2_transit_gateway_vpc_attachment": "Transit Gateway VPC attachment",
@@ -2224,11 +2229,32 @@ _FIXED_FEE_PLAN_SCOPES = {
             "Referenced child alarms, SNS notifications, taxes, and discounts are excluded.",
         ),
     ),
+    "aws_cloudwatch_dashboard": (
+        "one dashboard's monthly charge only",
+        (
+            "Billed per dashboard per month; the account-wide 3-dashboard free tier is not applied.",
+            "Dashboard API requests, taxes, and discounts are excluded.",
+        ),
+    ),
     "aws_route53_zone": (
         "one hosted zone's base monthly charge only",
         (
             "Uses the first-25 hosted zones rate; account-wide volume discounts above 25 zones are not applied.",
             "DNS queries, health checks, extra records beyond 10,000, taxes, and discounts are excluded.",
+        ),
+    ),
+    "aws_route53_health_check": (
+        "one calculated or CloudWatch health check's monthly charge only",
+        (
+            "Uses the AWS endpoint basic rate; the account-wide first-50 free tier is not applied.",
+            "HTTP/HTTPS/TCP endpoint health checks stay unknown; taxes and discounts are excluded.",
+        ),
+    ),
+    "aws_wafv2_web_acl": (
+        "one WAFv2 Web ACL's base monthly charge only",
+        (
+            "Prorated hourly for the Web ACL itself (REGIONAL or CLOUDFRONT scope).",
+            "Rules, managed rule groups, requests, CAPTCHA/challenge, Shield Advanced waivers, taxes, and discounts are excluded.",
         ),
     ),
     "aws_vpc_endpoint": (
@@ -2262,6 +2288,10 @@ def _fixed_fee_values(resource_type: str, values: dict) -> dict:
         return {"metric_name": values.get("metric_name"), "period": values.get("period")}
     if resource_type == "aws_vpn_connection":
         return {"type": values.get("type")}
+    if resource_type == "aws_route53_health_check":
+        return {"type": values.get("type")}
+    if resource_type == "aws_wafv2_web_acl":
+        return {"scope": values.get("scope")}
     if resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         return {

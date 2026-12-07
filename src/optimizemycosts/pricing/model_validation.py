@@ -54,6 +54,7 @@ PRICING_OPENSEARCH = "https://aws.amazon.com/opensearch-service/pricing/"
 PRICING_KMS = "https://aws.amazon.com/kms/pricing/"
 PRICING_SECRETS_MANAGER = "https://aws.amazon.com/secrets-manager/pricing/"
 PRICING_CLOUDWATCH = "https://aws.amazon.com/cloudwatch/pricing/"
+PRICING_WAF = "https://aws.amazon.com/waf/pricing/"
 PRICING_PRIVATELINK = "https://aws.amazon.com/privatelink/pricing/"
 PRICING_VPN = "https://aws.amazon.com/vpn/pricing/"
 PRICING_TRANSIT_GATEWAY = "https://aws.amazon.com/transit-gateway/pricing/"
@@ -781,6 +782,28 @@ MODELS: dict[str, ModelSpec] = {
         ),
         limitations=("Referenced child alarms and notification delivery are billed on their own resources.",),
     ),
+    "aws_cloudwatch_dashboard": ModelSpec(
+        resource_type="aws_cloudwatch_dashboard",
+        components=(
+            Component("dashboard_month", "priced", "one CloudWatch dashboard per month"),
+            Component("dashboard_api_requests", "usage", "GetDashboard/PutDashboard/ListDashboards API calls beyond free tier"),
+            Component("free_tier", "external", "account-wide 3-dashboard free tier is not applied"),
+        ),
+        priced_attributes=frozenset(),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "dashboard_body", "dashboard_name", "region", "dashboard_arn", "id", "account_id",
+        }),
+        evidence_components=("cloudwatch_dashboard_month",),
+        documents=(
+            _doc(PRICING_CLOUDWATCH, "CloudWatch dashboards are billed per dashboard per month ($3.00/dashboard/month); the account-wide free tier is not applied."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Account-wide 3-dashboard free tier and dashboard API request charges are excluded.",),
+    ),
     "aws_route53_zone": ModelSpec(
         resource_type="aws_route53_zone",
         components=(
@@ -803,6 +826,60 @@ MODELS: dict[str, ModelSpec] = {
             "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
         ),
         limitations=("Account-wide volume discount above 25 hosted zones and DNS query charges are excluded.",),
+    ),
+    "aws_route53_health_check": ModelSpec(
+        resource_type="aws_route53_health_check",
+        components=(
+            Component("aws_endpoint_health_check_month", "priced", "base monthly rate for CALCULATED or CLOUDWATCH_METRIC health checks"),
+            Component("free_tier_first_50_aws_checks", "external", "account-wide free tier for the first 50 AWS endpoint health checks is not applied"),
+            Component("endpoint_and_optional_feature_health_checks", "unmodeled-configuration", "HTTP/HTTPS/TCP/string-match/recovery-control health checks depend on AWS vs non-AWS target and optional features"),
+        ),
+        priced_attributes=frozenset({"type"}),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "arn", "child_health_threshold", "child_healthchecks", "cloudwatch_alarm_name",
+            "cloudwatch_alarm_region", "disabled", "enable_sni", "failure_threshold", "fqdn",
+            "id", "insufficient_data_health_status", "invert_healthcheck", "ip_address",
+            "measure_latency", "port", "reference_name", "regions", "request_interval",
+            "resource_path", "routing_control_arn", "search_string", "tags", "tags_all", "triggers",
+        }),
+        evidence_components=("route53_health_check_aws_month",),
+        documents=(
+            _doc(PRICING_ROUTE53, "Calculated and CloudWatch alarm health checks are billed at the AWS endpoint basic rate ($0.50/month after the first 50 account-wide AWS health checks)."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=(
+            "Only CALCULATED and CLOUDWATCH_METRIC health checks are priced; endpoint health checks stay unknown because configuration does not state whether the target is an AWS or non-AWS endpoint.",
+        ),
+    ),
+    "aws_wafv2_web_acl": ModelSpec(
+        resource_type="aws_wafv2_web_acl",
+        components=(
+            Component("web_acl_month", "priced", "base monthly charge per WAFv2 Web ACL (REGIONAL or CLOUDFRONT)"),
+            Component("rules_and_managed_rule_groups", "unmodeled-configuration", "per-rule ($1/month) and paid managed rule group fees (Bot Control, ATP, ACFP) are excluded"),
+            Component("web_requests_and_captcha", "usage", "web requests processed, CAPTCHA and challenge fees are usage-based"),
+            Component("shield_advanced", "external", "AWS Shield Advanced fee waivers are account-level and not applied"),
+        ),
+        priced_attributes=frozenset({"scope"}),
+        guard_attributes=frozenset(),
+        neutral_attributes=frozenset({
+            "application_integration_url", "arn", "association_config", "capacity", "captcha_config",
+            "challenge_config", "custom_response_body", "data_protection_config", "default_action",
+            "description", "id", "lock_token", "name", "name_prefix", "region", "rule", "rule_json",
+            "tags", "tags_all", "token_domains", "visibility_config",
+        }),
+        evidence_components=("wafv2_web_acl_month", "wafv2_web_acl_global_month"),
+        documents=(
+            _doc(PRICING_WAF, "AWS WAFv2 Web ACLs are billed $5.00 per Web ACL per month (prorated hourly) for REGIONAL and CLOUDFRONT scopes."),
+        ),
+        tests=(
+            "tests/test_fixed_fee_models.py::test_fixed_fee_models_price_one_unit_per_resource",
+            "tests/test_fixed_fee_models.py::test_plan_prices_fixed_fee_resources_through_their_lifecycle",
+        ),
+        limitations=("Base Web ACL monthly charge only; rules, managed rule groups, requests, CAPTCHA/challenge and Shield Advanced waivers are excluded.",),
     ),
     "aws_vpc_endpoint": ModelSpec(
         resource_type="aws_vpc_endpoint",
@@ -901,8 +978,20 @@ def _quote_for(pricing: Any, name: str, region: str) -> Any:
         "cloudwatch_alarm_composite_month": lambda: pricing.fixed_fee_quote(
             "cloudwatch_alarm_composite", region,
         ),
+        "cloudwatch_dashboard_month": lambda: pricing.fixed_fee_quote(
+            "cloudwatch_dashboard", region,
+        ),
         "route53_hosted_zone_month": lambda: pricing.fixed_fee_quote(
             "route53_hosted_zone", region,
+        ),
+        "route53_health_check_aws_month": lambda: pricing.fixed_fee_quote(
+            "route53_health_check_aws", region,
+        ),
+        "wafv2_web_acl_month": lambda: pricing.fixed_fee_quote(
+            "wafv2_web_acl", region,
+        ),
+        "wafv2_web_acl_global_month": lambda: pricing.fixed_fee_quote(
+            "wafv2_web_acl_global", region,
         ),
         "vpc_interface_endpoint_hours": lambda: pricing.fixed_fee_quote("vpc_interface_endpoint", region),
         "vpn_connection_hours": lambda: pricing.fixed_fee_quote("vpn_connection", region),

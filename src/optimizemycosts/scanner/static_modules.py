@@ -385,14 +385,16 @@ def _normalize_source(source: str) -> str:
 def _split_remote_source(source: str) -> tuple[str, str, str | None] | None:
     """(base, subdirectory, ref) of a remote source such as ``git::https://host/repo.git//aws/eks?ref=v1``.
 
-    Only ``ref`` and ``depth`` query parameters are accepted; a subdirectory may not leave the source.
+    Accepts ``ref`` and ``depth`` query parameters (plus ``version`` for ``tfr://`` registry sources);
+    a subdirectory may not leave the source.
     """
     base, _, query = source.partition("?")
+    is_tfr = base.startswith("tfr://")
     ref = None
     if query:
         for item in query.split("&"):
             key, _, value = item.partition("=")
-            if key == "ref" and value and ref is None:
+            if (key == "ref" or (is_tfr and key == "version")) and value and ref is None:
                 ref = value
             elif key != "depth":
                 return None
@@ -401,6 +403,8 @@ def _split_remote_source(source: str) -> tuple[str, str, str | None] | None:
     subdirectory = ""
     if split >= 0:
         base, subdirectory = base[:split], base[split + 2:].strip("/")
+        if subdirectory == ".":
+            subdirectory = ""
     if not base or any(part in {"", ".", ".."} for part in subdirectory.split("/") if subdirectory):
         return None
     return base, subdirectory, ref
