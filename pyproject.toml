@@ -8,7 +8,7 @@ license = { text = "MIT" }
 authors = [{ name = "OptimizeMyCosts" }]
 keywords = ["aws", "terraform", "terragrunt", "finops", "cost", "pricing", "cli"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
