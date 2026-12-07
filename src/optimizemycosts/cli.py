@@ -60,12 +60,12 @@ from optimizemycosts.scanner.model_coverage import provider_version_from_lock_fi
 
 app = typer.Typer(
     name="optimizemycosts",
-    help="Local, zero-trust cloud cost & AI risk scanner.",
+    help="Local, zero-trust AWS cost estimator for Terraform and Terragrunt.",
     no_args_is_help=True,
     add_completion=False,
 )
 console = Console()
-catalog_app = typer.Typer(help="Discover and inspect AWS public Price List offers.")
+catalog_app = typer.Typer(help="Inspect, verify, preload, and distribute AWS public Price List catalogs.")
 app.add_typer(catalog_app, name="catalog")
 
 ALL_SCANNERS = {
