@@ -430,7 +430,27 @@ def test_static_no_direct_charge_has_aws_reference_and_unknown_is_not_free(monke
     )
     result = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
     assert result.exit_code == 0, result.output
-    assert ";https://aws.amazon.com/vpc/faqs/\x1b\\" in output.getvalue()
+    import re
+
+    raw_out = output.getvalue()
+    plain_out = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", raw_out).split())
+    assert ";https://aws.amazon.com/vpc/faqs/\x1b\\" in raw_out
+    # By default not-created (count = 0) resources are hidden in the terminal table and summarized.
+    assert "aws_vpc.zero" not in plain_out
+    assert "not created 1 (hidden; use --all to show)" in plain_out
+    assert "├" in raw_out  # matrix row separators enabled
+
+    output_all = StringIO()
+    monkeypatch.setattr(
+        "optimizemycosts.cli.console",
+        Console(file=output_all, force_terminal=True, width=200, color_system="truecolor", no_color=False),
+    )
+    result_all = runner.invoke(app, ["estimate", str(tmp_path), "--offline", "--all"])
+    assert result_all.exit_code == 0, result_all.output
+    plain_all = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", output_all.getvalue()).split())
+    assert "aws_vpc.zero" in plain_all
+    assert "not created 1" in plain_all
+    assert "use --all to show" not in plain_all
 
 
 def test_static_estimate_rejects_empty_or_invalid_root(tmp_path):
