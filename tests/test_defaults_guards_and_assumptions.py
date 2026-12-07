@@ -138,6 +138,17 @@ def test_gp3_baseline_applies_only_to_gp3_and_redshift_nodes_only_below_multi_no
     }
 
 
+def test_static_values_treats_explicit_null_as_omitted_for_provider_defaults():
+    from optimizemycosts.scanner.static_cost import _static_values
+
+    ebs = _static_values("aws_ebs_volume", {"size": 20, "type": None})
+    assert ebs["type"] == "gp2"
+    nat_null_vpc = _static_values("aws_nat_gateway", {"vpc_id": None, "connectivity_type": None})
+    assert nat_null_vpc["availability_mode"] == "zonal" and nat_null_vpc["connectivity_type"] == "public"
+    nat_ref_vpc = _static_values("aws_nat_gateway", {"vpc_id": "${aws_vpc.main.id}"})
+    assert "availability_mode" not in nat_ref_vpc
+
+
 # ----------------------------------------------------------------------- operating-system assumption
 
 ONE_INSTANCE = 'provider "aws" {\n  region = "us-east-1"\n}\nresource "aws_instance" "web" {\n  instance_type = "m5.large"\n}\n'
