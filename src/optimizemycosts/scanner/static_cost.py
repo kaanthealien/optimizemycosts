@@ -182,6 +182,11 @@ def operating_system_assumption(pricing: object) -> dict | None:
     }
 
 
+def _configured_arguments(attributes: dict) -> frozenset[str]:
+    # In Terraform HCL, an argument set to null is equivalent to omitting it.
+    return frozenset(name for name, value in attributes.items() if _scalar(value) is not None)
+
+
 def _static_values(resource_type: str, attributes: dict) -> dict:
     """The argument values the plan path would see, from static configuration.
 
@@ -192,7 +197,7 @@ def _static_values(resource_type: str, attributes: dict) -> dict:
     spec = MODELS[resource_type]
     names = spec.priced_attributes | spec.guard_attributes
     values = {name: _scalar(attributes[name]) for name in names if name in attributes}
-    return apply_defaults(resource_type, values, frozenset(attributes))
+    return apply_defaults(resource_type, values, _configured_arguments(attributes))
 
 
 def _fill_priced_row(row: dict, quote, quantity: int, count: int, reason: str, monthly_usd: float | None = None) -> None:
@@ -295,9 +300,7 @@ def _static_aurora_tier(values: dict, siblings: dict, prefix: str) -> tuple[dict
         if labels is None or labels & set(_AURORA_CLUSTER_ARGUMENTS):
             return None, "Dynamic blocks on the cluster can change its storage type or mode."
     cluster_values = {name: _scalar(cluster[name]) for name in _AURORA_CLUSTER_ARGUMENTS if name in cluster}
-    # An argument set to null is the same as an omitted one, so a default may still apply to it.
-    configured = frozenset(name for name, value in cluster.items() if _scalar(value) is not None)
-    cluster_values = apply_defaults("aws_rds_cluster", cluster_values, configured)
+    cluster_values = apply_defaults("aws_rds_cluster", cluster_values, _configured_arguments(cluster))
     tier, reason = cluster_storage_tier(cluster_values)
     if tier is None:
         return None, reason
@@ -486,7 +489,7 @@ def _validate_usage_configuration(
     values = apply_defaults(
         resource_type,
         {key: _scalar(value) for key, value in attributes.items()},
-        frozenset(attributes),
+        _configured_arguments(attributes),
     )
     if resource_type == "aws_lambda_function":
         architecture = _scalar(values.get("architectures"))
@@ -826,7 +829,7 @@ def estimate_root_module(
                     normalized = apply_defaults(
                         resource_type,
                         {key: _scalar(value) for key, value in attributes.items()},
-                        frozenset(attributes),
+                        _configured_arguments(attributes),
                     )
                     configuration = normalized.get("configuration")
                     if isinstance(configuration, dict):
