@@ -21,7 +21,9 @@ from optimizemycosts.pricing.model_audit import audit_usage_models
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
 from optimizemycosts.pricing.distributed import DistributedCatalogPricing
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
+from optimizemycosts.pricing.aws import PublicCatalogPricing
 from optimizemycosts.pricing.usage import estimate_usage, load_usage, s3_standard_storage
+from optimizemycosts.pricing.usage_profiles import profile_usage
 from optimizemycosts.scanner.static_cost import estimate_root_module
 
 
@@ -705,6 +707,93 @@ def test_model_audit_checks_both_lambda_architectures(tmp_path):
     }
 
 
+def test_usage_profiles_preserve_baseline_and_explicit_overrides(tmp_path):
+    _create_s3_fixture(tmp_path)
+    _create_usage_fixtures(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "main.tf").write_text("""
+        provider "aws" { region = "eu-central-1" }
+        resource "aws_s3_bucket" "profile" {}
+        resource "aws_s3_bucket" "override" {}
+        resource "aws_s3_bucket" "dynamic" { count = var.unknown }
+        resource "aws_lambda_function" "worker" { architectures = ["x86_64"] memory_size = 512 }
+        resource "aws_lambda_function" "unknown" { architectures = var.architecture }
+        resource "aws_sqs_queue" "fifo" { fifo_queue = true }
+        resource "aws_sqs_queue" "missing" {}
+        resource "aws_kms_key" "key" {}
+        resource "aws_secretsmanager_secret" "secret" {}
+    """)
+    usage_file = tmp_path / "usage.json"
+    usage_file.write_text(json.dumps({"aws_s3_bucket.override": {"standard_storage_gb_month": 150}}))
+    pricing = PublicCatalogPricing(region="eu-central-1", offline=True)
+    class FixtureCatalog(OfferCatalog):
+        def fetch(self, service, region, **kwargs):
+            return self.root / "offers" / service / f"{region}.sqlite3", {"publicationDate": "2026-01-02T00:00:00Z"}
+
+    catalog = FixtureCatalog(cache_dir=tmp_path / "producer", offline=True)
+    baseline = estimate_root_module(source, pricing)
+    result = estimate_root_module(
+        source, pricing, usage=load_usage(usage_file), usage_catalog=catalog, usage_profile="small",
+    )
+    rows = {row["address"]: row for row in result["resources"]}
+    baseline_rows = {row["address"]: row for row in baseline["resources"]}
+    assert rows["aws_s3_bucket.profile"]["status"] == baseline_rows["aws_s3_bucket.profile"]["status"] == "unknown"
+    assert rows["aws_s3_bucket.profile"]["usage_profile"]["monthly_usd"] == 2.0
+    assert rows["aws_s3_bucket.override"]["status"] == "scenario"
+    assert rows["aws_s3_bucket.override"]["monthly_usd"] == 2.5
+    assert "usage_profile" not in rows["aws_s3_bucket.override"]
+    assert rows["aws_lambda_function.worker"]["usage_profile"]["quantities"]["monthly_duration_gb_seconds"] == "100000"
+    assert rows["aws_sqs_queue.fifo"]["usage_profile"]["quantities"] == {"monthly_fifo_request_units": "1000000"}
+    for address in ("aws_kms_key.key", "aws_secretsmanager_secret.secret"):
+        assert rows[address]["status"] == baseline_rows[address]["status"] == "partial"
+        assert rows[address]["monthly_usd"] == baseline_rows[address]["monthly_usd"]
+        assert rows[address]["usage_profile"]["status"] == "scenario"
+    for address in ("aws_s3_bucket.dynamic", "aws_lambda_function.unknown", "aws_sqs_queue.missing"):
+        assert rows[address]["usage_profile"]["status"] == "unavailable"
+        assert rows[address]["usage_profile"]["reason"]
+    assert result["usage_profile"]["calculated"] == 5
+    assert result["usage_profile"]["unavailable"] == 3
+    assert result["cost_completeness"]["is_complete"] is False
+    assert "usage_profile" not in baseline
+
+    class MissingCatalog:
+        def prices(self, service, region, **kwargs):
+            raise OfferCatalogError("Offer is not cached.")
+
+    missing = estimate_root_module(source, pricing, usage_catalog=MissingCatalog(), usage_profile="small")
+    missing_rows = {row["address"]: row for row in missing["resources"]}
+    assert missing_rows["aws_s3_bucket.profile"]["usage_profile"]["status"] == "unavailable"
+    assert "Offer is not cached" in missing_rows["aws_s3_bucket.profile"]["usage_profile"]["reason"]
+
+
+def test_profile_values_cover_existing_models_and_scale_usage():
+    from optimizemycosts.pricing.usage import _USAGE_FIELDS
+
+    configurations = {
+        "aws_sqs_queue": {"fifo_queue": True},
+        "aws_sns_topic": {"fifo_topic": False},
+        "aws_athena_workgroup": {"configuration": {"engine_version": {"selected_engine_version": "Athena engine version 3"}}},
+        "aws_kinesis_stream": {"shard_count": 2},
+        "aws_lb": {"load_balancer_type": "network"},
+    }
+    for resource_type, fields in _USAGE_FIELDS.items():
+        attributes = configurations.get(resource_type, {})
+        small = profile_usage("small", resource_type, attributes)
+        large = profile_usage("large", resource_type, attributes)
+        assert small and set(small) <= fields
+        assert set(small) == set(large)
+    assert profile_usage("large", "aws_s3_bucket", {})["standard_storage_gb_month"] == Decimal(10000)
+    assert profile_usage("large", "aws_kinesis_stream", {"shard_count": 2})["monthly_standard_shard_hours"] == Decimal(1460)
+
+
+def test_usage_profile_requires_a_regional_catalog(tmp_path):
+    (tmp_path / "main.tf").write_text('resource "aws_s3_bucket" "data" {}')
+    result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--usage-profile", "small"])
+    assert result.exit_code == 2
+    assert "--pricing-source aws-regional or distributed" in result.output
+
+
 def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path):
     _create_s3_fixture(tmp_path)
     _create_usage_fixtures(tmp_path)
@@ -821,6 +910,31 @@ def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path)
         before = list(requests)
         offline = runner.invoke(app, [*args, "--offline"])
         assert offline.exit_code == 0, offline.output
+        assert requests == before
+        profile_args = [
+            "estimate", str(source), "--pricing-source", "distributed", "--catalog-url", url,
+            "--usage-profile", "medium", "--offline",
+        ]
+        profile_result = runner.invoke(app, [*profile_args, "--json"])
+        assert profile_result.exit_code == 0, profile_result.output
+        profile_data = json.loads(profile_result.stdout)
+        profiled = {row["address"]: row for row in profile_data["resources"]}
+        assert profile_data["usage_profile"]["name"] == "medium"
+        assert profiled["aws_s3_bucket.data"]["status"] == "unknown"
+        assert profiled["aws_s3_bucket.data"]["usage_profile"]["quantities"] == {"standard_storage_gb_month": "1000"}
+        assert profiled["aws_s3_bucket.data"]["usage_profile"]["status"] == "scenario"
+        for address in (
+            "aws_s3_bucket.data", "aws_lambda_function.arm", "aws_cloudwatch_log_group.logs",
+            "aws_ecr_repository.repo", "aws_apigatewayv2_api.api", "aws_sqs_queue.fifo",
+            "aws_dynamodb_table.db", "aws_sns_topic.fifo", "aws_athena_workgroup.sql",
+            "aws_athena_workgroup.spark", "aws_kinesis_stream.provisioned",
+        ):
+            assert profiled[address]["usage_profile"]["status"] == "scenario", profiled[address]["usage_profile"]
+        assert profile_data["cost_completeness"]["is_complete"] is False
+        terminal = runner.invoke(app, profile_args)
+        assert terminal.exit_code == 0, terminal.output
+        assert "Illustrative" in terminal.output and "medium" in terminal.output
+        assert "not measured usage" in terminal.output
         assert requests == before
         generic = runner.invoke(app, [
             "catalog", "estimate", "AmazonS3", "--region", "eu-central-1", "--sku", "S3SKU",

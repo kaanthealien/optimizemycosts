@@ -307,14 +307,20 @@ def _optional_attribute_defaults(type_expression: object) -> tuple[str, dict[str
 
 def _module_variables(documents: list[tuple[Path, dict]], supplied: dict, *, unknown_defaults: bool = False) -> dict:
     variables = {}
+    nonnullable_defaults = {}
     optional_attributes: dict[str, tuple[str, dict[str, Any]]] = {}
     for _, document in documents:
         for name, config in _blocks(document, "variable"):
             if name in variables:
                 raise ValueError(f"Duplicate variable definition: {name}.")
             variables[name] = f"${{var.{name}}}" if unknown_defaults else config.get("default", f"${{var.{name}}}")
+            if config.get("nullable") is False and config.get("default") is not None:
+                nonnullable_defaults[name] = config["default"]
             optional_attributes[name] = _optional_attribute_defaults(config.get("type"))
     variables.update(supplied)
+    for name, default in nonnullable_defaults.items():
+        if variables.get(name) is None:
+            variables[name] = default
     for name, (collection, attributes) in optional_attributes.items():
         value = variables.get(name)
         if not attributes:

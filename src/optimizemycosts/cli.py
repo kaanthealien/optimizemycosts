@@ -470,6 +470,9 @@ def estimate(
     usage_file: Optional[Path] = typer.Option(
         None, "--usage-file", help="JSON file with explicit per-resource usage scenarios."
     ),
+    usage_profile: Optional[Literal["small", "medium", "large"]] = typer.Option(
+        None, "--usage-profile", help="Illustrative usage scenario; not measured usage."
+    ),
     specs_file: Optional[Path] = typer.Option(
         None, "--specs-file", help="YAML file with user-defined catalog component scenarios."
     ),
@@ -525,19 +528,20 @@ def estimate(
                     )
                 resource_specs.update(file_specs)
         usage_catalog = None
-        if usage is not None or resource_specs is not None:
+        if usage is not None or usage_profile is not None or resource_specs is not None:
             if isinstance(pricing, DistributedCatalogPricing):
                 usage_catalog = pricing.distribution
             elif isinstance(pricing, RegionalCatalogPricing):
                 usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
             else:
-                raise ValueError("--usage-file or --specs/--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.")
+                raise ValueError("--usage-file, --usage-profile or --specs/--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.")
         result = estimate_root_module(
             path, pricing, usage=usage, usage_catalog=usage_catalog,
             resource_specs=resource_specs, zero_cost_categories=zero_cost_categories,
             compare_regions=tuple(compare_region or ()),
             source_map=load_module_source_map(module_source_map) if module_source_map is not None else None,
             assume_unresolved_region=region_source == "cli", assumed_region_source=region_source,
+            usage_profile=usage_profile,
         )
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
@@ -554,6 +558,18 @@ def estimate(
     for resource in result["resources"]:
         amount = resource["monthly_usd"]
         reason = Text(resource["reason"])
+        profile = resource.get("usage_profile")
+        if profile:
+            if profile["status"] == "scenario":
+                quantities = ", ".join(f"{key}={value}" for key, value in profile["quantities"].items())
+                reason.append(
+                    f"\nIllustrative {profile['profile']} profile: ${profile['monthly_usd']:.2f}/month "
+                    f"({quantities}). {profile['reason']}"
+                )
+                for warning in profile["warnings"]:
+                    reason.append(f"\n{warning}")
+            else:
+                reason.append(f"\n{profile['profile']} profile unavailable: {profile['reason']}")
         if "documentation_url" in resource:
             reason.append("\nAWS documentation", style=f"link {resource['documentation_url']}")
         for recommendation in resource.get("recommendations", []):
@@ -626,6 +642,8 @@ def estimate(
         )
     if not completeness["is_complete"]:
         console.print(f"[yellow]{completeness['notice']}[/yellow]")
+    if "usage_profile" in result:
+        console.print(f"[yellow]{result['usage_profile']['notice']}[/yellow]")
     for text in result["assumptions"] + result["warnings"]:
         console.print(f"[yellow]{text}[/yellow]")
     console.print(f"Catalog publication date: {result['catalog_publication_date'] or 'unknown'}")
