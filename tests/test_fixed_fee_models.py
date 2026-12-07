@@ -108,6 +108,54 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
             projection_type = "ALL"
           }
         }
+        resource "aws_elasticache_cluster" "cache" {
+          cluster_id      = "cache"
+          engine          = "redis"
+          node_type       = "cache.t3.micro"
+          num_cache_nodes = 2
+        }
+        resource "aws_elasticache_cluster" "member" {
+          cluster_id           = "member"
+          engine               = "redis"
+          node_type            = "cache.t3.micro"
+          num_cache_nodes      = 1
+          replication_group_id = "rg-1"
+        }
+        resource "aws_mq_broker" "rabbit" {
+          broker_name        = "rabbit"
+          engine_type        = "RabbitMQ"
+          host_instance_type = "mq.m5.large"
+        }
+        resource "aws_mq_broker" "crdr" {
+          broker_name           = "crdr"
+          engine_type           = "ActiveMQ"
+          host_instance_type    = "mq.m5.large"
+          data_replication_mode = "CRDR"
+        }
+        resource "aws_launch_template" "web" {
+          name          = "web"
+          instance_type = "m5.large"
+        }
+        resource "aws_autoscaling_group" "web" {
+          desired_capacity = 3
+          min_size         = 1
+          max_size         = 5
+          launch_template {
+            id = aws_launch_template.web.id
+          }
+        }
+        resource "aws_autoscaling_group" "mixed" {
+          desired_capacity = 2
+          min_size         = 1
+          max_size         = 4
+          mixed_instances_policy {
+            launch_template {
+              launch_template_specification {
+                launch_template_id = aws_launch_template.web.id
+              }
+            }
+          }
+        }
         resource "aws_vpc_endpoint" "ecr" {
           vpc_endpoint_type = "Interface"
           service_name      = "com.amazonaws.example.ecr.api"
@@ -142,6 +190,18 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
             rate(region, "dynamodb_provisioned_rcu_hours") * 20
             + rate(region, "dynamodb_provisioned_wcu_hours") * 10
         ) * 730,
+        "aws_elasticache_cluster.cache": Decimal(str(
+            PublicCatalogPricing(region=region, offline=True)
+            .elasticache_on_demand_hourly_quote("cache.t3.micro", "redis", region).amount
+        )) * 730 * 2,
+        "aws_mq_broker.rabbit": Decimal(str(
+            PublicCatalogPricing(region=region, offline=True)
+            .mq_broker_hourly_quote("mq.m5.large", "RabbitMQ", "SINGLE_INSTANCE", region).amount
+        )) * 730,
+        "aws_autoscaling_group.web": Decimal(str(
+            PublicCatalogPricing(region=region, offline=True)
+            .on_demand_hourly_quote("m5.large", region).amount
+        )) * 730 * 3,
         # One network interface per subnet; the subnet IDs themselves need not be resolved.
         "aws_vpc_endpoint.ecr": rate(region, "vpc_interface_endpoint_hours") * 730 * 3,
         "aws_vpn_connection.site": rate(region, "vpn_connection_hours") * 730,
@@ -158,6 +218,7 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
     for address in (
         "aws_route53_health_check.http_unknown", "aws_wafv2_web_acl.unknown_scope",
         "aws_dynamodb_table.on_demand", "aws_dynamodb_table.with_gsi",
+        "aws_elasticache_cluster.member", "aws_mq_broker.crdr", "aws_autoscaling_group.mixed",
     ):
         assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
 
@@ -336,6 +397,14 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
             "name": "orders", "billing_mode": "PROVISIONED", "table_class": "STANDARD",
             "read_capacity": 20, "write_capacity": 10, "replica": [], "global_secondary_index": [],
         }),
+        plan_change("aws_elasticache_cluster", "cache", ["create"], None, {
+            "cluster_id": "cache", "engine": "redis", "node_type": "cache.t3.micro", "num_cache_nodes": 2,
+            "replication_group_id": None, "preferred_outpost_arn": None, "outpost_mode": None, "availability_zone": None,
+        }),
+        plan_change("aws_mq_broker", "rabbit", ["create"], None, {
+            "broker_name": "rabbit", "engine_type": "RabbitMQ", "host_instance_type": "mq.m5.large",
+            "deployment_mode": "SINGLE_INSTANCE", "data_replication_mode": "NONE",
+        }),
     ])
     hours = float(rate(PLAN_REGION, "vpc_interface_endpoint_hours"))
     assert by_name["aws_kms_key.k"].optimized_monthly_cost == round(float(rate(PLAN_REGION, "kms_key_month")), 2)
@@ -376,6 +445,13 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
             rate(PLAN_REGION, "dynamodb_provisioned_rcu_hours") * 20
             + rate(PLAN_REGION, "dynamodb_provisioned_wcu_hours") * 10
         ) * 730), 2)
+    plan_pricing = PublicCatalogPricing(region=PLAN_REGION, offline=True)
+    assert by_name["aws_elasticache_cluster.cache"].optimized_monthly_cost == round(
+        plan_pricing.elasticache_on_demand_hourly_quote("cache.t3.micro", "redis", PLAN_REGION).amount * 730 * 2, 2,
+    )
+    assert by_name["aws_mq_broker.rabbit"].optimized_monthly_cost == round(
+        plan_pricing.mq_broker_hourly_quote("mq.m5.large", "RabbitMQ", "SINGLE_INSTANCE", PLAN_REGION).amount * 730, 2,
+    )
     assert plan_completeness(findings)["counts"]["unknown"] == 0
 
 

@@ -390,6 +390,43 @@ class AWSPricing:
             units=("Hrs",),
         )
 
+    def mq_broker_hourly_quote(
+        self,
+        host_instance_type: str,
+        engine_type: str,
+        deployment_mode: str = "SINGLE_INSTANCE",
+        region: Optional[str] = None,
+    ) -> Optional[CatalogPrice]:
+        """Return the On-Demand Amazon MQ broker hourly charge, excluding storage."""
+        if not isinstance(host_instance_type, str) or not host_instance_type.startswith("mq."):
+            return None
+        engine = {"activemq": "ActiveMQ", "rabbitmq": "RabbitMQ"}.get(str(engine_type).lower())
+        if engine is None:
+            return None
+        if deployment_mode == "SINGLE_INSTANCE":
+            deployment = "Single-AZ"
+        elif (
+            (engine == "ActiveMQ" and deployment_mode == "ACTIVE_STANDBY_MULTI_AZ")
+            or (engine == "RabbitMQ" and deployment_mode == "CLUSTER_MULTI_AZ")
+        ):
+            deployment = "Multi-AZ"
+        else:
+            return None
+        region = region or self.region
+        return self._catalog_price(
+            "AmazonMQ",
+            [
+                {"Field": "regionCode", "Value": region},
+                {"Field": "instanceType", "Value": host_instance_type.removeprefix("mq.")},
+                {"Field": "brokerEngine", "Value": engine},
+                {"Field": "deploymentOption", "Value": deployment},
+                {"Field": "productFamily", "Value": "Broker Instances"},
+                {"Field": "locationType", "Value": "AWS Region"},
+                {"Field": "operation", "Value": "CreateBroker:0001"},
+            ],
+            units=("Hrs",),
+        )
+
     def fixed_fee_quote(self, kind: str, region: Optional[str] = None) -> Optional[CatalogPrice]:
         """The single catalog price of a fixed-fee product (see ``FIXED_FEE_PRODUCTS``), or None."""
         product = FIXED_FEE_PRODUCTS.get(kind)
@@ -771,6 +808,7 @@ class PublicCatalogPricing(AWSPricing):
             "AmazonEKS": {"Compute": "eks_standard_cluster"},
             "AmazonRedshift": {"Compute Instance": "redshift_node"},
             "AmazonES": {"Amazon OpenSearch Service Instance": "opensearch_node"},
+            "AmazonMQ": {"Broker Instances": "mq_broker"},
         }
         family_filter = next(
             (item["Value"] for item in filters if item["Field"] == "productFamily"),
