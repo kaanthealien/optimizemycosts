@@ -747,8 +747,8 @@ def test_resource_coverage_reports_each_schema_resource_without_claiming_validat
     data = json.loads(result.stdout)
     assert data["provider_version"] == "6.73.0"
     assert data["counts"] == {
-        "verified": 0, "partial_model": 4, "catalog_model_unverified": 2,
-        "no_direct_charge_unverified": 4, "unsupported": 3,
+        "verified": 0, "partial_model": 4, "catalog_model_unverified": 3,
+        "no_direct_charge_unverified": 4, "unsupported": 2,
     }
     rows = {row["resource_type"]: row for row in data["resources"]}
     assert list(rows) == sorted(names)

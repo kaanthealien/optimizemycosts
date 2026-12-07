@@ -125,6 +125,10 @@ GUARDS: dict[str, tuple[Guard, ...]] = {
               "Aurora Limitless Database is billed per ACU-hour."),
         _unset_guard("db_cluster_instance_class", "Multi-AZ DB clusters are not Aurora and are not modeled."),
     ),
+    "aws_dynamodb_table": (
+        _unset_guard("replica", "Global table replicas add replicated write capacity and cross-Region charges."),
+        _unset_guard("global_secondary_index", "Global secondary indexes provision their own read and write capacity."),
+    ),
 }
 
 

@@ -162,7 +162,8 @@ STATIC_MODELS = frozenset({
     "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
     "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
-    "aws_route53_zone", "aws_route53_health_check", "aws_wafv2_web_acl", "aws_vpc_endpoint",
+    "aws_route53_zone", "aws_route53_health_check", "aws_route53profiles_profile", "aws_wafv2_web_acl",
+    "aws_dynamodb_table", "aws_vpc_endpoint",
     "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 
@@ -247,7 +248,9 @@ _STATIC_SCOPE = {
     "aws_cloudwatch_dashboard": "Dashboard monthly charge only; the account-wide 3-dashboard free tier and API requests are excluded.",
     "aws_route53_zone": "Hosted zone base monthly charge (first 25 hosted zones rate); volume discounts above 25 zones and DNS queries are excluded.",
     "aws_route53_health_check": "Calculated/CloudWatch health check monthly charge only (AWS endpoint rate); the first-50 free tier is not applied.",
+    "aws_route53profiles_profile": "Route 53 Profile base package hours only (includes up to 100 VPC associations); extra VPC associations are billed separately.",
     "aws_wafv2_web_acl": "Base WAFv2 Web ACL monthly charge only; rules, managed rule groups, requests and Shield Advanced waivers are excluded.",
+    "aws_dynamodb_table": "Provisioned STANDARD RCU/WCU hours only (730h/month); storage, backups, streams, GSIs, replicas and the 25 RCU/WCU free tier are excluded.",
     "aws_vpc_endpoint": (
         "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
     ),
@@ -381,13 +384,17 @@ def _price_static_model(
         "aws_route53_zone": "HostedZone",
         "aws_route53_health_check": "Mo",
         "aws_wafv2_web_acl": "Month",
+        "aws_dynamodb_table": "WriteCapacityUnit-Hrs",
         "aws_ec2_transit_gateway_vpc_attachment": "hour",
     }.get(resource_type, "Hrs")
     if price is None or quote is None or quantity is None or quote.unit != expected_unit:
         row["reason"] = "A literal supported configuration and a matching catalog price are required."
         return
-    override_monthly = price if resource_type == "aws_ebs_volume" and values.get("type") == "gp3" and (
-        values.get("iops", 3000) != 3000 or values.get("throughput", 125) != 125
+    override_monthly = price if (
+        (resource_type == "aws_ebs_volume" and values.get("type") == "gp3" and (
+            values.get("iops", 3000) != 3000 or values.get("throughput", 125) != 125
+        ))
+        or resource_type == "aws_dynamodb_table"
     ) else None
     _fill_priced_row(row, quote, quantity, count, _STATIC_SCOPE[resource_type], monthly_usd=override_monthly)
     # The recommendation rules re-price alternatives from exactly these values.
@@ -560,6 +567,14 @@ def _validate_usage_configuration(
             raise ValueError(f'{address}: NLB usage fields require load_balancer_type = "network".')
         if lb_type == "network" and set(selected_usage) & {"monthly_alb_hours", "monthly_alb_lcu_hours"}:
             raise ValueError(f'{address}: ALB usage fields require load_balancer_type = "application".')
+    elif resource_type == "aws_flow_log":
+        dest = values.get("log_destination_type")
+        if dest not in ("cloud-watch-logs", "s3"):
+            raise ValueError(f"{address}: explicit cloud-watch-logs or s3 log_destination_type is required.")
+        if dest == "cloud-watch-logs" and "monthly_s3_delivered_gb" in selected_usage:
+            raise ValueError(f'{address}: S3 delivery usage requires log_destination_type = "s3".')
+        if dest == "s3" and "monthly_cloudwatch_ingested_gb" in selected_usage:
+            raise ValueError(f'{address}: CloudWatch ingestion usage requires log_destination_type = "cloud-watch-logs".')
     return None
 
 
@@ -831,7 +846,14 @@ def estimate_root_module(
                         raise ValueError("A single resolved resource without for_each is required.")
                     if region_error or resource_region is None:
                         raise ValueError(region_error or "Resource region cannot be resolved.")
-                    if resource_type in STATIC_MODELS and row["monthly_usd"] is None:
+                    if (
+                        resource_type in STATIC_MODELS
+                        and row["monthly_usd"] is None
+                        and not (
+                            resource_type == "aws_dynamodb_table"
+                            and _scalar(attributes.get("billing_mode")) == "PAY_PER_REQUEST"
+                        )
+                    ):
                         raise ValueError("The fixed-cost configuration could not be priced.")
                     normalized = apply_defaults(
                         resource_type,

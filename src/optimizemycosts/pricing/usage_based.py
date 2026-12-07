@@ -53,6 +53,7 @@ USAGE_BASED: dict[str, str] = {
     "aws_bcmdataexports_export": "S3 storage and delivery of exported billing data",
     "aws_msk_serverless_cluster": "cluster hours, partition hours, storage consumed and data transferred",
     "aws_wafv2_web_acl_logging_configuration": "the log volume delivered to CloudWatch Logs, S3 or Firehose",
+    "aws_route53profiles_association": "VPC associations beyond the 100 included in each Route 53 Profile base package",
 }
 
 

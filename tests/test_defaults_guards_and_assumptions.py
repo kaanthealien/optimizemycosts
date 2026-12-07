@@ -136,6 +136,7 @@ def test_gp3_baseline_applies_only_to_gp3_and_redshift_nodes_only_below_multi_no
     assert apply_defaults("aws_dynamodb_table", {}, frozenset()) == {
         "billing_mode": "PROVISIONED", "table_class": "STANDARD",
     }
+    assert apply_defaults("aws_flow_log", {}, frozenset()) == {"log_destination_type": "cloud-watch-logs"}
 
 
 def test_static_values_treats_explicit_null_as_omitted_for_provider_defaults():

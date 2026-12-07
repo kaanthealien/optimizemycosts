@@ -825,6 +825,7 @@ def test_profile_values_cover_existing_models_and_scale_usage():
         "aws_athena_workgroup": {"configuration": {"engine_version": {"selected_engine_version": "Athena engine version 3"}}},
         "aws_kinesis_stream": {"shard_count": 2},
         "aws_lb": {"load_balancer_type": "network"},
+        "aws_flow_log": {"log_destination_type": "cloud-watch-logs"},
     }
     for resource_type, fields in _USAGE_FIELDS.items():
         attributes = configurations.get(resource_type, {})
@@ -841,6 +842,33 @@ def test_usage_profile_requires_a_regional_catalog(tmp_path):
     result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--offline", "--usage-profile", "small"])
     assert result.exit_code == 2
     assert "--pricing-source aws-regional or distributed" in result.output
+
+
+def test_aws_flow_log_usage_validation_and_profiles():
+    from decimal import Decimal
+    from optimizemycosts.pricing.usage_profiles import profile_usage
+    from optimizemycosts.scanner.static_cost import _validate_usage_configuration
+
+    assert profile_usage("small", "aws_flow_log", {"log_destination_type": "cloud-watch-logs"}) == {
+        "monthly_cloudwatch_ingested_gb": Decimal(50),
+    }
+    assert profile_usage("medium", "aws_flow_log", {"log_destination_type": "s3"}) == {
+        "monthly_s3_delivered_gb": Decimal(500),
+    }
+    with pytest.raises(ValueError, match="log_destination_type"):
+        profile_usage("small", "aws_flow_log", {"log_destination_type": "kinesis-data-firehose"})
+
+    # Omitted log_destination_type defaults to cloud-watch-logs.
+    _validate_usage_configuration("aws_flow_log.cw", "aws_flow_log", {}, {"monthly_cloudwatch_ingested_gb": Decimal(10)})
+    _validate_usage_configuration(
+        "aws_flow_log.s3", "aws_flow_log", {"log_destination_type": "s3"}, {"monthly_s3_delivered_gb": Decimal(10)},
+    )
+    with pytest.raises(ValueError, match="S3 delivery"):
+        _validate_usage_configuration("aws_flow_log.cw", "aws_flow_log", {}, {"monthly_s3_delivered_gb": Decimal(10)})
+    with pytest.raises(ValueError, match="CloudWatch ingestion"):
+        _validate_usage_configuration(
+            "aws_flow_log.s3", "aws_flow_log", {"log_destination_type": "s3"}, {"monthly_cloudwatch_ingested_gb": Decimal(10)},
+        )
 
 
 def test_multiple_usage_scenarios_distributed_and_offline(monkeypatch, tmp_path):

@@ -20,8 +20,8 @@ from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_
 FIXED_FEE_RESOURCES = frozenset({
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
     "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
-    "aws_route53_zone", "aws_route53_health_check", "aws_wafv2_web_acl",
-    "aws_vpc_endpoint", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
+    "aws_route53_zone", "aws_route53_health_check", "aws_route53profiles_profile", "aws_wafv2_web_acl",
+    "aws_dynamodb_table", "aws_vpc_endpoint", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
 
@@ -59,6 +59,8 @@ def _fixed_fee_price(
         if values.get("type") not in ("CALCULATED", "CLOUDWATCH_METRIC"):
             return None, None, None
         kind = "route53_health_check_aws"
+    elif resource_type == "aws_route53profiles_profile":
+        kind, quantity = "route53_profile", 730
     elif resource_type == "aws_wafv2_web_acl":
         scope = values.get("scope")
         if scope == "REGIONAL":
@@ -67,6 +69,23 @@ def _fixed_fee_price(
             kind = "wafv2_web_acl_global"
         else:
             return None, None, None
+    elif resource_type == "aws_dynamodb_table":
+        rcu, wcu = values.get("read_capacity"), values.get("write_capacity")
+        if (
+            values.get("billing_mode") != "PROVISIONED"
+            or values.get("table_class") != "STANDARD"
+            or type(rcu) is not int or rcu < 1
+            or type(wcu) is not int or wcu < 1
+        ):
+            return None, None, None
+        rcu_quote = quote_method("dynamodb_provisioned_rcu", region)
+        wcu_quote = quote_method("dynamodb_provisioned_wcu", region)
+        if (
+            rcu_quote is None or wcu_quote is None
+            or rcu_quote.currency != "USD" or wcu_quote.currency != "USD"
+        ):
+            return None, None, None
+        return round((rcu_quote.amount * rcu + wcu_quote.amount * wcu) * 730, 2), wcu_quote, 730 * wcu
     elif resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         # One network interface per subnet (Availability Zone); the subnet IDs need not be resolved.
