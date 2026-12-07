@@ -161,7 +161,8 @@ STATIC_MODELS = frozenset({
     "aws_instance", "aws_nat_gateway", "aws_db_instance", "aws_redshift_cluster", "aws_opensearch_domain",
     "aws_ebs_volume", "aws_eip", "aws_lb", "aws_elasticache_replication_group",
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
-    "aws_cloudwatch_composite_alarm", "aws_route53_zone", "aws_vpc_endpoint",
+    "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
+    "aws_route53_zone", "aws_route53_health_check", "aws_wafv2_web_acl", "aws_vpc_endpoint",
     "aws_rds_cluster_instance", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 
@@ -243,7 +244,10 @@ _STATIC_SCOPE = {
     "aws_secretsmanager_secret": "Secret storage only; API calls are excluded and the free trial is not applied.",
     "aws_cloudwatch_metric_alarm": "Single-metric alarm charge only; the account-wide free tier is not applied.",
     "aws_cloudwatch_composite_alarm": "Composite alarm monthly charge only; referenced child alarms and notifications are billed separately.",
+    "aws_cloudwatch_dashboard": "Dashboard monthly charge only; the account-wide 3-dashboard free tier and API requests are excluded.",
     "aws_route53_zone": "Hosted zone base monthly charge (first 25 hosted zones rate); volume discounts above 25 zones and DNS queries are excluded.",
+    "aws_route53_health_check": "Calculated/CloudWatch health check monthly charge only (AWS endpoint rate); the first-50 free tier is not applied.",
+    "aws_wafv2_web_acl": "Base WAFv2 Web ACL monthly charge only; rules, managed rule groups, requests and Shield Advanced waivers are excluded.",
     "aws_vpc_endpoint": (
         "Interface endpoint hours per Availability Zone only; data processing and cross-Region transfer are excluded."
     ),
@@ -373,7 +377,10 @@ def _price_static_model(
         "aws_secretsmanager_secret": "Secrets",
         "aws_cloudwatch_metric_alarm": "Alarms",
         "aws_cloudwatch_composite_alarm": "Alarms",
+        "aws_cloudwatch_dashboard": "Dashboards",
         "aws_route53_zone": "HostedZone",
+        "aws_route53_health_check": "Mo",
+        "aws_wafv2_web_acl": "Month",
         "aws_ec2_transit_gateway_vpc_attachment": "hour",
     }.get(resource_type, "Hrs")
     if price is None or quote is None or quantity is None or quote.unit != expected_unit:

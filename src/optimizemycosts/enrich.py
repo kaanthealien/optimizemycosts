@@ -19,7 +19,8 @@ from optimizemycosts.scanner.terraform import _opensearch_node_roles, _redshift_
 
 FIXED_FEE_RESOURCES = frozenset({
     "aws_kms_key", "aws_secretsmanager_secret", "aws_cloudwatch_metric_alarm",
-    "aws_cloudwatch_composite_alarm", "aws_route53_zone",
+    "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
+    "aws_route53_zone", "aws_route53_health_check", "aws_wafv2_web_acl",
     "aws_vpc_endpoint", "aws_vpn_connection", "aws_ec2_transit_gateway_vpc_attachment",
 })
 _HIGH_RESOLUTION_PERIODS = frozenset({10, 20, 30})
@@ -50,8 +51,22 @@ def _fixed_fee_price(
             return None, None, None
     elif resource_type == "aws_cloudwatch_composite_alarm":
         kind = "cloudwatch_alarm_composite"
+    elif resource_type == "aws_cloudwatch_dashboard":
+        kind = "cloudwatch_dashboard"
     elif resource_type == "aws_route53_zone":
         kind = "route53_hosted_zone"
+    elif resource_type == "aws_route53_health_check":
+        if values.get("type") not in ("CALCULATED", "CLOUDWATCH_METRIC"):
+            return None, None, None
+        kind = "route53_health_check_aws"
+    elif resource_type == "aws_wafv2_web_acl":
+        scope = values.get("scope")
+        if scope == "REGIONAL":
+            kind = "wafv2_web_acl"
+        elif scope == "CLOUDFRONT":
+            kind = "wafv2_web_acl_global"
+        else:
+            return None, None, None
     elif resource_type == "aws_vpc_endpoint":
         subnets = values.get("subnet_ids")
         # One network interface per subnet (Availability Zone); the subnet IDs need not be resolved.

@@ -424,7 +424,10 @@ def test_static_no_direct_charge_has_aws_reference_and_unknown_is_not_free(monke
     assert "documentation_url" not in rows["aws_vpc.zero"]
 
     output = StringIO()
-    monkeypatch.setattr("optimizemycosts.cli.console", Console(file=output, force_terminal=True, width=200))
+    monkeypatch.setattr(
+        "optimizemycosts.cli.console",
+        Console(file=output, force_terminal=True, width=200, color_system="truecolor", no_color=False),
+    )
     result = runner.invoke(app, ["estimate", str(tmp_path), "--offline"])
     assert result.exit_code == 0, result.output
     assert ";https://aws.amazon.com/vpc/faqs/\x1b\\" in output.getvalue()
