@@ -52,8 +52,11 @@ ATTRIBUTES_BY_KIND = {
     "cloudwatch_dashboard": ("regionCode", "usagetype"),
     "route53_hosted_zone": ("regionCode", "usagetype"),
     "route53_health_check_aws": ("regionCode", "usagetype"),
+    "route53_profile": ("regionCode", "usagetype"),
     "wafv2_web_acl": ("regionCode", "usagetype", "group"),
     "wafv2_web_acl_global": ("regionCode", "usagetype", "group"),
+    "dynamodb_provisioned_rcu": ("regionCode", "usagetype", "operation", "group"),
+    "dynamodb_provisioned_wcu": ("regionCode", "usagetype", "operation", "group"),
     "ebs_gp3_iops": ("regionCode", "usagetype"),
     "ebs_gp3_throughput": ("regionCode", "usagetype"),
     "vpc_interface_endpoint": ("regionCode", "usagetype", "endpointType"),
@@ -72,8 +75,11 @@ FIXED_FEE_PRODUCTS: dict[str, tuple[str, str | None, str, str]] = {
     "cloudwatch_dashboard": ("AmazonCloudWatch", "Dashboard", r"DashboardsUsageHour-Basic", "Dashboards"),
     "route53_hosted_zone": ("AmazonRoute53", "DNS Zone", r"HostedZone", "HostedZone"),
     "route53_health_check_aws": ("AmazonRoute53", "DNS Health Check", r"Health-Check-AWS", "Mo"),
+    "route53_profile": ("AmazonRoute53", "DNS Query", r"DNS-ProfileBasePackage", "Hrs"),
     "wafv2_web_acl": ("awswaf", "Web Application Firewall", r"WebACLV2", "Month"),
     "wafv2_web_acl_global": ("awswaf", "Web Application Firewall", r"Global-WebACLV2", "Month"),
+    "dynamodb_provisioned_rcu": ("AmazonDynamoDB", "Provisioned IOPS", r"ReadCapacityUnit-Hrs", "ReadCapacityUnit-Hrs"),
+    "dynamodb_provisioned_wcu": ("AmazonDynamoDB", "Provisioned IOPS", r"WriteCapacityUnit-Hrs", "WriteCapacityUnit-Hrs"),
     "ebs_gp3_iops": ("AmazonEC2", "System Operation", r"EBS:VolumeP-IOPS\.gp3", "IOPS-Mo"),
     "ebs_gp3_throughput": ("AmazonEC2", "Provisioned Throughput", r"EBS:VolumeP-Throughput\.gp3", "GiBps-mo"),
     "vpc_interface_endpoint": ("AmazonVPC", "VpcEndpoint", r"VpcEndpoint-Hours", "Hrs"),
@@ -88,7 +94,11 @@ GLOBAL_FIXED_FEE_KINDS = frozenset({
     "wafv2_web_acl_global",
 })
 # Base-tier beginRange/endRange overrides where the AWS catalog uses a volume-discount or free-tier split.
-FIXED_FEE_BEGIN_RANGES: dict[str, str] = {"route53_health_check_aws": "50"}
+FIXED_FEE_BEGIN_RANGES: dict[str, str] = {
+    "route53_health_check_aws": "50",
+    "dynamodb_provisioned_rcu": "18600",
+    "dynamodb_provisioned_wcu": "18600",
+}
 FIXED_FEE_END_RANGES: dict[str, str] = {"route53_hosted_zone": "25"}
 FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
     "vpc_interface_endpoint": {"endpointType": "PrivateLink", "operation": "VpcEndpoint"},
@@ -99,6 +109,8 @@ FIXED_FEE_ATTRIBUTES: dict[str, dict[str, str]] = {
     },
     "wafv2_web_acl": {"group": "Web ACL"},
     "wafv2_web_acl_global": {"group": "Web ACL"},
+    "dynamodb_provisioned_rcu": {"operation": "CommittedThroughput", "group": "DDB-ReadUnits"},
+    "dynamodb_provisioned_wcu": {"operation": "CommittedThroughput", "group": "DDB-WriteUnits"},
 }
 REQUIRED_CATALOG_KINDS = frozenset(
     {
@@ -483,6 +495,7 @@ def main() -> None:
             "AmazonRoute53",
             "awswaf",
             "awswafGlobal",
+            "AmazonDynamoDB",
         )
     }
     missing = [str(path) for path in files.values() if not path.is_file()]

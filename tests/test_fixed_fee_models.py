@@ -74,6 +74,9 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
           type = "HTTPS"
           fqdn = "example.com"
         }
+        resource "aws_route53profiles_profile" "dns" {
+          name = "dns-profile"
+        }
         resource "aws_wafv2_web_acl" "regional" {
           name  = "regional"
           scope = "REGIONAL"
@@ -85,6 +88,25 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
         resource "aws_wafv2_web_acl" "unknown_scope" {
           name  = "dyn"
           scope = var.scope
+        }
+        resource "aws_dynamodb_table" "provisioned" {
+          name           = "orders"
+          read_capacity  = 20
+          write_capacity = 10
+        }
+        resource "aws_dynamodb_table" "on_demand" {
+          name         = "events"
+          billing_mode = "PAY_PER_REQUEST"
+        }
+        resource "aws_dynamodb_table" "with_gsi" {
+          name           = "indexed"
+          read_capacity  = 10
+          write_capacity = 10
+          global_secondary_index {
+            name            = "by-date"
+            hash_key        = "date"
+            projection_type = "ALL"
+          }
         }
         resource "aws_vpc_endpoint" "ecr" {
           vpc_endpoint_type = "Interface"
@@ -113,8 +135,13 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
         "aws_route53_zone.primary": rate(region, "route53_hosted_zone_month"),
         "aws_route53_health_check.calc": rate(region, "route53_health_check_aws_month"),
         "aws_route53_health_check.cw": rate(region, "route53_health_check_aws_month"),
+        "aws_route53profiles_profile.dns": rate(region, "route53_profile_hours") * 730,
         "aws_wafv2_web_acl.regional": rate(region, "wafv2_web_acl_month"),
         "aws_wafv2_web_acl.cloudfront": rate(region, "wafv2_web_acl_global_month"),
+        "aws_dynamodb_table.provisioned": (
+            rate(region, "dynamodb_provisioned_rcu_hours") * 20
+            + rate(region, "dynamodb_provisioned_wcu_hours") * 10
+        ) * 730,
         # One network interface per subnet; the subnet IDs themselves need not be resolved.
         "aws_vpc_endpoint.ecr": rate(region, "vpc_interface_endpoint_hours") * 730 * 3,
         "aws_vpn_connection.site": rate(region, "vpn_connection_hours") * 730,
@@ -128,7 +155,10 @@ def test_fixed_fee_models_price_one_unit_per_resource(tmp_path, region):
         assert row["monthly_usd"] == round(float(amount), 2), address
         assert row["excluded_components"], address
     assert rows["aws_kms_key.keys"]["catalog_pricing"]["quantity"] == 3
-    for address in ("aws_route53_health_check.http_unknown", "aws_wafv2_web_acl.unknown_scope"):
+    for address in (
+        "aws_route53_health_check.http_unknown", "aws_wafv2_web_acl.unknown_scope",
+        "aws_dynamodb_table.on_demand", "aws_dynamodb_table.with_gsi",
+    ):
         assert rows[address]["status"] == "unknown" and rows[address]["monthly_usd"] is None, address
 
 
@@ -141,8 +171,11 @@ def test_fixed_fee_models_match_independent_evidence():
         "cloudwatch_alarm_high_resolution": "cloudwatch_alarm_high_resolution_month",
         "cloudwatch_dashboard": "cloudwatch_dashboard_month",
         "route53_health_check_aws": "route53_health_check_aws_month",
+        "route53_profile": "route53_profile_hours",
         "wafv2_web_acl": "wafv2_web_acl_month",
         "wafv2_web_acl_global": "wafv2_web_acl_global_month",
+        "dynamodb_provisioned_rcu": "dynamodb_provisioned_rcu_hours",
+        "dynamodb_provisioned_wcu": "dynamodb_provisioned_wcu_hours",
         "cloudwatch_alarm_composite": "cloudwatch_alarm_composite_month",
         "route53_hosted_zone": "route53_hosted_zone_month",
         "vpc_interface_endpoint": "vpc_interface_endpoint_hours",
@@ -296,8 +329,13 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
         plan_change("aws_cloudwatch_dashboard", "ops", ["create"], None, {"dashboard_name": "ops"}),
         plan_change("aws_route53_zone", "primary", ["create"], None, {"name": "example.com"}),
         plan_change("aws_route53_health_check", "calc", ["create"], None, {"type": "CALCULATED"}),
+        plan_change("aws_route53profiles_profile", "dns", ["create"], None, {"name": "dns-profile"}),
         plan_change("aws_wafv2_web_acl", "regional", ["create"], None, {"name": "r", "scope": "REGIONAL"}),
         plan_change("aws_wafv2_web_acl", "cf", ["create"], None, {"name": "c", "scope": "CLOUDFRONT"}),
+        plan_change("aws_dynamodb_table", "orders", ["create"], None, {
+            "name": "orders", "billing_mode": "PROVISIONED", "table_class": "STANDARD",
+            "read_capacity": 20, "write_capacity": 10, "replica": [], "global_secondary_index": [],
+        }),
     ])
     hours = float(rate(PLAN_REGION, "vpc_interface_endpoint_hours"))
     assert by_name["aws_kms_key.k"].optimized_monthly_cost == round(float(rate(PLAN_REGION, "kms_key_month")), 2)
@@ -327,10 +365,17 @@ def test_plan_prices_fixed_fee_resources_through_their_lifecycle(tmp_path):
         float(rate(PLAN_REGION, "route53_hosted_zone_month")), 2)
     assert by_name["aws_route53_health_check.calc"].optimized_monthly_cost == round(
         float(rate(PLAN_REGION, "route53_health_check_aws_month")), 2)
+    assert by_name["aws_route53profiles_profile.dns"].optimized_monthly_cost == round(
+        float(rate(PLAN_REGION, "route53_profile_hours") * 730), 2)
     assert by_name["aws_wafv2_web_acl.regional"].optimized_monthly_cost == round(
         float(rate(PLAN_REGION, "wafv2_web_acl_month")), 2)
     assert by_name["aws_wafv2_web_acl.cf"].optimized_monthly_cost == round(
         float(rate(PLAN_REGION, "wafv2_web_acl_global_month")), 2)
+    assert by_name["aws_dynamodb_table.orders"].optimized_monthly_cost == round(
+        float((
+            rate(PLAN_REGION, "dynamodb_provisioned_rcu_hours") * 20
+            + rate(PLAN_REGION, "dynamodb_provisioned_wcu_hours") * 10
+        ) * 730), 2)
     assert plan_completeness(findings)["counts"]["unknown"] == 0
 
 

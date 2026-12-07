@@ -68,4 +68,12 @@ def profile_usage(profile: UsageProfile, resource_type: str, attributes: dict) -
         prefix = "alb" if lb_type == "application" else "nlb"
         quantities[f"monthly_{prefix}_hours"] = Decimal(730)
         quantities[f"monthly_{prefix}_lcu_hours"] = Decimal(730 * factor)
+    elif resource_type == "aws_flow_log":
+        dest = attributes.get("log_destination_type")
+        if dest == "cloud-watch-logs":
+            quantities["monthly_cloudwatch_ingested_gb"] = Decimal(50 * factor)
+        elif dest == "s3":
+            quantities["monthly_s3_delivered_gb"] = Decimal(50 * factor)
+        else:
+            raise ValueError("A literal cloud-watch-logs or s3 log_destination_type is required for a usage profile.")
     return quantities

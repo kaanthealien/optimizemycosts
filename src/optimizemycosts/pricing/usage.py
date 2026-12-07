@@ -34,6 +34,7 @@ _USAGE_FIELDS = {
     "aws_kms_key": {"key_version_months", "monthly_billable_standard_requests"},
     "aws_nat_gateway": {"monthly_gateway_hours", "monthly_data_processed_gb"},
     "aws_lb": {"monthly_alb_hours", "monthly_alb_lcu_hours", "monthly_nlb_hours", "monthly_nlb_lcu_hours"},
+    "aws_flow_log": {"monthly_cloudwatch_ingested_gb", "monthly_s3_delivered_gb"},
 }
 _INTEGER_FIELDS = {
     "monthly_requests", "monthly_http_request_units", "monthly_standard_request_units",
@@ -581,6 +582,15 @@ def usage_component_rules(
             "monthly_nlb_lcu_hours": ("AWSELB", "Load Balancer-Network",
                 {"locationType": "AWS Region", "operation": "LoadBalancing:Network"},
                 "LCUUsage", ("LCU-Hrs",)),
+        }
+    elif resource_type == "aws_flow_log":
+        configs = {
+            "monthly_cloudwatch_ingested_gb": ("AmazonCloudWatch", "Data Payload",
+                {"operation": "PutLogEvents", "group": "Ingested Logs"},
+                "VendedLog-Bytes", ("GB",)),
+            "monthly_s3_delivered_gb": ("AmazonCloudWatch", "Data Payload",
+                {"operation": "", "group": "Delivered Logs"},
+                "S3-Egress-Bytes", ("GB",)),
         }
     else:
         raise ValueError(f"Unsupported usage resource: {resource_type}.")
