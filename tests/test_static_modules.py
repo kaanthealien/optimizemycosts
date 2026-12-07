@@ -1308,6 +1308,60 @@ def test_optional_object_attributes_apply_null_and_literal_defaults(tmp_path):
     assert rows["aws_instance.default_size"]["monthly_usd"] == 219.0
 
 
+def test_nonnullable_module_variables_use_defaults_for_null_inputs(tmp_path):
+    child = tmp_path / "child"
+    child.mkdir()
+    (child / "main.tf").write_text("""
+        variable "enabled" { type = bool nullable = false default = true }
+        variable "disabled" { type = bool nullable = false default = false }
+        variable "nullable" { type = bool default = true }
+        variable "unknown" { type = bool nullable = false default = true }
+        variable "overridden" { type = bool nullable = false default = true }
+        output "enabled" { value = var.enabled }
+        resource "aws_instance" "enabled" {
+          count = var.enabled ? 1 : 0
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "disabled" {
+          count = var.disabled ? 1 : 0
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "nullable" {
+          count = var.nullable == null ? 0 : 1
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "unknown" {
+          count = var.unknown ? 1 : 0
+          instance_type = "t3.micro"
+        }
+        resource "aws_instance" "overridden" {
+          count = var.overridden ? 1 : 0
+          instance_type = "t3.micro"
+        }
+    """)
+    (tmp_path / "main.tf").write_text("""
+        module "child" {
+          source = "./child"
+          enabled = null
+          disabled = null
+          nullable = null
+          unknown = var.missing
+          overridden = false
+        }
+        resource "aws_instance" "from_output" {
+          count = module.child.enabled ? 1 : 0
+          instance_type = "t3.micro"
+        }
+    """)
+    rows = {r["address"]: r for r in estimate_root_module(tmp_path, FixturePricing())["resources"]}
+    assert rows["module.child.aws_instance.enabled"]["status"] == "partial"
+    assert rows["module.child.aws_instance.disabled"]["status"] == "not-created"
+    assert rows["module.child.aws_instance.nullable"]["status"] == "not-created"
+    assert rows["module.child.aws_instance.unknown"]["status"] == "unknown"
+    assert rows["module.child.aws_instance.overridden"]["status"] == "not-created"
+    assert rows["aws_instance.from_output"]["status"] == "partial"
+
+
 def test_map_object_optional_defaults_resolve_for_each_filters(tmp_path):
     (tmp_path / "main.tf").write_text("""
         variable "addons" {
@@ -1516,6 +1570,17 @@ def test_nat_gateway_data_processing_and_lb_lcu_usage_scenarios(tmp_path):
     assert rows["aws_nat_gateway.nat"]["monthly_usd"] == 77.85
     assert rows["aws_lb.alb"]["monthly_usd"] == 20.43
     assert rows["aws_lb.nlb"]["monthly_usd"] == 19.43
+
+    pricing = PublicCatalogPricing(region="eu-central-1", offline=True)
+    baseline = estimate_root_module(tmp_path, pricing)
+    profiled = estimate_root_module(tmp_path, pricing, usage_catalog=UsageCatalog(), usage_profile="small")
+    baseline_rows = {row["address"]: row for row in baseline["resources"]}
+    profile_rows = {row["address"]: row for row in profiled["resources"]}
+    for address in ("aws_nat_gateway.nat", "aws_lb.alb", "aws_lb.nlb"):
+        assert profile_rows[address]["monthly_usd"] == baseline_rows[address]["monthly_usd"]
+        assert profile_rows[address]["status"] == baseline_rows[address]["status"] == "partial"
+        assert profile_rows[address]["usage_profile"]["status"] == "scenario"
+    assert profiled["cost_completeness"]["known_subtotal_monthly_usd"] == baseline["cost_completeness"]["known_subtotal_monthly_usd"]
 
     # Mismatched ALB/NLB usage fields are rejected.
     bad_usage = tmp_path / "bad_usage.json"

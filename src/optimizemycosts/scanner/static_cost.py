@@ -31,6 +31,7 @@ from optimizemycosts.pricing.usage import (
     PriceCatalog, UsageSpec, _USAGE_FIELDS, estimate_catalog_scenario, estimate_catalog_scenarios,
     estimate_catalog_selector, estimate_usage,
 )
+from optimizemycosts.pricing.usage_profiles import UsageProfile, profile_usage
 from optimizemycosts.scanner.static_modules import _instances, _resolve, _resource_region, resolve_static_project
 from optimizemycosts.scanner.terraform import (
     TerraformPlanScanner, _ecs_architecture, _ecs_cpu_units, _ecs_memory_mib,
@@ -479,6 +480,76 @@ def _price_ecs_service(
     }
 
 
+def _validate_usage_configuration(
+    address: str, resource_type: str, attributes: dict, selected_usage: dict,
+) -> str | None:
+    if resource_type == "aws_lambda_function":
+        architecture = _scalar(attributes.get("architectures"))
+        if architecture not in ("x86_64", "arm64"):
+            raise ValueError(f"{address}: a literal x86_64 or arm64 architecture is required.")
+        return architecture
+    if resource_type == "aws_cloudwatch_log_group":
+        if _scalar(attributes.get("log_group_class")) != "STANDARD":
+            raise ValueError(f"{address}: explicit STANDARD log_group_class is required.")
+    elif resource_type == "aws_apigatewayv2_api":
+        if _scalar(attributes.get("protocol_type")) != "HTTP":
+            raise ValueError(f"{address}: explicit HTTP protocol_type is required.")
+    elif resource_type == "aws_sqs_queue":
+        fifo = _scalar(attributes.get("fifo_queue"))
+        if type(fifo) is not bool:
+            raise ValueError(f"{address}: explicit boolean fifo_queue is required.")
+        if not fifo and "monthly_fifo_request_units" in selected_usage:
+            raise ValueError(f"{address}: FIFO request units require a FIFO queue.")
+    elif resource_type == "aws_dynamodb_table":
+        if _scalar(attributes.get("billing_mode")) != "PAY_PER_REQUEST" or _scalar(attributes.get("table_class")) != "STANDARD":
+            raise ValueError(f"{address}: explicit PAY_PER_REQUEST billing and STANDARD table class are required.")
+    elif resource_type == "aws_sns_topic":
+        fifo = _scalar(attributes.get("fifo_topic"))
+        if type(fifo) is not bool:
+            raise ValueError(f"{address}: explicit boolean fifo_topic is required.")
+        if fifo and "monthly_standard_request_units" in selected_usage:
+            raise ValueError(f"{address}: Standard request units require a Standard topic.")
+        if not fifo and "monthly_fifo_publish_requests" in selected_usage:
+            raise ValueError(f"{address}: FIFO publish requests require a FIFO topic.")
+    elif resource_type == "aws_athena_workgroup":
+        configuration = _scalar(attributes.get("configuration"))
+        engine = _scalar(configuration.get("engine_version")) if isinstance(configuration, dict) else None
+        version = _scalar(engine.get("selected_engine_version")) if isinstance(engine, dict) else None
+        expected = (
+            "PySpark engine version 3" if "monthly_spark_billable_dpu_hours" in selected_usage
+            else "Athena engine version 3"
+        )
+        if (
+            "dynamic" in attributes or not isinstance(configuration, dict)
+            or "dynamic" in configuration or not isinstance(engine, dict)
+            or version != expected or len(selected_usage) != 1
+        ):
+            raise ValueError(f"{address}: one usage field matching explicit {expected} configuration is required.")
+    elif resource_type == "aws_kinesis_stream":
+        mode = _scalar(attributes.get("stream_mode_details"))
+        shard_count = _scalar(attributes.get("shard_count"))
+        if (
+            "dynamic" in attributes or not isinstance(mode, dict)
+            or _scalar(mode.get("stream_mode")) != "PROVISIONED"
+            or type(shard_count) is not int or shard_count < 1
+        ):
+            raise ValueError(f"{address}: explicit PROVISIONED stream mode and positive shard_count are required.")
+    elif resource_type == "aws_nat_gateway":
+        connectivity = _scalar(attributes.get("connectivity_type", "public"))
+        availability = _scalar(attributes.get("availability_mode", "zonal"))
+        if connectivity != "public" or availability != "zonal":
+            raise ValueError(f"{address}: NAT Gateway usage scenarios require public zonal connectivity.")
+    elif resource_type == "aws_lb":
+        lb_type = _scalar(attributes.get("load_balancer_type", "application"))
+        if lb_type not in ("application", "network"):
+            raise ValueError(f"{address}: explicit application or network load_balancer_type is required.")
+        if lb_type == "application" and set(selected_usage) & {"monthly_nlb_hours", "monthly_nlb_lcu_hours"}:
+            raise ValueError(f'{address}: NLB usage fields require load_balancer_type = "network".')
+        if lb_type == "network" and set(selected_usage) & {"monthly_alb_hours", "monthly_alb_lcu_hours"}:
+            raise ValueError(f'{address}: ALB usage fields require load_balancer_type = "application".')
+    return None
+
+
 def estimate_root_module(
     root: Path, pricing: PublicCatalogPricing, *,
     usage: dict[str, UsageSpec] | None = None, usage_catalog: PriceCatalog | None = None,
@@ -489,6 +560,7 @@ def estimate_root_module(
     source_map: dict[str, Path] | None = None,
     assume_unresolved_region: bool = False,
     assumed_region_source: str = "default",
+    usage_profile: UsageProfile | None = None,
 ) -> dict:
     """Estimate selected components from statically resolved local configuration.
 
@@ -497,6 +569,10 @@ def estimate_root_module(
     """
     if resource_specs is not None and specs is None:
         specs = {k: v.components for k, v in resource_specs.items()}
+    if usage_profile not in (None, "small", "medium", "large"):
+        raise ValueError(f"Unknown usage profile: {usage_profile}.")
+    if usage_profile is not None and usage_catalog is None:
+        raise ValueError("Usage profiles require a regional or distributed catalog.")
     if any(not isinstance(region, str) or not _REGION.fullmatch(region) for region in compare_regions):
         raise ValueError("Comparison regions must be valid AWS region codes.")
     if len(set(compare_regions)) != len(compare_regions):
@@ -580,84 +656,20 @@ def estimate_root_module(
                         )
                     resources.append(row)
                     continue
-                architecture = None
-                if resource_type == "aws_lambda_function":
-                    architecture = _scalar(attributes.get("architectures"))
-                    if architecture not in ("x86_64", "arm64"):
-                        raise ValueError(f"{address}: a literal x86_64 or arm64 architecture is required.")
-                elif resource_type == "aws_cloudwatch_log_group":
-                    if _scalar(attributes.get("log_group_class")) != "STANDARD":
-                        raise ValueError(f"{address}: explicit STANDARD log_group_class is required.")
-                elif resource_type == "aws_apigatewayv2_api":
-                    if _scalar(attributes.get("protocol_type")) != "HTTP":
-                        raise ValueError(f"{address}: explicit HTTP protocol_type is required.")
-                elif resource_type == "aws_sqs_queue":
-                    fifo = _scalar(attributes.get("fifo_queue"))
-                    if type(fifo) is not bool:
-                        raise ValueError(f"{address}: explicit boolean fifo_queue is required.")
-                    if not fifo and "monthly_fifo_request_units" in selected_usage:
-                        raise ValueError(f"{address}: FIFO request units require a FIFO queue.")
-                elif resource_type == "aws_dynamodb_table":
-                    if _scalar(attributes.get("billing_mode")) != "PAY_PER_REQUEST" or _scalar(attributes.get("table_class")) != "STANDARD":
-                        raise ValueError(f"{address}: explicit PAY_PER_REQUEST billing and STANDARD table class are required.")
-                elif resource_type == "aws_sns_topic":
-                    fifo = _scalar(attributes.get("fifo_topic"))
-                    if type(fifo) is not bool:
-                        raise ValueError(f"{address}: explicit boolean fifo_topic is required.")
-                    if fifo and "monthly_standard_request_units" in selected_usage:
-                        raise ValueError(f"{address}: Standard request units require a Standard topic.")
-                    if not fifo and "monthly_fifo_publish_requests" in selected_usage:
-                        raise ValueError(f"{address}: FIFO publish requests require a FIFO topic.")
-                elif resource_type == "aws_athena_workgroup":
-                    configuration = _scalar(attributes.get("configuration"))
-                    engine = _scalar(configuration.get("engine_version")) if isinstance(configuration, dict) else None
-                    version = _scalar(engine.get("selected_engine_version")) if isinstance(engine, dict) else None
-                    expected = (
-                        "PySpark engine version 3" if "monthly_spark_billable_dpu_hours" in selected_usage
-                        else "Athena engine version 3"
+                architecture = _validate_usage_configuration(
+                    address, resource_type, attributes, selected_usage,
+                )
+                if (
+                    resource_type == "aws_athena_workgroup"
+                    and "monthly_spark_billable_dpu_hours" in selected_usage
+                    and resource_region not in ATHENA_PYSPARK_V3_REGIONS
+                ):
+                    row["reason"] = (
+                        f"PySpark engine version 3 is not documented as available in {resource_region}; "
+                        f"no price is derived. Source: {ATHENA_SPARK_DOC}"
                     )
-                    if (
-                        "dynamic" in attributes or not isinstance(configuration, dict)
-                        or "dynamic" in configuration or not isinstance(engine, dict)
-                        or version != expected
-                        or len(selected_usage) != 1
-                    ):
-                        raise ValueError(f"{address}: one usage field matching explicit {expected} configuration is required.")
-                    if (
-                        "monthly_spark_billable_dpu_hours" in selected_usage
-                        and resource_region not in ATHENA_PYSPARK_V3_REGIONS
-                    ):
-                        # The configuration cannot exist here, so a catalog price would describe nothing.
-                        row["reason"] = (
-                            f"PySpark engine version 3 is not documented as available in {resource_region}; "
-                            f"no price is derived. Source: {ATHENA_SPARK_DOC}"
-                        )
-                        resources.append(row)
-                        continue
-                elif resource_type == "aws_kinesis_stream":
-                    mode = _scalar(attributes.get("stream_mode_details"))
-                    shard_count = _scalar(attributes.get("shard_count"))
-                    if (
-                        "dynamic" in attributes or not isinstance(mode, dict)
-                        or _scalar(mode.get("stream_mode")) != "PROVISIONED"
-                        or type(shard_count) is not int or shard_count < 1
-                    ):
-                        raise ValueError(f"{address}: explicit PROVISIONED stream mode and positive shard_count are required.")
-                elif resource_type == "aws_nat_gateway":
-                    connectivity = _scalar(attributes.get("connectivity_type", "public"))
-                    availability = _scalar(attributes.get("availability_mode", "zonal"))
-                    if connectivity != "public" or availability != "zonal":
-                        raise ValueError(f"{address}: NAT Gateway usage scenarios require public zonal connectivity.")
-                elif resource_type == "aws_lb":
-                    lb_type = _scalar(attributes.get("load_balancer_type", "application"))
-                    if lb_type not in ("application", "network"):
-                        raise ValueError(f"{address}: explicit application or network load_balancer_type is required.")
-                    alb_fields = {"monthly_alb_hours", "monthly_alb_lcu_hours"}
-                    nlb_fields = {"monthly_nlb_hours", "monthly_nlb_lcu_hours"}
-                    if lb_type == "application" and (set(selected_usage) & nlb_fields):
-                        raise ValueError(f"{address}: NLB usage fields require load_balancer_type = \"network\".")
-                    if lb_type == "network" and (set(selected_usage) & alb_fields):
-                        raise ValueError(f"{address}: ALB usage fields require load_balancer_type = \"application\".")
+                    resources.append(row)
+                    continue
                 try:
                     amount, quote, catalog_warnings = estimate_usage(
                         usage_catalog, resource_region, resource_type, selected_usage, architecture=architecture
@@ -798,6 +810,60 @@ def estimate_root_module(
                 row["region_comparisons"] = _region_comparisons(
                     row, resource_type, attributes, count, compare_regions, pricing, specs, usage_catalog
                 )
+            if usage_profile is not None and resource_type in _USAGE_FIELDS and row["status"] != "not-created":
+                profile_result = {"profile": usage_profile, "status": "unavailable"}
+                row["usage_profile"] = profile_result
+                try:
+                    if type(count) is not int or count != 1 or "for_each" in attributes:
+                        raise ValueError("A single resolved resource without for_each is required.")
+                    if region_error or resource_region is None:
+                        raise ValueError(region_error or "Resource region cannot be resolved.")
+                    if resource_type in STATIC_MODELS and row["monthly_usd"] is None:
+                        raise ValueError("The fixed-cost configuration could not be priced.")
+                    normalized = {key: _scalar(value) for key, value in attributes.items()}
+                    configuration = normalized.get("configuration")
+                    if isinstance(configuration, dict):
+                        configuration = {key: _scalar(value) for key, value in configuration.items()}
+                        engine = configuration.get("engine_version")
+                        if isinstance(engine, dict):
+                            configuration["engine_version"] = {key: _scalar(value) for key, value in engine.items()}
+                        normalized["configuration"] = configuration
+                    quantities = profile_usage(usage_profile, resource_type, normalized)
+                    architecture = _validate_usage_configuration(address, resource_type, attributes, quantities)
+                    if (
+                        resource_type == "aws_athena_workgroup"
+                        and "monthly_spark_billable_dpu_hours" in quantities
+                        and resource_region not in ATHENA_PYSPARK_V3_REGIONS
+                    ):
+                        raise ValueError(
+                            f"PySpark engine version 3 is not documented as available in {resource_region}. "
+                            f"Source: {ATHENA_SPARK_DOC}"
+                        )
+                except ValueError as exc:
+                    profile_result["reason"] = str(exc)
+                else:
+                    if usage_catalog is None:
+                        raise ValueError("Usage profiles require a regional or distributed catalog.")
+                    try:
+                        amount, quote, notes = estimate_usage(
+                            usage_catalog, resource_region, resource_type, quantities, architecture=architecture,
+                        )
+                    except (CatalogProductNotFound, CatalogProductAmbiguous, OfferCatalogError) as exc:
+                        profile_result["reason"] = f"Profile catalog pricing unavailable: {exc}"
+                    else:
+                        profile_result.update({
+                            "status": "scenario",
+                            "monthly_usd": amount,
+                            "quantities": {key: str(value) for key, value in quantities.items()},
+                            "catalog_pricing": quote,
+                            "warnings": notes,
+                            "reason": (
+                                "Illustrative usage profile, not measured usage. Only the listed components are "
+                                "priced; catalog tiers can include free allowances, while account-wide usage, "
+                                "discounts and other charges are excluded. Do not add this amount to the "
+                                "resource's baseline because components can overlap."
+                            ),
+                        })
             resources.append(row)
 
     unmatched = set(usage or {}) - used_usage
@@ -827,7 +893,7 @@ def estimate_root_module(
                     f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}); use "
                     "--pricing-source aws-regional (AWS public price files, cached locally) or distributed."
                 )
-    return {
+    result = {
         "region_assumption": pricing.region,
         "region_assumption_source": assumed_region_source,
         "recommendation_summary": recommendation_summary,
@@ -847,3 +913,15 @@ def estimate_root_module(
         "cost_completeness": static_completeness(resources),
         "resources": resources,
     }
+    if usage_profile is not None:
+        profiles = [row["usage_profile"] for row in resources if "usage_profile" in row]
+        result["usage_profile"] = {
+            "name": usage_profile,
+            "calculated": sum(item["status"] == "scenario" for item in profiles),
+            "unavailable": sum(item["status"] == "unavailable" for item in profiles),
+            "notice": (
+                "Profiles are illustrative, not measured usage. Profile amounts are separate from the known "
+                "subtotal and can overlap with it; they do not make an estimate complete."
+            ),
+        }
+    return result

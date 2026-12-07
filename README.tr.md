@@ -288,6 +288,23 @@ eksik veya belirsiz fiyatlar bilinmeyen olarak gösterilir. Bunlar kısmi fiyat
 karşılaştırmalarıdır, taşıma önerisi değildir: göç, veri transferi, gecikme,
 uyumluluk ve diğer ücretler değerlendirilmez.
 
+Alternatif olarak `estimate --usage-profile small|medium|large --pricing-source aws-regional`
+ile yalnızca istenirse örnek kullanım senaryosu hesaplanabilir. Bunlar ölçüm veya
+sektör ortalaması değildir. Küçük profil örneğin S3 için 100 GB-ay, standart log
+grubu için 5 GB ingestion ve 10 GB-ay depolama, Lambda için 1 milyon istek ve
+200 ms ortalama süre varsayar; Lambda süresi yalnızca bellek değeri çözümlenirse
+hesaplanır. Orta ve büyük profiller değişken kullanım miktarlarını sırasıyla
+10 ve 100 ile çarpar; sabit saatler ve kaynak sayıları çarpılmaz.
+
+Profiller mevcut kullanım modelleriyle sınırlıdır. Desteklenmeyen yapılandırma,
+çözülemeyen sayım/bölge veya eksik katalog fiyatı nedeni ile birlikte raporlanır.
+Her kaynakta kullanılan miktarlar ayrı `usage_profile` alanında gösterilir;
+senaryo tutarları bilinen ara toplama eklenmez ve sabit maliyetlerle çakışabilir.
+Kaynak adresi için verilen `--usage-file` girdisi profilden önceliklidir.
+Katalog kademeleri ücretsiz haklar içerebilir; hesap genelindeki kullanım,
+indirimler ve diğer ücretler dahil değildir. Senaryo tam maliyet değildir;
+`--offline` gerekli bölgesel katalog verisinin önbellekte olmasını gerektirir.
+
 Açık kullanım girdili bağımsız senaryolar için tahminde görülen, varsa modül
 ve Terragrunt unit öneklerini de içeren adreslerle `usage.json` oluşturun:
 

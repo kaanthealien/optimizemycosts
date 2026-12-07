@@ -313,6 +313,24 @@ prices as unknown. Results are partial price comparisons, not relocation
 recommendations: migration, data transfer, latency, compliance and other
 charges are not evaluated.
 
+Opt in to illustrative usage scenarios with `estimate --usage-profile
+small|medium|large --pricing-source aws-regional` (or `distributed`). These
+are neither measured usage nor industry averages. For example, the small
+profile assumes 100 GB-month of S3 storage, 5 GB of log ingestion and 10
+GB-month of log storage, and one million Lambda requests averaging 200 ms;
+Lambda duration is calculated only when memory is resolved. Medium and large
+multiply variable usage by 10 and 100 respectively, not fixed hours or
+resource counts.
+
+Profiles cover the existing usage models only. Unsupported configurations,
+unresolved counts or regions, and missing catalog prices are reported with
+their reasons. Per-resource quantities and prices appear separately in
+`usage_profile`; they are not added to the known subtotal and may overlap
+with fixed costs. An explicit `--usage-file` entry takes precedence for its
+resource. Catalog tiers can include free allowances, while account-wide usage,
+discounts and other charges are excluded. These scenarios are not complete
+costs; `--offline` requires the relevant catalog in cache.
+
 For explicit, standalone usage scenarios, create a JSON file such as
 `usage.json`, using the exact addresses in the estimate, including module and
 Terragrunt unit prefixes where present:
