@@ -202,6 +202,7 @@ def test_builder_selects_only_regional_alb_and_nlb_hourly_rates(tmp_path):
             sku, family,
             {
                 "regionCode": region,
+                "servicecode": "AWSELB",
                 "usagetype": usage,
                 "operation": operation,
                 "locationType": "AWS Outposts" if sku == "outposts" else "AWS Region",
@@ -214,8 +215,21 @@ def test_builder_selects_only_regional_alb_and_nlb_hourly_rates(tmp_path):
             0.027, unit,
         ))
     _write_offer(offer_path, products)
+    ec2_offer_path = tmp_path / "AmazonEC2.json"
+    _write_offer(ec2_offer_path, [
+        _product("ec2-alb", "Load Balancer-Application", {
+            "regionCode": region, "servicecode": "AmazonEC2",
+            "usagetype": "EUC1-LoadBalancerUsage", "operation": "LoadBalancing:Application",
+            "locationType": "AWS Region", "groupDescription": "LoadBalancer hourly usage by Application Load Balancer",
+        }, 0.027, "Hrs", effective_date="2026-12-01T00:00:00Z"),
+        _product("ec2-nlb", "Load Balancer-Network", {
+            "regionCode": region, "servicecode": "AmazonEC2",
+            "usagetype": "EUC1-LoadBalancerUsage", "operation": "LoadBalancing:Network",
+            "locationType": "AWS Region", "groupDescription": "LoadBalancer hourly usage by Network Load Balancer",
+        }, 0.027, "Hrs", effective_date="2026-12-01T00:00:00Z"),
+    ])
     output = tmp_path / "catalog.json.gz"
-    build_catalog({(region, "AWSELB"): offer_path}, output)
+    build_catalog({(region, "AWSELB"): offer_path, (region, "AmazonEC2"): ec2_offer_path}, output)
 
     rows = json.loads(gzip.decompress(output.read_bytes()))["prices"]
     assert {(row["sku"], row["kind"]) for row in rows} == {
@@ -229,6 +243,7 @@ def test_builder_selects_unprefixed_us_east_regional_base_rate(tmp_path):
     _write_offer(offer_path, [
         _product("base", "Load Balancer-Application", {
             "regionCode": "us-east-1",
+            "servicecode": "AWSELB",
             "usagetype": "LoadBalancerUsage",
             "operation": "LoadBalancing:Application",
             "locationType": "AWS Region",
@@ -236,6 +251,7 @@ def test_builder_selects_unprefixed_us_east_regional_base_rate(tmp_path):
         }, 0.0225, "Hrs"),
         _product("trust", "Load Balancer-Application", {
             "regionCode": "us-east-1",
+            "servicecode": "AWSELB",
             "usagetype": "TS-LoadBalancerUsage",
             "operation": "LoadBalancing:Application",
             "locationType": "AWS Region",

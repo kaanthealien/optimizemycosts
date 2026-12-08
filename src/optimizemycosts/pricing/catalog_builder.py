@@ -213,6 +213,7 @@ def _product_kind(product: dict[str, Any], region: str) -> str | None:
         return "eks_standard_cluster"
     if (
         family in {"Load Balancer-Application", "Load Balancer-Network"}
+        and attributes.get("servicecode") == "AWSELB"
         and re.fullmatch(r"(?:[A-Z0-9]+-)?LoadBalancerUsage", str(attributes.get("usagetype", "")))
         and attributes.get("locationType") == "AWS Region"
         and attributes.get("groupDescription") == (
