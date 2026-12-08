@@ -225,7 +225,7 @@ Formats: terminal (default), `--json`, `--format markdown | csv | sarif`.
 
 | `--pricing-source` | How it works | Use it for |
 |---|---|---|
-| `public` *(default)* | Bundled, SHA-256-checked 6-region catalog; when online, automatically pulls only missing `(service, region)` SQLite shards from the GHCR OCI catalog and caches them locally | Default local & CI runs |
+| `public` *(default)* | Zero network by default — uses the bundled 6-region catalog and any locally cached OCI shards. If a region or service is missing, prompts interactively (`[y/N/a]`) or fetches automatically when `--fetch` is passed | Default local & CI runs |
 | `distributed` | Pulls only the needed SHA-256-verified SQLite shards from the default GHCR OCI catalog or your own HTTP(S)/OCI mirror (`--catalog-url`) | Shared team / CI catalogs, usage-based models |
 | `aws-regional` | Streams only the needed public AWS Price List files per service/region directly from AWS into a local cache | Direct AWS fetch without an OCI registry |
 
@@ -265,9 +265,9 @@ Run `optimizemycosts <command> --help` for all options.
 ## Privacy & security
 
 - **Read-only:** never runs `terraform apply`, `destroy`, or state commands; HCL is parsed, not evaluated.
-- **Zero-trust by design — your code never leaves the machine:** Terraform HCL, plan JSON, variables, counts, and AWS credentials are never uploaded.
-  - **Strict air-gapped (`--offline` or `docker --network none`):** zero network calls and zero metadata — uses only the bundled 6-region catalog and any previously cached shards.
-  - **Default online mode:** checks the bundled 6-region catalog first (no network). Only when a resource uses an unbundled region does it pull that public, SHA-256-verified `(service, region)` price shard from GHCR and cache it locally (so only the requested service/region name is visible as HTTP metadata, never your code).
+- **Zero-trust by design — zero network by default, your code never leaves the machine:** Terraform HCL, plan JSON, variables, counts, and AWS credentials are never uploaded.
+  - **Default mode (local-first):** makes **zero network calls** — even without `--offline`. Uses only the bundled 6-region catalog and any previously cached shards. If a region or service is missing, interactive terminals ask for explicit permission (`[y/N/a]`) before pulling that public, SHA-256-verified `(service, region)` shard from GHCR (only the requested service/region name is visible as HTTP metadata, never your code). Non-interactive / CI runs never prompt and require `--fetch` to download.
+  - **Strict air-gapped (`--offline` or `docker --network none`):** never prompts and never touches the network.
   - **Self-hosted mirror (`--catalog-url`):** teams with strict egress rules can host their own internal HTTP(S) or OCI catalog mirror and never contact GHCR or AWS.
 - **Hardened container:** runs as non-root (UID 1001) and works with `--network none --read-only`.
 - **Sensitive values stay hidden:** `before_sensitive` / `after_sensitive` plan values are stripped from every output format.
