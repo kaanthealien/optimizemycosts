@@ -647,3 +647,14 @@ def test_scan_plan_uses_public_catalog_without_an_aws_profile(monkeypatch, tmp_p
     )
     assert cache_finding["current_monthly_cost"] == 0.0
     assert cache_finding["optimized_monthly_cost"] == 27.74
+
+
+def test_public_catalog_rejects_oversized_uncompressed_payload(monkeypatch):
+    from optimizemycosts.pricing import aws as aws_pricing
+
+    monkeypatch.setattr(aws_pricing, "PUBLIC_CATALOG_MAX_UNCOMPRESSED_BYTES", 64)
+    compressed = gzip.compress(b"{" + b" " * 128 + b"}")
+    pricing = PublicCatalogPricing(region="eu-central-1", offline=True)
+
+    with pytest.raises(ValueError, match="uncompressed size limit"):
+        pricing._read_catalog(compressed)
