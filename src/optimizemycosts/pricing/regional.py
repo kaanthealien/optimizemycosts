@@ -19,15 +19,19 @@ from optimizemycosts.pricing.aws import (
     PUBLIC_CATALOG_CACHE_TTL,
     CatalogPrice,
     PublicCatalogPricing,
+    _KIND_FIELD,
 )
-from optimizemycosts.pricing.catalog_builder import _extract_region
+from optimizemycosts.pricing.catalog_builder import GLOBAL_FIXED_FEE_KINDS, _extract_region
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 
 _SERVICES = frozenset({
     "AmazonEC2", "AmazonRDS", "AmazonElastiCache", "AmazonECS",
     "AmazonVPC", "AWSELB", "AmazonEKS", "AmazonRedshift", "AmazonES",
+    "AmazonMQ", "awskms", "AWSSecretsManager", "AmazonCloudWatch",
+    "AmazonRoute53", "awswaf", "AmazonDynamoDB",
 })
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+")
+_GLOBAL_LOCATIONS = frozenset({"aws-other"})
 _MAX_OFFER_BYTES = 2 * 1024 * 1024 * 1024
 
 
@@ -70,7 +74,7 @@ class RegionalCatalogPricing(PublicCatalogPricing):
         return catalog
 
     def _regional_catalog(self, service: str, region: str) -> dict | None:
-        if service not in _SERVICES or not _REGION.fullmatch(region):
+        if service not in _SERVICES or not (_REGION.fullmatch(region) or region in _GLOBAL_LOCATIONS):
             self.pricing_errors.add(f"RegionalCatalogInvalid:{service}:{region}")
             return None
         key = (service, region)
@@ -227,6 +231,21 @@ class RegionalCatalogPricing(PublicCatalogPricing):
         *,
         units: tuple[str, ...],
     ) -> Optional[CatalogPrice]:
+        kind_filter = next(
+            (item["Value"] for item in filters if item["Field"] == _KIND_FIELD),
+            None,
+        )
+        if kind_filter in GLOBAL_FIXED_FEE_KINDS:
+            catalog = self._regional_catalog(service_code, "aws-other")
+            if catalog is None:
+                return None
+            global_filters = [
+                {"Field": "regionCode", "Value": "aws-other"}
+                if item["Field"] == "regionCode"
+                else item
+                for item in filters
+            ]
+            return self._find_catalog_price(catalog, service_code, global_filters, units=units)
         region = next(
             (item["Value"] for item in filters if item["Field"] == "regionCode"),
             self.region,
