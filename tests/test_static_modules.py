@@ -253,7 +253,7 @@ def test_static_region_comparison_cli_displays_source_and_alternative(tmp_path, 
     (tmp_path / "main.tf").write_text(
         'resource "aws_instance" "server" { instance_type = "t3.micro" count = 2 }'
     )
-    monkeypatch.setattr("optimizemycosts.cli._create_pricing", lambda *args: RegionalPricing())
+    monkeypatch.setattr("optimizemycosts.cli._create_pricing", lambda *args, **kwargs: RegionalPricing())
     output = StringIO()
     monkeypatch.setattr("optimizemycosts.cli.console", Console(file=output, width=200))
     result = CliRunner().invoke(app, ["estimate", str(tmp_path), "--compare-region", "us-west-2"])

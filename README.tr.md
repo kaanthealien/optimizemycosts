@@ -225,7 +225,7 @@ Varsayılan, paketli katalogla `--offline` çalışmaktır ve çoğu kullanım i
 
 | `--pricing-source` | Nasıl çalışır | Ne zaman |
 |---|---|---|
-| `public` *(varsayılan)* | Pakete gömülü, SHA-256 kontrollü 6 bölgelik katalog; çevrimiçi modda eksik `(servis, bölge)` SQLite parçalarını otomatik olarak GHCR OCI kataloğundan çeker ve yerel önbelleğe alır | Varsayılan yerel ve CI çalıştırmaları |
+| `public` *(varsayılan)* | Varsayılan olarak sıfır ağ — paket içi 6 bölgeli kataloğu ve yerel OCI önbelleğini kullanır. Eksik bir bölge veya servis varsa interaktif terminalde onay ister (`[y/N/a]`) veya `--fetch` verildiğinde otomatik çeker | Varsayılan yerel ve CI çalıştırmaları |
 | `distributed` | Yalnızca gereken SHA-256 doğrulamalı SQLite parçalarını varsayılan GHCR OCI kataloğundan veya kendi iç HTTP(S)/OCI sunucunuzdan çeker (`--catalog-url`) | Ekip / CI ortak katalogları, kullanım bazlı modeller |
 | `aws-regional` | Yalnızca gereken herkese açık AWS Price List dosyalarını doğrudan AWS'den servis/bölge bazında yerel önbelleğe akıtır | OCI registry olmadan doğrudan AWS'den çekim |
 
@@ -265,9 +265,9 @@ Tüm seçenekler için `optimizemycosts <komut> --help` çalıştırın.
 ## Gizlilik ve güvenlik
 
 - **Salt-okunur:** Asla `terraform apply`, `destroy` veya state komutları çalıştırmaz; HCL ayrıştırılır, değerlendirilmez.
-- **Zero-trust tasarım — kodunuz makinenizden asla çıkmaz:** Terraform HCL, plan JSON, değişkenler, kaynak sayıları ve AWS kimlik bilgileri hiçbir yere gönderilmez.
-  - **Tam kapalı / air-gapped (`--offline` veya `docker --network none`):** Sıfır ağ isteği, sıfır metadata — yalnızca pakete gömülü 6 bölgelik kataloğu ve önceden yerel önbelleğe alınmış parçaları kullanır.
-  - **Varsayılan çevrimiçi mod:** Önce paket içi 6 bölgelik kataloğa bakar (ağa çıkmaz). Yalnızca katalogda olmayan bir bölge gerektiğinde ilgili herkese açık, SHA-256 doğrulamalı `(servis, bölge)` fiyat parçasını GHCR'den çekip yerel önbelleğe alır (yalnızca istenen servis/bölge adı HTTP metadata'sı olarak görülür, kodunuz asla paylaşılmaz).
+- **Zero-trust tasarım — varsayılan olarak sıfır ağ, kodunuz makinenizden asla çıkmaz:** Terraform HCL, plan JSON, değişkenler, kaynak sayıları ve AWS kimlik bilgileri hiçbir yere gönderilmez.
+  - **Varsayılan mod (local-first):** `--offline` verilmese bile **hiç ağ isteği atmaz**; yalnızca paket içi 6 bölgeli kataloğu ve önceden yerel önbelleğe alınmış parçaları kullanır. Eksik bir bölge veya servis denk gelirse interaktif terminalde açık onay ister (`[y/N/a]`) ve yalnızca onayladığınız herkese açık, SHA-256 doğrulamalı `(servis, bölge)` fiyat parçasını GHCR’den çeker (yalnızca istenen servis/bölge adı HTTP metadata’sı olarak görülür, kodunuz asla paylaşılmaz). CI / non-TTY ortamlarda soru sormaz; indirme için `--fetch` gerekir.
+  - **Tam kapalı / air-gapped (`--offline` veya `docker --network none`):** Ne soru sorar ne ağa çıkar — sıfır ağ, sıfır metadata.
   - **Kendi mirror'ınız (`--catalog-url`):** Katı dış ağ politikası olan ekipler kendi iç HTTP(S) veya OCI katalog mirror'ını kullanıp GHCR'ye veya AWS'ye hiç çıkmadan çalışabilir.
 - **Sıkılaştırılmış konteyner:** Root olmayan kullanıcıyla (UID 1001) çalışır ve `--network none --read-only` ile uyumludur.
 - **Hassas değerler gizli kalır:** `before_sensitive` / `after_sensitive` plan değerleri tüm çıktı formatlarından çıkarılır.

@@ -2163,7 +2163,7 @@ def test_hybrid_public_catalog_falls_back_to_oci_for_unbundled_regions_and_cache
 
     with httpx.Client(transport=httpx.MockTransport(handle_oci)) as client:
         monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
-        result = CliRunner().invoke(app, ["estimate", str(source), "--json"])
+        result = CliRunner().invoke(app, ["estimate", str(source), "--fetch", "--json"])
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -2206,7 +2206,7 @@ def test_hybrid_public_catalog_handles_unreachable_oci_gracefully(monkeypatch, t
     (source / "main.tf").write_text('resource "aws_instance" "north" { instance_type = "m7i.large" }')
 
     result = CliRunner().invoke(
-        app, ["estimate", str(source), "--region", "eu-north-1", "--json"]
+        app, ["estimate", str(source), "--region", "eu-north-1", "--fetch", "--json"]
     )
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -2216,6 +2216,146 @@ def test_hybrid_public_catalog_handles_unreachable_oci_gracefully(monkeypatch, t
     assert "eu-north-1 is not in the bundled catalog" in row["reason"]
     assert "OCI catalog" in row["reason"]
     assert "OCI catalog fallback warnings" in payload["pricing_note"]
+
+
+def test_default_mode_makes_zero_network_calls_without_fetch_or_consent(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("default mode must not access the network without --fetch or TTY consent")
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", no_network)
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", no_network)
+
+    source = tmp_path / "tf"
+    source.mkdir()
+    (source / "main.tf").write_text(
+        """
+        provider "aws" { region = "eu-central-1" }
+        provider "aws" { alias = "north" region = "eu-north-1" }
+        resource "aws_instance" "bundled" { instance_type = "t3.micro" }
+        resource "aws_instance" "north" { provider = aws.north instance_type = "m7i.large" }
+        """,
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(app, ["estimate", str(source), "--json"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    by_addr = {row["address"]: row for row in payload["resources"]}
+    assert by_addr["aws_instance.bundled"]["status"] == "partial"
+    assert by_addr["aws_instance.bundled"]["monthly_usd"] > 0
+    assert by_addr["aws_instance.north"]["status"] == "unknown"
+    assert "--fetch" in by_addr["aws_instance.north"]["reason"]
+    assert "AmazonEC2/eu-north-1" in payload["pricing_note"]
+    assert "--fetch" in payload["pricing_note"]
+
+    conflict = CliRunner().invoke(app, ["estimate", str(source), "--offline", "--fetch"])
+    assert conflict.exit_code == 2
+    assert "Cannot combine --offline with --fetch" in conflict.output
+
+
+def test_hybrid_interactive_consent_applies_to_unbundled_regions_and_missing_services(
+    monkeypatch, tmp_path
+):
+    region = "eu-north-1"
+    producer = tmp_path / "producer"
+    offer = json.loads(_offer(service="AmazonEC2", region=region, price="0.10"))
+    offer["version"] = "20261125000000"
+    database = OfferCatalog(cache_dir=producer).root / "offers" / "AmazonEC2" / f"{region}.sqlite3"
+    database.parent.mkdir(parents=True)
+    raw = tmp_path / "ec2.json"
+    raw.write_text(json.dumps(offer))
+    OfferCatalog._build_database(raw, database, "AmazonEC2", region)
+
+    # Also build an AmazonMQ shard in eu-central-1 to test missing-service fallback inside a bundled region.
+    mq_offer = {
+        "offerCode": "AmazonMQ",
+        "version": "20261125000000",
+        "publicationDate": "2026-01-02T00:00:00Z",
+        "products": {
+            "mq-sku": {
+                "sku": "mq-sku",
+                "productFamily": "Broker Instances",
+                "attributes": {
+                    "servicecode": "AmazonMQ",
+                    "regionCode": "eu-central-1",
+                    "instanceType": "m5.large",
+                    "brokerEngine": "ActiveMQ",
+                    "deploymentOption": "Single-AZ",
+                    "locationType": "AWS Region",
+                    "operation": "CreateBroker:0001",
+                },
+            },
+        },
+        "terms": {
+            "OnDemand": {
+                "mq-sku": {
+                    "t": {
+                        "effectiveDate": "2026-01-01T00:00:00Z",
+                        "priceDimensions": {
+                            "d": {
+                                "unit": "Hrs",
+                                "beginRange": "0",
+                                "endRange": "Inf",
+                                "pricePerUnit": {"USD": "0.30"},
+                            }
+                        },
+                    }
+                }
+            }
+        },
+    }
+    mq_db = OfferCatalog(cache_dir=producer).root / "offers" / "AmazonMQ" / "eu-central-1.sqlite3"
+    mq_db.parent.mkdir(parents=True)
+    mq_raw = tmp_path / "mq.json"
+    mq_raw.write_text(json.dumps(mq_offer))
+    OfferCatalog._build_database(mq_raw, mq_db, "AmazonMQ", "eu-central-1")
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+    export_dir = tmp_path / "export"
+    layout_dir = tmp_path / "oci-layout"
+    assert CliRunner().invoke(app, ["catalog", "export", str(export_dir)]).exit_code == 0
+    _export_oci_catalog(export_dir, layout_dir, consume=False)
+
+    def handle_oci(request):
+        mapped = request.url.path.replace(
+            "/v2/kaanthealien/optimizemycosts-aws-catalog/", "/v2/test/catalog/", 1
+        )
+        return httpx.Response(200, content=_oci_response(layout_dir, mapped))
+
+    prompted: list[tuple[str, str]] = []
+    # 1) Denied consent -> zero network, returns None.
+    with httpx.Client(transport=httpx.MockTransport(handle_oci)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        denied = HybridCatalogPricing(
+            region="eu-central-1",
+            cache_dir=tmp_path / "denied-cache",
+            confirm_fetch=lambda svc, loc: (prompted.append((svc, loc)) or False),
+        )
+        assert denied.on_demand_hourly_quote("m7i.large", region) is None
+        assert prompted == [("AmazonEC2", "eu-north-1")]
+        assert ("AmazonEC2", "eu-north-1") in denied.fetch_required
+
+        # 2) Approved consent -> downloads both unbundled region AND a service absent from bundled catalog.
+        approved_prompts: list[tuple[str, str]] = []
+        approved = HybridCatalogPricing(
+            region="eu-central-1",
+            cache_dir=tmp_path / "approved-cache",
+            confirm_fetch=lambda svc, loc: (approved_prompts.append((svc, loc)) or True),
+        )
+        assert approved.available()
+        # Strip mq_broker rows from the in-memory bundled snapshot to simulate a missing service.
+        approved._catalog["prices"] = [
+            row for row in approved._catalog["prices"] if row.get("kind") != "mq_broker"
+        ]
+        approved._bundled_coverage = None
+
+        ec2_quote = approved.on_demand_hourly_quote("m7i.large", region)
+        assert ec2_quote is not None and ec2_quote.amount == 0.1
+        mq_quote = approved.mq_broker_hourly_quote("mq.m5.large", "ActiveMQ", "SINGLE_INSTANCE", "eu-central-1")
+        assert mq_quote is not None and mq_quote.amount == 0.3
+        assert approved_prompts == [("AmazonEC2", "eu-north-1"), ("AmazonMQ", "eu-central-1")]
 
 
 def test_distributed_pricing_source_defaults_to_official_oci_catalog(tmp_path, monkeypatch):

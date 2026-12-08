@@ -966,9 +966,10 @@ def estimate_root_module(
             ):
                 row["reason"] = (
                     f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}); "
-                    "run without --offline to fetch from the OCI catalog, or use "
+                    "re-run with --fetch to download public price shards from the OCI catalog, or use "
                     "--pricing-source distributed / aws-regional."
-                    if getattr(pricing, "offline", False)
+                    if getattr(pricing, "strict_offline", getattr(pricing, "offline", False))
+                    or getattr(pricing, "fetch_required", None)
                     else f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}) "
                     "and could not be fetched from the OCI catalog; check network/catalog availability "
                     "or use --pricing-source aws-regional."
