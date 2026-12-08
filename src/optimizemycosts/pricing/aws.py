@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 import json
 import re
 import os
@@ -46,6 +47,7 @@ PUBLIC_CATALOG_URL = (
 )
 PUBLIC_CATALOG_CACHE_TTL = timedelta(hours=24)
 PUBLIC_CATALOG_MAX_BYTES = 30 * 1024 * 1024
+PUBLIC_CATALOG_MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 
 
 # Pseudo filter selecting a catalog kind directly; it is not a product attribute.
@@ -498,7 +500,13 @@ class PublicCatalogPricing(AWSPricing):
 
     def _read_catalog(self, compressed: bytes) -> dict:
         try:
-            catalog = json.loads(gzip.decompress(compressed))
+            with gzip.GzipFile(fileobj=io.BytesIO(compressed), mode="rb") as stream:
+                raw = stream.read(PUBLIC_CATALOG_MAX_UNCOMPRESSED_BYTES + 1)
+            if len(raw) > PUBLIC_CATALOG_MAX_UNCOMPRESSED_BYTES:
+                raise ValueError(
+                    "Public price catalog exceeded the uncompressed size limit."
+                )
+            catalog = json.loads(raw)
         except (OSError, EOFError, json.JSONDecodeError) as exc:
             raise ValueError("Invalid compressed public AWS price catalog.") from exc
         if (
