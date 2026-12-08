@@ -225,9 +225,9 @@ Formats: terminal (default), `--json`, `--format markdown | csv | sarif`.
 
 | `--pricing-source` | How it works | Use it for |
 |---|---|---|
-| `public` *(default)* | Bundled, SHA-256-checked 6-region catalog | Offline local and CI runs |
-| `aws-regional` | Streams only the needed public AWS Price List files per service/region into a local SQLite cache | Other regions, usage-based models |
-| `distributed` | Pulls only the needed SHA-256-verified SQLite shards from your own HTTP(S) or OCI registry (`--catalog-url`) | Shared team / CI catalogs |
+| `public` *(default)* | Bundled, SHA-256-checked 6-region catalog; when online, automatically pulls only missing `(service, region)` SQLite shards from the GHCR OCI catalog and caches them locally | Default local & CI runs |
+| `distributed` | Pulls only the needed SHA-256-verified SQLite shards from the default GHCR OCI catalog or your own HTTP(S)/OCI mirror (`--catalog-url`) | Shared team / CI catalogs, usage-based models |
+| `aws-regional` | Streams only the needed public AWS Price List files per service/region directly from AWS into a local cache | Direct AWS fetch without an OCI registry |
 
 <details>
 <summary><b>Under the hood: catalog &amp; evidence pipeline</b></summary>
@@ -265,7 +265,11 @@ Run `optimizemycosts <command> --help` for all options.
 ## Privacy & security
 
 - **Read-only:** never runs `terraform apply`, `destroy`, or state commands; HCL is parsed, not evaluated.
-- **Nothing leaves your machine:** source and plan files are never uploaded. The Docker image runs as non-root (UID 1001) and works with `--network none --read-only`.
+- **Zero-trust by design — your code never leaves the machine:** Terraform HCL, plan JSON, variables, counts, and AWS credentials are never uploaded.
+  - **Strict air-gapped (`--offline` or `docker --network none`):** zero network calls and zero metadata — uses only the bundled 6-region catalog and any previously cached shards.
+  - **Default online mode:** checks the bundled 6-region catalog first (no network). Only when a resource uses an unbundled region does it pull that public, SHA-256-verified `(service, region)` price shard from GHCR and cache it locally (so only the requested service/region name is visible as HTTP metadata, never your code).
+  - **Self-hosted mirror (`--catalog-url`):** teams with strict egress rules can host their own internal HTTP(S) or OCI catalog mirror and never contact GHCR or AWS.
+- **Hardened container:** runs as non-root (UID 1001) and works with `--network none --read-only`.
 - **Sensitive values stay hidden:** `before_sensitive` / `after_sensitive` plan values are stripped from every output format.
 - Report vulnerabilities via [SECURITY.md](./SECURITY.md).
 
