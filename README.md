@@ -87,6 +87,7 @@ The resulting PR comment looks like this (abridged, from [`examples/terraform-pl
 > | aws_nat_gateway.public | $0.00 | $37.96 | $+37.96 |
 > | aws_elasticache_replication_group.app | $27.74 | $55.48 | $+27.74 |
 > | aws_wafv2_web_acl.example | $0.00 | — | — |
+> | *… (+4 more resources in full report)* | | | |
 >
 > **Known monthly change (modeled components only): $+74.78** · priced 4, no direct charge 2, unknown **2** · complete: **no**
 
@@ -122,17 +123,19 @@ Every AWS resource in your code or plan falls into exactly one bucket:
 > **What "verified" means:** the model's listed price components (for example EC2 On-Demand Linux compute hours) match AWS's own Price List data and every provider-schema attribute has been reviewed. It does **not** mean the number equals your full AWS bill for that resource — data transfer, snapshots, licenses, and other excluded components are named in every report.
 
 <details>
-<summary><b>26 verified fixed &amp; provisioned models</b></summary>
+<summary><b>26 verified fixed &amp; provisioned models (+ 2 plan/scenario)</b></summary>
 
-Each passes four automated gates (`catalog resource-coverage`): cited AWS documentation, full `hashicorp/aws v6.74.0` schema attribute review, independent raw-offer price/SKU verification, and explicit excluded-component reporting.
+Each of the 26 verified models passes four automated gates (`catalog resource-coverage`): cited AWS documentation, full `hashicorp/aws v6.74.0` schema attribute review, independent raw-offer price/SKU verification, and explicit excluded-component reporting.
 
 | Family | Terraform resources |
 |---|---|
-| **Compute & containers** | `aws_instance`, `aws_autoscaling_group` *(via `aws_launch_template`)*, `aws_ecs_service` *(Fargate)*, `aws_eks_cluster` *(scenario)* |
+| **Compute & containers** | `aws_instance`, `aws_autoscaling_group` *(via `aws_launch_template`)*, `aws_ecs_service` *(Fargate, plan-only)*, `aws_eks_cluster` *(static scenario)* |
 | **Databases & caching** | `aws_db_instance` *(MySQL/PostgreSQL/MariaDB)*, `aws_rds_cluster_instance` *(Aurora)*, `aws_dynamodb_table` *(PROVISIONED)*, `aws_elasticache_replication_group`, `aws_elasticache_cluster`, `aws_redshift_cluster`, `aws_opensearch_domain` |
 | **Networking & DNS** | `aws_nat_gateway`, `aws_lb` *(ALB/NLB)*, `aws_eip`, `aws_vpc_endpoint` *(Interface/Gateway)*, `aws_vpn_connection`, `aws_ec2_transit_gateway_vpc_attachment`, `aws_route53_zone`, `aws_route53_health_check`, `aws_route53profiles_profile` |
 | **Messaging, security & observability** | `aws_mq_broker`, `aws_wafv2_web_acl`, `aws_kms_key`, `aws_secretsmanager_secret`, `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_dashboard` |
 | **Storage** | `aws_ebs_volume` *(gp2/gp3 + provisioned IOPS/throughput)* and inline EC2 block devices |
+
+*(26 verified models in `model_validation.MODELS`, plus `aws_ecs_service` for Fargate plans and `aws_eks_cluster` as a static scenario.)*
 
 </details>
 
@@ -155,7 +158,7 @@ Free Tier, Savings Plans, Reserved Instances, and account-wide discounts are nev
 |---|---|
 | Docker | `docker pull ghcr.io/kaanthealien/optimizemycosts:latest` |
 | uv tool | `uv tool install git+https://github.com/kaanthealien/optimizemycosts` |
-| From source | `git clone … && uv sync && uv run optimizemycosts --help` |
+| From source | `git clone https://github.com/kaanthealien/optimizemycosts.git && cd optimizemycosts && uv sync && uv run optimizemycosts --help` |
 
 Requires Python 3.11+ for non-Docker installs.
 
