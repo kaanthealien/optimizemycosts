@@ -2,8 +2,6 @@
   <img src="assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
 </p>
 
-<hr>
-
 <p align="center"><a href="./README.md">English</a> · <strong>Türkçe</strong></p>
 
 <p align="center">
@@ -12,14 +10,14 @@
   <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-3776AB.svg?logo=python&logoColor=white" alt="Python"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
-  <a href="./SECURITY.md"><img src="https://img.shields.io/badge/security-local--first%20%2F%20zero--trust-blueviolet.svg" alt="Zero-Trust"></a>
-  <a href="https://astral.sh/"><img src="https://img.shields.io/badge/managed%20by-uv-DE5FE9.svg?logo=astral&logoColor=white" alt="uv"></a>
-  <a href="./CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome"></a>
+  <a href="./SECURITY.md"><img src="https://img.shields.io/badge/runs-100%25%20offline-blueviolet.svg" alt="Runs offline"></a>
 </p>
 
+<h3 align="center">Terraform değişikliğinin AWS maliyetini merge etmeden önce görün — makinenizden çıkmadan.</h3>
+
 <p align="center">
-  <strong>Terraform ve Terragrunt için kanıtlı AWS maliyet analizi — yerel analiz, sıfır-güven ve bilinmeyenler konusunda dürüst.</strong><br>
-  Paketli katalogla çevrimdışı çalışır (isteğe bağlı <code>aws-regional</code> / <code>distributed</code> kaynakları yalnızca fiyat verisi indirir) — AWS kimlik bilgisi, API anahtarı veya sahte <code>$0</code> toplamları yok.
+  OptimizeMyCosts, Terraform / Terragrunt kodunu veya plan JSON'unu okur ve AWS kaynaklarını pakete gömülü, kanıtla doğrulanmış bir AWS fiyat kataloğuyla fiyatlar.<br>
+  <b>AWS kimlik bilgisi yok. API anahtarı yok. SaaS yok. Ağ bağlantısı gerekmez.</b> Fiyatlayamadığı her şeyi <code>unknown</code> olarak gösterir — asla sahte <code>$0</code> olarak değil.
 </p>
 
 <p align="center">
@@ -28,199 +26,255 @@
 
 ---
 
-## Neden OptimizeMyCosts?
+## 30 saniyede deneyin
 
-- **Sıfır-güven ve yerel-öncelikli:** Paketli AWS fiyat kataloğuyla tamamen çevrimdışı çalışır. Asla `terraform apply` çalıştırmaz, AWS kimlik bilgisi istemez ve HCL veya plan JSON dosyalarınızı dış bir servise göndermez.
-- **Kanıtlı modeller, sahte `$0` yok:** **26 doğrulanmış AWS kaynak modelinin** tamamı ham AWS Price List offer dosyalarından bağımsız olarak türetilen `price-evidence.json` ve SKU kaynağıyla doğrulanır. Modellenmeyen, dinamik veya kullanıma bağlı maliyetler asla sıfır sayılmaz; nedenleri ve `cost_completeness` kırılımıyla açıkça `unknown` raporlanır.
-- **Hızlı statik + kesin plan analizi:** `estimate`, Terraform çalıştırmadan Terraform modüllerini ve iç içe Terragrunt birimlerini tarar (100 birim ~0,23 sn); `scan-plan`, pull request'lerde `terraform show -json` plan farklarını `--fail-on-cost-increase` eşiğiyle denetler.
-- **Doğrulanmış tasarruf önerileri:** Somut alternatifleri (Graviton, güncel nesil EC2, `gp2 → gp3`, Fargate ARM64, non-prod Single-AZ/NAT) aynı katalogla yeniden fiyatlar; Terminal, JSON, Markdown, CSV ve SARIF raporları üretir.
-
----
-
-## Hızlı başlangıç
-
-### Seçenek 1: Docker (CI/CD ve kurulumsuz)
+Herhangi bir Terraform veya Terragrunt dizininde çalıştırın. Konteynerin ağ erişimi yoktur ve kodunuzu yalnızca okuyabilir:
 
 ```bash
-docker pull ghcr.io/kaanthealien/optimizemycosts:latest
-
-# Terraform plan JSON inceleme (salt-okunur, non-root, çevrimdışı)
-docker run --rm --network none --read-only \
-  -v "$(pwd):/workspace:ro" \
-  ghcr.io/kaanthealien/optimizemycosts:latest \
-  scan-plan /workspace/plan.json --offline
+docker run --rm --network none -v "$PWD:/workspace:ro" \
+  ghcr.io/kaanthealien/optimizemycosts:latest estimate /workspace --offline
 ```
 
-### Seçenek 2: Python + uv
-
-Python 3.11+ ve [uv](https://docs.astral.sh/uv/) gerekir.
+Elinizde Terraform dizini yok mu? Paketteki örneği kullanın:
 
 ```bash
-git clone https://github.com/kaanthealien/optimizemycosts.git
-cd optimizemycosts
-uv sync --extra dev --extra catalog-build
-
-# Örnek planı çevrimdışı tara
-uv run optimizemycosts scan-plan examples/terraform-plan.json --offline
-
-# Veya Terraform çalıştırmadan HCL/Terragrunt kaynaklarını doğrudan tahminle
+git clone https://github.com/kaanthealien/optimizemycosts.git && cd optimizemycosts
 uv run optimizemycosts estimate examples/ --offline
 ```
 
+<details>
+<summary><b>Örnek çıktı</b> (kısaltılmış, <a href="./examples/demo.tf"><code>examples/demo.tf</code></a> üzerinden)</summary>
+
+```text
+ Resource                          USD/month   Status            What it tells you
+ aws_instance.web_server              $35.04   partial           t4g.medium (Graviton) would save $7.01/mo
+ aws_db_instance.app_database         $61.32   partial           db.t4g.medium would save $7.30/mo
+ aws_ebs_volume.data                  $23.80   partial           gp3 instead of gp2 would save $4.76/mo
+ aws_nat_gateway.public               $37.96   partial           hourly charge; data processing is usage-based
+ aws_elasticache_cluster.sessions     $27.74   partial           2 × cache.t3.micro node-hours
+ aws_dynamodb_table.orders             $8.10   partial           provisioned RCU/WCU hours
+ aws_cloudwatch_log_group.app    usage-based   usage-based       no retention set → storage grows every month
+ aws_iam_role.app_role                 $0.00   no-direct-charge  AWS pricing documentation linked
+
+Known subtotal (modeled components only): $193.96/month · priced 6 · no direct charge 1 · unknown 1 (1 usage-based)
+Recommendations: 4 · price-based savings up to $19.07/month · 1 usage-dependent
+```
+
+`partial`, yalnızca listelenen bileşenlerin fiyatlandığı anlamına gelir (ör. EC2 işlem ücreti var, veri transferi yok); her satır neyin hariç tutulduğunu açıkça söyler.
+
+</details>
+
 ---
 
-## Temel kullanım akışları
+## Her pull request'e maliyet farkını ekleyin
 
-### 1. Terraform ve Terragrunt planlarını inceleme (`scan-plan`)
+Planı alışık olduğunuz şekilde üretin, incelemeyi OptimizeMyCosts'a bırakın. [`examples/github-actions-usage.yml`](./examples/github-actions-usage.yml) dosyasını kopyalayın veya `terraform show -json tfplan > plan.json` adımından sonra şunu ekleyin:
 
-Normal iş akışınızla plan JSON üretin (`terraform plan -out=tfplan && terraform show -json tfplan > plan.json`), ardından maliyet farkını yerelde veya CI'da inceleyin:
-
-```bash
-# Terminal özeti
-uv run optimizemycosts scan-plan plan.json --offline
-
-# Çoklu Terragrunt planları + CI maliyet kapısı + Markdown çıktı
-uv run optimizemycosts scan-plan ./plans/ --offline \
-  --format markdown \
-  --fail-on-cost-increase 100
+```yaml
+- name: Cost impact
+  run: |
+    docker run --rm --network none -v "${{ github.workspace }}:/workspace:ro" \
+      ghcr.io/kaanthealien/optimizemycosts:latest \
+      scan-plan /workspace/plan.json --offline \
+      --format markdown --fail-on-cost-increase 100 > cost-report.md
 ```
 
-Desteklenen çıktı biçimleri: terminal tablosu (varsayılan), `--json`, `--format markdown`, `--format csv` ve `--format sarif`. Hassas plan alanları (`before_sensitive` / `after_sensitive`) hiçbir çıktıya sızdırılmaz.
+Ortaya çıkan PR yorumu şöyle görünür (kısaltılmış, [`examples/terraform-plan.json`](./examples/terraform-plan.json) üzerinden):
 
-> **Maliyet kapısı sınırı:** `--fail-on-cost-increase` **yalnızca bilinen, modellenmiş artışları** değerlendirir. `unknown` kaynaklar, hariç tutulan bileşenler ve manuel senaryolar hesaba katılmaz; dolayısıyla kapının geçmesi toplam maliyetin eşik altında kalacağını garanti etmez.
+> | Resource | Current USD/mo | Proposed USD/mo | Change USD/mo |
+> |---|---:|---:|---:|
+> | aws_instance.vpn | $7.88 | $15.77 | $+7.89 |
+> | aws_nat_gateway.public | $0.00 | $37.96 | $+37.96 |
+> | aws_elasticache_replication_group.app | $27.74 | $55.48 | $+27.74 |
+> | aws_wafv2_web_acl.example | $0.00 | — | — |
+>
+> **Known monthly change (modeled components only): $+74.78** · priced 4, no direct charge 2, unknown **2** · complete: **no**
 
-### 2. Terraform çalıştırmadan statik maliyet tahmini (`estimate`)
+`--fail-on-cost-increase`, **bilinen** aylık artış eşiği aşınca işi başarısız kılar. Bilinmeyen kaynaklar listelenir ama toplama katılmaz; yani geçen bir kapı harcama garantisi değildir.
 
-`estimate`, yerel Terraform modüllerini ve Terragrunt ağaçlarını (`terragrunt.hcl`, `include`, `locals`, `generate`, `.tfvars`, `for_each`, `.terraform/modules`, `.terragrunt-cache`, `--module-source-map`) Terraform çalıştırmadan çözümler:
+---
+
+## Neden OptimizeMyCosts?
+
+| | |
+|---|---|
+| 🔒 **Tamamen yerel** | AWS fiyat kataloğu paketin içinde gelir. HCL, plan JSON ve kaynak öznitelikleriniz makineden çıkmaz; hesap, API anahtarı veya fiyat sunucusu gerekmez. |
+| 🧾 **Dürüst toplamlar** | Her kaynağın bir durumu vardır: fiyatlı, `partial`, `usage-based`, `no-direct-charge` veya nedeniyle birlikte `unknown`. Bilinmeyen maliyet asla `$0` olarak toplanmaz; her rapor toplamın neyi *içermediğini* gösterir. |
+| ✅ **Bağımsız doğrulanan fiyatlar** | Model fiyatları, tahmin motoruyla hiç kod paylaşmayan ayrı bir betik tarafından ham AWS Price List offer dosyalarıyla karşılaştırılır. Bu kontrol geçmeden hiçbir model `verified` sayılmaz. |
+| 🌲 **Terragrunt-yerli, Terraform çalıştırmadan** | `estimate`; modülleri, `count` / `for_each`, `locals`, `.tfvars`, Terragrunt `include` / `inputs` / `generate` ve iç içe birim ağaçlarını statik olarak çözer (100 birim ~0,23 sn). HCL ayrıştırılır, asla çalıştırılmaz. |
+| 💡 **Uygulanabilir tasarruflar** | Somut alternatifler (Graviton, güncel nesil EC2, `gp2 → gp3`, Fargate ARM64, non-prod için Single-AZ / tek NAT) aynı katalogla yeniden fiyatlanır ve yalnızca gerçekten daha ucuzsa gösterilir. |
+| ⚙️ **CI için tasarlandı** | Terminal, JSON, Markdown, CSV ve SARIF çıktısı; maliyet kapısı; root olmayan, salt-okunur, ağsız Docker imajı. Hassas plan değerleri asla yazdırılmaz. |
+
+---
+
+## Neleri kapsıyor?
+
+Kodunuzdaki veya planınızdaki her AWS kaynağı tam olarak bir gruba düşer:
+
+| Grup | Sayı | Ne elde edersiniz |
+|---|---:|---|
+| **Doğrulanmış sabit / provisioned modeller** | 26 | Listelenen bileşenler için aylık fiyat (instance saati, depolama GB, node saati…) |
+| **Kullanım bazlı modeller** | 15 | Miktarları verdiğinizde (`--usage-file`) veya örnek bir `--usage-profile` seçtiğinizde fiyatlanır; ayrı gösterilir, sabit ara toplama asla eklenmez |
+| **Doğrudan ücreti olmayan** | 223 | Yalnızca yapılandırma türleri (VPC, subnet, security group, IAM rolleri, …) bunu belirten AWS sayfasının bağlantısıyla `$0` raporlanır |
+| **Diğer her şey** | — | Kaynak adresi ve nedeniyle `unknown`; `cost_completeness` altında kırılımıyla gösterilir |
+
+> [!NOTE]
+> **"Doğrulanmış" ne demek:** modelin listelenen fiyat bileşenleri (ör. EC2 On-Demand Linux işlem saati) AWS'nin kendi Price List verisiyle eşleşir ve provider şemasındaki her öznitelik incelenmiştir. Bu, sayının o kaynağın **tam AWS faturasına eşit olduğu anlamına gelmez** — veri transferi, snapshot, lisans gibi hariç tutulan bileşenler her raporda adıyla belirtilir.
+
+<details>
+<summary><b>26 doğrulanmış sabit ve provisioned model</b></summary>
+
+Her biri dört otomatik kapıdan geçer (`catalog resource-coverage`): kaynak gösterilmiş AWS belgesi, `hashicorp/aws v6.74.0` şemasındaki tüm özniteliklerin incelenmesi, ham offer dosyalarından bağımsız fiyat/SKU doğrulaması ve hariç bileşenlerin açık raporlanması.
+
+| Aile | Terraform kaynakları |
+|---|---|
+| **İşlem ve konteyner** | `aws_instance`, `aws_autoscaling_group` *(`aws_launch_template` üzerinden)*, `aws_ecs_service` *(Fargate)*, `aws_eks_cluster` *(senaryo)* |
+| **Veritabanı ve önbellek** | `aws_db_instance` *(MySQL/PostgreSQL/MariaDB)*, `aws_rds_cluster_instance` *(Aurora)*, `aws_dynamodb_table` *(PROVISIONED)*, `aws_elasticache_replication_group`, `aws_elasticache_cluster`, `aws_redshift_cluster`, `aws_opensearch_domain` |
+| **Ağ ve DNS** | `aws_nat_gateway`, `aws_lb` *(ALB/NLB)*, `aws_eip`, `aws_vpc_endpoint` *(Interface/Gateway)*, `aws_vpn_connection`, `aws_ec2_transit_gateway_vpc_attachment`, `aws_route53_zone`, `aws_route53_health_check`, `aws_route53profiles_profile` |
+| **Mesajlaşma, güvenlik ve gözlemlenebilirlik** | `aws_mq_broker`, `aws_wafv2_web_acl`, `aws_kms_key`, `aws_secretsmanager_secret`, `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_dashboard` |
+| **Depolama** | `aws_ebs_volume` *(gp2/gp3 + provisioned IOPS/throughput)* ve EC2 içi blok cihazları |
+
+</details>
+
+<details>
+<summary><b>15 kullanım bazlı model</b></summary>
+
+`aws_s3_bucket`, `aws_lambda_function`, `aws_cloudwatch_log_group`, `aws_flow_log`, `aws_ecr_repository`, `aws_apigatewayv2_api`, `aws_sqs_queue`, `aws_sns_topic`, `aws_dynamodb_table` *(PAY_PER_REQUEST)*, `aws_athena_workgroup`, `aws_kinesis_stream`, `aws_secretsmanager_secret` *(API çağrıları)*, `aws_kms_key` *(istekler)*, `aws_nat_gateway` *(işlenen veri)*, `aws_lb` *(LCU)*.
+
+Bazı kaynaklar iki listede de yer alır: sabit kısım (ör. NAT Gateway saati) doğrulanmıştır; kullanım kısmı (işlenen GB) miktar ister.
+
+</details>
+
+Free Tier, Savings Plans, Reserved Instance ve hesap geneli indirimler asla varsayılmaz. Paketli katalog `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-southeast-1` ve `ap-northeast-1` bölgelerini kapsar; [diğer bölgeler](#fiyat-kaynakları) `--pricing-source aws-regional` ile çalışır.
+
+---
+
+## Kurulum
+
+| Yöntem | Komut |
+|---|---|
+| Docker | `docker pull ghcr.io/kaanthealien/optimizemycosts:latest` |
+| uv tool | `uv tool install git+https://github.com/kaanthealien/optimizemycosts` |
+| Kaynaktan | `git clone … && uv sync && uv run optimizemycosts --help` |
+
+Docker dışı kurulumlar Python 3.11+ gerektirir.
+
+---
+
+## Kullanım
+
+### Statik tahmin — plan yok, Terraform yok (`estimate`)
 
 ```bash
-# Paketli 6 bölgeli katalogla çevrimdışı statik tahmin
-uv run optimizemycosts estimate ./live --offline --region eu-central-1
+optimizemycosts estimate ./live --offline --region eu-central-1
 
-# Fiyatlanan bileşenleri farklı bölgelerle karşılaştır
-uv run optimizemycosts estimate ./terraform --offline \
-  --compare-region us-east-1 --compare-region us-west-2
+# Aynı kaynakları bölgeler arasında karşılaştırın
+optimizemycosts estimate ./terraform --offline --compare-region us-east-1 --compare-region us-west-2
 
-# Kullanıma bağlı servisler için örnek kullanım profili ekle (small | medium | large)
-uv run optimizemycosts estimate ./terraform \
-  --pricing-source aws-regional --usage-profile small
-
-# Veya kaynak bazında kesin kullanım miktarları ver
-uv run optimizemycosts estimate ./terraform \
-  --pricing-source aws-regional --usage-file usage.json --json
+# Kullanım bazlı servisleri kendi miktarlarınızla fiyatlayın
+optimizemycosts estimate ./terraform --pricing-source aws-regional --usage-file usage.json
 ```
 
-Örnek `usage.json`:
+<details>
+<summary>Örnek <code>usage.json</code></summary>
 
 ```json
 {
   "aws_s3_bucket.data": {"standard_storage_gb_month": 60000},
   "aws_lambda_function.worker": {"monthly_requests": 1000000, "monthly_duration_gb_seconds": 400000},
   "aws_cloudwatch_log_group.logs": {"standard_custom_ingested_gb": 100, "stored_gb_month": 200},
-  "aws_flow_log.vpc": {"monthly_cloudwatch_ingested_gb": 50},
   "aws_dynamodb_table.data": {"monthly_read_request_units": 1000000, "monthly_write_request_units": 500000, "stored_gb_month": 50},
   "aws_sqs_queue.jobs": {"monthly_standard_request_units": 1000000}
 }
 ```
 
-> **Not:** Kullanım profilleri (`--usage-profile`) örnek senaryolardır; `usage_profile` alanında ayrı gösterilir ve bilinen sabit maliyet alt toplamına eklenmez. Statik taramada uzak modülleri çözümlemek için `terraform init` / `terragrunt init` çalıştırabilir veya `--module-source-map map.json` verebilirsiniz.
+Kaba rakamlar yeterli mi? `--usage-profile small|medium|large` örnek senaryolar ekler; bunlar bilinen ara toplamdan ayrı gösterilir.
 
-### 3. Maliyet optimizasyonu önerileri
+</details>
 
-`estimate`, taban tahmini değiştirmeden kaynaklara kanıtlı tasarruf önerileri ekler:
+Uzak modüller: önce `terraform init` / `terragrunt init` çalıştırın veya `--module-source-map map.json` verin.
+
+### Plan incelemesi (`scan-plan`)
+
+```bash
+terraform plan -out=tfplan && terraform show -json tfplan > plan.json
+optimizemycosts scan-plan plan.json --offline
+
+# Terragrunt plan dizini, Markdown çıktı, CI kapısı
+optimizemycosts scan-plan ./plans/ --offline --format markdown --fail-on-cost-increase 100
+```
+
+Formatlar: terminal (varsayılan), `--json`, `--format markdown | csv | sarif`.
+
+### Öneriler
 
 | Tür | Davranış | Örnekler |
 |---|---|---|
-| `price` | Aynı model ve katalogla yeniden fiyatlanır; yalnızca daha ucuzsa gösterilir | EC2, RDS, ElastiCache ve OpenSearch Graviton; güncel nesil EC2 (`t2/m4/c4/r4`); `gp2 → gp3`; Fargate ARM64 |
-| `conditional` | Non-production veya mimari koşul sağlandığında aynı şekilde fiyatlanır | `dev`/`staging`/`qa` birimlerinde Single-AZ RDS ve tek NAT Gateway; S3/DynamoDB için Interface yerine Gateway VPC endpoint |
-| `configuration` | Tutarı uydurmadan kullanıma bağlı maliyet kalıplarını işaretler | Retention tanımlı olmayan CloudWatch Log Group'ları; `x86_64` Lambda fonksiyonları; `io1` diskler |
-
-### 4. Katalog mimarisi ve fiyat kaynakları
-
-OptimizeMyCosts asla kimlik doğrulamalı AWS Pricing API'sine çıkmaz veya IaC kodunuzu üçüncü parti bir fiyat sunucusuna göndermez. Fiyatlandırma motoru üç katmanlı bir mimari üzerine kuruludur:
-
-| Kaynak (`--pricing-source`) | Nasıl çalışır | En uygun kullanım |
-|---|---|---|
-| `public` *(varsayılan)* | Paketli, SHA-256 doğrulamalı 6 bölgeli katalog (`us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-southeast-1`, `ap-northeast-1`) | Anında çevrimdışı CI ve yerel çalıştırma |
-| `aws-regional` | Yalnızca gereken servis/bölge için herkese açık AWS Price List JSON'unu kimlik bilgisiz akışla okur ve yerel SQLite olarak indeksler | Tüm AWS bölgeleri ve kullanıma dayalı modeller |
-| `distributed` | HTTP(S) dizininden veya OCI registry'den yalnızca gereken SHA-256 doğrulamalı SQLite parçalarını indirir (`--catalog-url` / `OPTIMIZEMYCOSTS_CATALOG_URL`) | AWS'ye doğrudan çıkmadan hızlı, paylaşımlı ekip/CI kataloğu |
-
-**Katalog ve kanıt hattı nasıl çalışır?**
-- **İçerik adresli SQLite parçaları:** `catalog preload`, ham AWS offer dosyalarını servis/bölge bazlı SQLite veritabanlarına indeksler (değişmeyen sürümleri tekrar indirmez). `catalog export` ve `catalog prepare-oci`, bunları içerik adresli HTTP(S) veya OCI image layout olarak paketler (servis başına bir artifact manifesti, bölge başına bir SQLite blob'u).
-- **Seçmeli ve doğrulanabilir indirme:** İstemci kök manifesti 24 saat önbellekler, yalnızca taranan kaynakların ihtiyaç duyduğu SQLite parçalarını indirir, SHA-256 digest ve SQLite metaverisini doğrular; önbelleğe alındıktan sonra tamamen `--offline` çalışır. Eksik veya bozuk parçalar sessizce AWS'ye düşmez, `unknown` kalır.
-- **Bağımsız 4 kapılı `verified` kanıtı:** Kayıtlı her model, tahmin motoruyla kod paylaşmayan `scripts/verify_price_evidence.py` tarafından ham AWS offer dosyalarından türetilen `price-evidence.json` / `price-evidence-tables.json.gz` ve tam `hashicorp/aws v6.74.0` şema öznitelik incelemesiyle doğrulanır.
-
-```bash
-# Seçili servis/bölgeleri yerel SQLite önbelleğine indir (AWS kimlik bilgisi gerekmez)
-uv run optimizemycosts catalog preload --service AmazonEC2 --service AmazonS3 --region eu-central-1
-
-# Önbellekteki SQLite parçalarını HTTP(S) veya OCI dağıtımı için dışa aktar
-uv run optimizemycosts catalog export "$HOME/omc-catalog-export"
-uv run optimizemycosts catalog prepare-oci "$HOME/omc-catalog-oci" --service AmazonEC2 --region eu-central-1
-
-# Dağıtık HTTP(S) veya OCI kataloğunu kullan (private GHCR için OPTIMIZEMYCOSTS_GHCR_USERNAME ve OPTIMIZEMYCOSTS_GHCR_TOKEN)
-uv run optimizemycosts scan-plan plan.json --pricing-source distributed \
-  --catalog-url oci+https://ghcr.io/<sahip>/<katalog>:latest --json
-
-# Terraform provider şemasındaki tüm kaynakları çevrimdışı denetle
-uv run optimizemycosts catalog resource-coverage schema.json --provider-version 6.74.0
-```
+| `price` | Aynı model ve katalogla yeniden fiyatlanır; yalnızca daha ucuzsa gösterilir | EC2/RDS/ElastiCache/OpenSearch için Graviton; `t2/m4/c4/r4` → güncel nesil; `gp2 → gp3`; Fargate ARM64 |
+| `conditional` | Fiyatlanır ama yalnızca belirtilen koşulda geçerlidir | `dev`/`staging`/`qa` için Single-AZ RDS ve tek NAT; Gateway ve Interface VPC endpoint karşılaştırması |
+| `configuration` | Dolar uydurmadan maliyet örüntüsünü işaretler | Retention'sız log grupları; `x86_64` Lambda; `io1` diskler |
 
 ---
 
-## CLI komut referansı
+## Fiyat kaynakları
 
-### Ana komutlar
+Varsayılan, paketli katalogla `--offline` çalışmaktır ve çoğu kullanım için yeterlidir. İki isteğe bağlı kaynak **yalnızca herkese açık fiyat verisini** indirir — kodunuz hiçbir yere gönderilmez:
+
+| `--pricing-source` | Nasıl çalışır | Ne zaman |
+|---|---|---|
+| `public` *(varsayılan)* | Pakete gömülü, SHA-256 kontrollü 6 bölgelik katalog | Çevrimdışı yerel ve CI çalıştırmaları |
+| `aws-regional` | Yalnızca gereken herkese açık AWS Price List dosyalarını servis/bölge bazında yerel SQLite önbelleğine akıtır | Diğer bölgeler, kullanım bazlı modeller |
+| `distributed` | Yalnızca gereken SHA-256 doğrulamalı SQLite parçalarını kendi HTTP(S) veya OCI registry'nizden çeker (`--catalog-url`) | Ekip / CI ortak katalogları |
+
+<details>
+<summary><b>Arka planda: katalog ve kanıt hattı</b></summary>
+
+- **İçerik adresli SQLite parçaları:** `catalog preload`, ham AWS offer'larını servis/bölge bazlı SQLite veritabanlarına indeksler. `catalog export` ve `catalog prepare-oci` bunları HTTP(S) veya OCI düzenleri olarak paketler (servis başına bir artifact, bölge başına bir blob).
+- **Seçici, doğrulanabilir çekim:** İstemciler kök manifesti 24 saat önbellekler, yalnızca taramanın ihtiyaç duyduğu parçaları çeker, digest ve metadata'yı doğrular ve önbellekten sonra `--offline` çalışır. Eksik veya bozuk parça `unknown` kalır — sessiz geri dönüş yoktur.
+- **Bağımsız kanıt:** `scripts/verify_price_evidence.py`, ham AWS offer dosyalarını kendi seçim koduyla okuyup `price-evidence.json` üretir; kayıtlı herhangi bir model bununla uyuşmazsa test paketi başarısız olur.
+
+```bash
+optimizemycosts catalog preload --service AmazonEC2 --service AmazonS3 --region eu-central-1
+optimizemycosts catalog prepare-oci "$HOME/omc-catalog-oci" --service AmazonEC2 --region eu-central-1
+optimizemycosts scan-plan plan.json --pricing-source distributed --catalog-url oci+https://ghcr.io/<owner>/<catalog>:latest
+
+# Provider şemanızdaki her kaynak türünü sınıflandırın
+optimizemycosts catalog resource-coverage schema.json --provider-version 6.74.0
+```
+
+Format için [CATALOG_SCHEMA.md](./CATALOG_SCHEMA.md) dosyasına bakın.
+
+</details>
+
+---
+
+## CLI referansı
 
 | Komut | Amaç |
 |---|---|
-| `optimizemycosts estimate PATH` | Yerel Terraform/Terragrunt HCL üzerinden statik maliyet ve öneri tahmini (Terraform çalıştırmaz) |
-| `optimizemycosts scan-plan PATH` | `terraform show -json` plan dosyalarında maliyet farkı incelemesi (`--fail-on-cost-increase`, JSON/Markdown/CSV/SARIF) |
-| `optimizemycosts scan PATH` | Statik Terraform ve Docker maliyet/risk taraması |
-| `optimizemycosts catalog ...` | AWS Price List kataloglarını keşfetme, inceleme, doğrulama, ön indirme ve dağıtma |
+| `estimate PATH` | Terraform/Terragrunt HCL'den statik maliyet ve öneriler |
+| `scan-plan PATH` | `terraform show -json` planlarının maliyet farkı; maliyet kapısı ve JSON/Markdown/CSV/SARIF |
+| `scan PATH` | Statik Terraform ve Docker maliyet/risk bulguları |
+| `catalog …` | AWS fiyat kataloglarını inceleme (`services`, `regions`, `prices`, `estimate`, `batch-estimate`), denetleme (`resource-coverage`, `schema-candidates`, `inventory`, `audit-models`, `compare-model-audits`) ve dağıtma (`preload`, `export`, `export-oci`, `prepare-oci`) |
 
-### `catalog` alt komutları
-
-| Grup | Alt komutlar | Amaç |
-|---|---|---|
-| **Keşif ve Sorgu** | `services`, `regions`, `prices`, `estimate`, `batch-estimate` | AWS teklif kodlarını/bölgelerini listeleme, ham SKU/katman inceleme ve çok bölgeli bileşen senaryoları çalıştırma |
-| **Doğrulama ve Denetim** | `resource-coverage`, `schema-candidates`, `inventory`, `audit-models`, `compare-model-audits` | Terraform provider şemasındaki tüm kaynakları 4 `verified` kapısına göre çevrimdışı denetleme ve kullanım modeli uyumluluğunu kontrol etme |
-| **Ön İndirme ve Dağıtım** | `preload`, `export`, `export-oci`, `prepare-oci` | Yerel SQLite önbelleği ve içerik adresli HTTP(S) veya OCI registry katalog paketleri oluşturma |
-
----
-
-## AWS fiyatlandırma kapsamı
-
-### 26 doğrulanmış sabit ve provisioned model
-
-Aşağıdaki her model dört otomatik doğrulama kapısından (`catalog resource-coverage`) geçer: alıntılanmış AWS dokümantasyonu, tam provider şema öznitelik incelemesi (`hashicorp/aws v6.74.0`), ham AWS offer dosyalarından bağımsız fiyat/SKU doğrulaması ve hariç tutulan bileşenlerin açık bildirimi.
-
-| Aile | Desteklenen Terraform kaynakları |
-|---|---|
-| **Hesaplama ve Konteyner** | `aws_instance`, `aws_autoscaling_group` *(statik, `aws_launch_template` üzerinden)*, `aws_ecs_service` *(Fargate)*, `aws_eks_cluster` *(senaryo)* |
-| **Veritabanı ve Önbellek** | `aws_db_instance` *(MySQL/PostgreSQL/MariaDB)*, `aws_rds_cluster_instance` *(Aurora)*, `aws_dynamodb_table` *(PROVISIONED RCU/WCU)*, `aws_elasticache_replication_group`, `aws_elasticache_cluster`, `aws_redshift_cluster`, `aws_opensearch_domain` |
-| **Ağ ve DNS** | `aws_nat_gateway`, `aws_lb` *(ALB/NLB)*, `aws_eip`, `aws_vpc_endpoint` *(Interface/Gateway)*, `aws_vpn_connection`, `aws_ec2_transit_gateway_vpc_attachment`, `aws_route53_zone`, `aws_route53_health_check` *(Calculated/CloudWatch)*, `aws_route53profiles_profile` |
-| **Mesajlaşma, Güvenlik ve Gözlemlenebilirlik** | `aws_mq_broker` *(ActiveMQ/RabbitMQ)*, `aws_wafv2_web_acl` *(REGIONAL/CLOUDFRONT)*, `aws_kms_key`, `aws_secretsmanager_secret`, `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_dashboard` |
-| **Depolama** | `aws_ebs_volume` *(gp2/gp3 + provisioned IOPS/throughput)* ve EC2 inline blok diskler |
-
-### 15 kullanıma dayalı model (`--usage-file` / `--usage-profile`)
-
-`aws_s3_bucket`, `aws_lambda_function`, `aws_cloudwatch_log_group`, `aws_flow_log`, `aws_ecr_repository`, `aws_apigatewayv2_api`, `aws_sqs_queue`, `aws_sns_topic`, `aws_dynamodb_table` *(PAY_PER_REQUEST)*, `aws_athena_workgroup`, `aws_kinesis_stream`, `aws_secretsmanager_secret` *(API çağrıları)*, `aws_kms_key` *(istekler)*, `aws_nat_gateway` *(işlenen veri)*, `aws_lb` *(LCU)*.
-
-- **Doğrudan ücreti olmayan kaynaklar:** Belgelenmiş yapılandırma kaynakları (VPC, subnet, security group, route table, IAM rol/politikaları, ECS cluster vb.) AWS SSS bağlantısıyla `no-direct-charge` olarak raporlanır.
-- **Dürüst bilinmeyenler:** Modellenmemiş kaynaklar, çözümlenemeyen ifadeler ve fiyatlanmamış kullanım boyutları `unknown` kalır ve `cost_completeness.unknown_breakdown` içinde (`usage_based`, `remote_modules`, `unresolved`, `unsupported`) kırılır. Free Tier ve hesap geneli indirimler sessizce varsayılmaz.
-
----
+Tüm seçenekler için `optimizemycosts <komut> --help` çalıştırın.
 
 ## Gizlilik ve güvenlik
 
-- **Salt-okunur ve mutasyonsuz:** Asla `terraform apply`, `destroy` veya state komutu çalıştırmaz.
-- **Veri sızıntısı yok:** Kaynak dosyalar ve plan JSON'ları hiçbir yere yüklenmez. Docker imajı non-root (`UID 1001`) olarak `--network none --read-only` ile çalışır.
-- **Hassas alan koruması:** `before_sensitive` ve `after_sensitive` plan değerleri tüm terminal, JSON, Markdown, CSV ve SARIF çıktılarından ayıklanır.
-- Güvenlik açığı bildirimi için [SECURITY.md](./SECURITY.md) dosyasına bakın.
+- **Salt-okunur:** Asla `terraform apply`, `destroy` veya state komutları çalıştırmaz; HCL ayrıştırılır, değerlendirilmez.
+- **Hiçbir şey makinenizden çıkmaz:** Kaynak ve plan dosyaları asla yüklenmez. Docker imajı root olmayan kullanıcıyla (UID 1001) çalışır ve `--network none --read-only` ile uyumludur.
+- **Hassas değerler gizli kalır:** `before_sensitive` / `after_sensitive` plan değerleri tüm çıktı formatlarından çıkarılır.
+- Güvenlik açıklarını [SECURITY.md](./SECURITY.md) üzerinden bildirin.
 
-## Katkıda bulunma ve Lisans
+## Katkı
 
-Katkılarınızı bekliyoruz! Geliştirme bağımlılıklarını `uv sync --extra dev --extra catalog-build` ile kurup `uv run pytest` ile testleri çalıştırabilirsiniz. Ayrıntılar için [CONTRIBUTING.md](./CONTRIBUTING.md), [CATALOG_SCHEMA.md](./CATALOG_SCHEMA.md) ve [CHANGELOG.md](./CHANGELOG.md) dosyalarına bakın.
+En hızlı katkı yolu yeni bir kaynak modeli veya kullanım boyutu eklemektir — [good first issue](https://github.com/kaanthealien/optimizemycosts/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) listesine, [ROADMAP](./ROADMAP.md) dosyasına ve modellerin nasıl doğrulandığını anlatan [CONTRIBUTING.md](./CONTRIBUTING.md) dosyasına bakın.
 
-[MIT](./LICENSE) lisansı ile lisanslanmıştır.
+```bash
+uv sync --extra dev --extra catalog-build
+uv run pytest
+```
+
+OptimizeMyCosts sizi AWS faturasında bir sürprizden kurtardıysa, bir ⭐ başkalarının da bulmasına yardım eder.
+
+[MIT](./LICENSE) lisanslıdır · [CHANGELOG](./CHANGELOG.md)
