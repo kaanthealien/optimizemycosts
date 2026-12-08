@@ -87,6 +87,7 @@ Ortaya çıkan PR yorumu şöyle görünür (kısaltılmış, [`examples/terrafo
 > | aws_nat_gateway.public | $0.00 | $37.96 | $+37.96 |
 > | aws_elasticache_replication_group.app | $27.74 | $55.48 | $+27.74 |
 > | aws_wafv2_web_acl.example | $0.00 | — | — |
+> | *… (tam raporda +4 kaynak daha)* | | | |
 >
 > **Known monthly change (modeled components only): $+74.78** · priced 4, no direct charge 2, unknown **2** · complete: **no**
 
@@ -122,17 +123,19 @@ Kodunuzdaki veya planınızdaki her AWS kaynağı tam olarak bir gruba düşer:
 > **"Doğrulanmış" ne demek:** modelin listelenen fiyat bileşenleri (ör. EC2 On-Demand Linux işlem saati) AWS'nin kendi Price List verisiyle eşleşir ve provider şemasındaki her öznitelik incelenmiştir. Bu, sayının o kaynağın **tam AWS faturasına eşit olduğu anlamına gelmez** — veri transferi, snapshot, lisans gibi hariç tutulan bileşenler her raporda adıyla belirtilir.
 
 <details>
-<summary><b>26 doğrulanmış sabit ve provisioned model</b></summary>
+<summary><b>26 doğrulanmış sabit ve provisioned model (+ 2 plan/senaryo)</b></summary>
 
-Her biri dört otomatik kapıdan geçer (`catalog resource-coverage`): kaynak gösterilmiş AWS belgesi, `hashicorp/aws v6.74.0` şemasındaki tüm özniteliklerin incelenmesi, ham offer dosyalarından bağımsız fiyat/SKU doğrulaması ve hariç bileşenlerin açık raporlanması.
+26 doğrulanmış modelin her biri dört otomatik kapıdan geçer (`catalog resource-coverage`): kaynak gösterilmiş AWS belgesi, `hashicorp/aws v6.74.0` şemasındaki tüm özniteliklerin incelenmesi, ham offer dosyalarından bağımsız fiyat/SKU doğrulaması ve hariç bileşenlerin açık raporlanması.
 
 | Aile | Terraform kaynakları |
 |---|---|
-| **İşlem ve konteyner** | `aws_instance`, `aws_autoscaling_group` *(`aws_launch_template` üzerinden)*, `aws_ecs_service` *(Fargate)*, `aws_eks_cluster` *(senaryo)* |
+| **İşlem ve konteyner** | `aws_instance`, `aws_autoscaling_group` *(`aws_launch_template` üzerinden)*, `aws_ecs_service` *(Fargate, yalnızca plan)*, `aws_eks_cluster` *(statik senaryo)* |
 | **Veritabanı ve önbellek** | `aws_db_instance` *(MySQL/PostgreSQL/MariaDB)*, `aws_rds_cluster_instance` *(Aurora)*, `aws_dynamodb_table` *(PROVISIONED)*, `aws_elasticache_replication_group`, `aws_elasticache_cluster`, `aws_redshift_cluster`, `aws_opensearch_domain` |
 | **Ağ ve DNS** | `aws_nat_gateway`, `aws_lb` *(ALB/NLB)*, `aws_eip`, `aws_vpc_endpoint` *(Interface/Gateway)*, `aws_vpn_connection`, `aws_ec2_transit_gateway_vpc_attachment`, `aws_route53_zone`, `aws_route53_health_check`, `aws_route53profiles_profile` |
 | **Mesajlaşma, güvenlik ve gözlemlenebilirlik** | `aws_mq_broker`, `aws_wafv2_web_acl`, `aws_kms_key`, `aws_secretsmanager_secret`, `aws_cloudwatch_metric_alarm`, `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_dashboard` |
 | **Depolama** | `aws_ebs_volume` *(gp2/gp3 + provisioned IOPS/throughput)* ve EC2 içi blok cihazları |
+
+*(`model_validation.MODELS` içinde 26 doğrulanmış model; buna ek olarak Fargate planları için `aws_ecs_service` ve statik senaryo olarak `aws_eks_cluster`.)*
 
 </details>
 
@@ -155,7 +158,7 @@ Free Tier, Savings Plans, Reserved Instance ve hesap geneli indirimler asla vars
 |---|---|
 | Docker | `docker pull ghcr.io/kaanthealien/optimizemycosts:latest` |
 | uv tool | `uv tool install git+https://github.com/kaanthealien/optimizemycosts` |
-| Kaynaktan | `git clone … && uv sync && uv run optimizemycosts --help` |
+| Kaynaktan | `git clone https://github.com/kaanthealien/optimizemycosts.git && cd optimizemycosts && uv sync && uv run optimizemycosts --help` |
 
 Docker dışı kurulumlar Python 3.11+ gerektirir.
 
