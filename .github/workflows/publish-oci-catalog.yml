@@ -249,7 +249,13 @@ jobs:
           fi
           candidate="$repository:run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           df -h "$RUNNER_TEMP"
-          oras cp --from-oci-layout "$RUNNER_TEMP/omc-catalog-oci:latest" "$candidate"
+          # GHCR intermittently returns "not found" for freshly pushed manifests under high
+          # concurrency; copies are idempotent, so retry with fewer parallel transfers.
+          for attempt in 1 2 3; do
+            oras cp --concurrency 3 --from-oci-layout "$RUNNER_TEMP/omc-catalog-oci:latest" "$candidate" && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
           df -h "$RUNNER_TEMP"
           oras manifest fetch --descriptor "$candidate" > "$RUNNER_TEMP/omc-candidate-descriptor.json"
           uv run python -c 'import json, os; from pathlib import Path; p = Path(os.environ["RUNNER_TEMP"]); expected = json.loads((p / "omc-catalog-report.json").read_text())["oci"]["digest"]; actual = json.loads((p / "omc-candidate-descriptor.json").read_text())["digest"]; assert actual == expected, "Published catalog digest differs from the prepared snapshot"'
