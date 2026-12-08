@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Optional
 
 from optimizemycosts.config import DEFAULT_REGION
-from optimizemycosts.pricing.aws import PUBLIC_CATALOG_URL, CatalogPrice, PublicCatalogPricing
+from optimizemycosts.pricing.aws import (
+    PUBLIC_CATALOG_URL,
+    CatalogPrice,
+    PublicCatalogPricing,
+    _KIND_FIELD,
+)
+from optimizemycosts.pricing.catalog_builder import GLOBAL_FIXED_FEE_KINDS
 from optimizemycosts.pricing.catalog_distribution import open_distributed_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalogError
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
@@ -45,7 +52,7 @@ class DistributedCatalogPricing(RegionalCatalogPricing):
 
 
 class HybridCatalogPricing(PublicCatalogPricing):
-    """Use the bundled/public catalog first, falling back to a distributed OCI catalog for other regions."""
+    """Use the bundled catalog locally by default; optionally pull missing OCI shards on consent or --fetch."""
 
     def __init__(
         self,
@@ -55,38 +62,82 @@ class HybridCatalogPricing(PublicCatalogPricing):
         distributed_catalog_url: str = DEFAULT_DISTRIBUTED_CATALOG_URL,
         cache_dir: Path | None = None,
         offline: bool = False,
+        allow_fetch: bool = False,
+        confirm_fetch: Callable[[str, str], bool] | None = None,
     ) -> None:
+        # Never make silent network calls to refresh the compact public catalog unless allow_fetch=True.
         super().__init__(
             region=region,
             catalog_url=catalog_url,
             cache_dir=cache_dir,
-            offline=offline,
+            offline=offline or not allow_fetch,
         )
+        self.strict_offline = offline
+        self.allow_fetch = allow_fetch and not offline
+        self.confirm_fetch = None if (offline or allow_fetch) else confirm_fetch
         self._cache_dir = cache_dir
         self.distributed_catalog_url = distributed_catalog_url
-        self._distributed: DistributedCatalogPricing | None = None
+        self._distributed_cached: DistributedCatalogPricing | None = None
+        self._distributed_online: DistributedCatalogPricing | None = None
         self._distributed_init_failed = False
+        self._approved_keys: set[tuple[str, str]] = set()
+        self._declined_keys: set[tuple[str, str]] = set()
+        self.fetch_required: set[tuple[str, str]] = set()
+        self._bundled_coverage: tuple[dict, frozenset[tuple[str, str]]] | None = None
 
-    def _get_distributed(self) -> DistributedCatalogPricing | None:
-        if self._distributed is not None:
-            return self._distributed
+    def _bundled_covers(self, region: str, kind_filter: str | None, service_code: str) -> bool:
+        if self._catalog is None:
+            return False
+        if self._bundled_coverage is None or self._bundled_coverage[0] is not self._catalog:
+            pairs = frozenset(
+                (str(row.get("kind", "")), str(row.get("attributes", {}).get("regionCode", "")))
+                for row in self._catalog.get("prices", [])
+                if isinstance(row, dict) and isinstance(row.get("attributes"), dict)
+            )
+            self._bundled_coverage = (self._catalog, pairs)
+        pairs = self._bundled_coverage[1]
+        if kind_filter is not None:
+            return (kind_filter, region) in pairs
+        service_kinds = {
+            "AmazonEC2": ("ec2_instance", "ebs_storage", "nat_gateway"),
+            "AmazonRDS": ("rds_instance", "aurora_instance", "aurora_instance_io_optimized"),
+            "AmazonElastiCache": ("elasticache_instance",),
+            "AmazonECS": ("fargate_x86_vcpu", "fargate_arm_vcpu"),
+            "AmazonVPC": ("public_ipv4", "vpc_interface_endpoint", "vpn_connection", "transit_gateway_vpc_attachment"),
+            "AWSELB": ("alb_hourly", "nlb_hourly"),
+            "AmazonEKS": ("eks_standard_cluster",),
+            "AmazonRedshift": ("redshift_node",),
+            "AmazonES": ("opensearch_node",),
+            "AmazonMQ": ("mq_broker",),
+        }.get(service_code, ())
+        return any((kind, region) in pairs for kind in service_kinds)
+
+    def _get_distributed(self, *, online: bool) -> DistributedCatalogPricing | None:
+        if online and self._distributed_online is not None:
+            return self._distributed_online
+        if not online and self._distributed_cached is not None:
+            return self._distributed_cached
         if self._distributed_init_failed:
             return None
         try:
-            self._distributed = DistributedCatalogPricing(
+            client = DistributedCatalogPricing(
                 self.distributed_catalog_url,
                 region=self.region,
                 cache_dir=self._cache_dir,
-                offline=self.offline,
+                offline=not online,
             )
         except OfferCatalogError as exc:
             self._distributed_init_failed = True
             self.pricing_errors.add(f"DistributedCatalogUnavailable:{exc}")
             return None
-        return self._distributed
+        if online:
+            self._distributed_online = client
+        else:
+            self._distributed_cached = client
+        return client
 
     def _has_cached_distributed_index(self) -> bool:
-        distributed = self._get_distributed()
+        distributed = self._get_distributed(online=False)
         if distributed is None:
             return False
         cache_dir = distributed.distribution.cache_dir
@@ -116,7 +167,7 @@ class HybridCatalogPricing(PublicCatalogPricing):
         if super()._load_catalog():
             return True
         if "PublicCatalogRegion" in self.pricing_errors:
-            if not self.offline or self._has_cached_distributed_index():
+            if not self.strict_offline or self._has_cached_distributed_index():
                 self._load_bundled_catalog_any_region()
                 self.pricing_errors.discard("PublicCatalogRegion")
                 return True
@@ -132,6 +183,59 @@ class HybridCatalogPricing(PublicCatalogPricing):
         if distributed.pricing_checked_at is not None and self.pricing_checked_at is None:
             self.pricing_checked_at = distributed.pricing_checked_at
 
+    def _authorize_fetch(self, service_code: str, location: str) -> bool:
+        if self.strict_offline:
+            return False
+        if self.allow_fetch:
+            return True
+        key = (service_code, location)
+        if key in self._approved_keys:
+            return True
+        if key in self._declined_keys:
+            return False
+        if self.confirm_fetch is not None:
+            if self.confirm_fetch(service_code, location):
+                self._approved_keys.add(key)
+                return True
+            self._declined_keys.add(key)
+            self.fetch_required.add(key)
+            return False
+        self._declined_keys.add(key)
+        self.fetch_required.add(key)
+        return False
+
+    def _query_distributed(
+        self,
+        service_code: str,
+        location: str,
+        lookup: Callable[[DistributedCatalogPricing], Optional[CatalogPrice]],
+    ) -> Optional[CatalogPrice]:
+        # Always check the local OCI cache first with zero network access.
+        if self._has_cached_distributed_index():
+            cached = self._get_distributed(online=False)
+            if cached is not None:
+                before = set(cached.pricing_errors)
+                quote = lookup(cached)
+                if quote is not None:
+                    self._sync_distributed_state(cached, quote)
+                    return quote
+                # If we are strictly offline, propagate cache errors; otherwise fall through to fetch check.
+                if self.strict_offline:
+                    self._sync_distributed_state(cached, None)
+                    return None
+                cached.pricing_errors = before
+                cached._failed_keys.discard((service_code, location))
+
+        if not self._authorize_fetch(service_code, location):
+            return None
+
+        distributed = self._get_distributed(online=True)
+        if distributed is None:
+            return None
+        quote = lookup(distributed)
+        self._sync_distributed_state(distributed, quote)
+        return quote
+
     def _catalog_price(
         self,
         service_code: str,
@@ -143,17 +247,24 @@ class HybridCatalogPricing(PublicCatalogPricing):
             (item["Value"] for item in filters if item["Field"] == "regionCode"),
             self.region,
         )
+        kind_filter = next(
+            (item["Value"] for item in filters if item["Field"] == _KIND_FIELD),
+            None,
+        )
         if self._load_bundled_catalog_any_region() and self._catalog is not None:
             if region in self._catalog["source_publication_dates"]:
-                return self._find_catalog_price(self._catalog, service_code, filters, units=units)
-        if self.offline and not self._has_cached_distributed_index():
-            return None
-        distributed = self._get_distributed()
-        if distributed is None:
-            return None
-        quote = distributed._catalog_price(service_code, filters, units=units)
-        self._sync_distributed_state(distributed, quote)
-        return quote
+                quote = self._find_catalog_price(self._catalog, service_code, filters, units=units)
+                if quote is not None:
+                    return quote
+                if self._bundled_covers(region, kind_filter, service_code):
+                    return None
+
+        location = "aws-other" if kind_filter in GLOBAL_FIXED_FEE_KINDS else region
+        return self._query_distributed(
+            service_code,
+            location,
+            lambda client: client._catalog_price(service_code, filters, units=units),
+        )
 
     def fargate_hourly_quote(
         self,
@@ -168,13 +279,10 @@ class HybridCatalogPricing(PublicCatalogPricing):
                 return self._fargate_catalog_quote(
                     self._catalog, cpu_units, memory_mib, architecture, target_region
                 )
-        if self.offline and not self._has_cached_distributed_index():
-            return None
-        distributed = self._get_distributed()
-        if distributed is None:
-            return None
-        quote = distributed.fargate_hourly_quote(
-            cpu_units, memory_mib, architecture, target_region
+        return self._query_distributed(
+            "AmazonECS",
+            target_region,
+            lambda client: client.fargate_hourly_quote(
+                cpu_units, memory_mib, architecture, target_region
+            ),
         )
-        self._sync_distributed_state(distributed, quote)
-        return quote

@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
+from collections.abc import Callable
 from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -456,7 +458,11 @@ def estimate(
             "resolved. Without it, AWS_REGION or AWS_DEFAULT_REGION is used, as Terraform does, then the default."
         ),
     ),
-    offline: bool = typer.Option(False, "--offline", help="Use the bundled or cached regional catalog without network access."),
+    offline: bool = typer.Option(False, "--offline", help="Never access the network or prompt; use bundled and cached catalogs only."),
+    fetch: bool = typer.Option(
+        False, "--fetch",
+        help="Allow downloading missing public price shards from the OCI catalog without prompting.",
+    ),
     assume_os: Optional[Literal["linux", "none"]] = typer.Option(
         None, "--assume-os",
         help=(
@@ -502,8 +508,24 @@ def estimate(
     if not path.is_dir():
         typer.secho(f"Directory not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
+    if offline and fetch:
+        typer.secho("Cannot combine --offline with --fetch.", fg="red", err=True)
+        raise typer.Exit(code=2)
     region, region_source = _assumed_region(region)
-    pricing = _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
+    spinner = (
+        console.status("[cyan]Scanning Terraform/Terragrunt resources...[/cyan]", spinner="dots")
+        if not json_output and console.is_terminal
+        else None
+    )
+    confirm_fetch = _interactive_fetch_prompt(
+        enabled=not offline and not fetch and not json_output,
+        on_pause=spinner.stop if spinner is not None else None,
+        on_resume=spinner.start if spinner is not None else None,
+    )
+    pricing = _create_pricing(
+        pricing_source, region, offline, catalog_url, assume_os,
+        allow_fetch=fetch, confirm_fetch=confirm_fetch,
+    )
     if pricing is None:
         raise RuntimeError("Pricing source selection returned no provider.")
     if not pricing.available():
@@ -544,11 +566,7 @@ def estimate(
                 usage_catalog = OfferCatalog(cache_dir=pricing.cache_path.parent.parent, offline=offline)
             else:
                 raise ValueError("--usage-file, --usage-profile or --specs/--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.")
-        status_ctx = (
-            console.status("[cyan]Scanning Terraform/Terragrunt resources...[/cyan]", spinner="dots")
-            if not json_output and console.is_terminal
-            else nullcontext()
-        )
+        status_ctx = spinner if spinner is not None else nullcontext()
         with status_ctx:
             result = estimate_root_module(
                 path, pricing, usage=usage, usage_catalog=usage_catalog,
@@ -561,7 +579,11 @@ def estimate(
     except (ValueError, OfferCatalogError) as exc:
         typer.secho(str(exc), fg="red", err=True)
         raise typer.Exit(code=2) from exc
-    result["pricing_note"] = _pricing_query_warning(pricing) if pricing.pricing_errors else ""
+    result["pricing_note"] = (
+        _pricing_query_warning(pricing)
+        if pricing.pricing_errors or getattr(pricing, "fetch_required", None)
+        else ""
+    )
     if json_output:
         typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
         return
@@ -721,14 +743,56 @@ def _display_plan_path(path: Path) -> str:
         return resolved.name
 
 
+def _interactive_fetch_prompt(
+    *,
+    enabled: bool,
+    on_pause: Callable[[], None] | None = None,
+    on_resume: Callable[[], None] | None = None,
+) -> Callable[[str, str], bool] | None:
+    if not enabled or not (sys.stdin.isatty() and sys.stderr.isatty()):
+        return None
+    approve_all = False
+
+    def confirm(service: str, location: str) -> bool:
+        nonlocal approve_all
+        if approve_all:
+            return True
+        if on_pause is not None:
+            on_pause()
+        try:
+            typer.echo(
+                f"Price data for {service}/{location} is not in the local cache. "
+                "Download this public price shard from the OCI catalog? "
+                "(No code or config is sent) [y/N/a]: ",
+                err=True,
+                nl=False,
+            )
+            answer = sys.stdin.readline().strip().lower()
+        finally:
+            if on_resume is not None:
+                on_resume()
+        if answer in {"a", "all"}:
+            approve_all = True
+            return True
+        return answer in {"y", "yes"}
+
+    return confirm
+
+
 def _create_pricing(
     source: Literal["public", "aws-regional", "distributed", "none"],
     region: str,
     offline: bool = False,
     catalog_url: Optional[str] = None,
     assume_os: Optional[str] = None,
+    *,
+    allow_fetch: bool = False,
+    confirm_fetch: Callable[[str, str], bool] | None = None,
 ) -> AWSPricing | PublicCatalogPricing | None:
-    pricing = _build_pricing(source, region, offline, catalog_url)
+    pricing = _build_pricing(
+        source, region, offline, catalog_url,
+        allow_fetch=allow_fetch, confirm_fetch=confirm_fetch,
+    )
     if pricing is not None and assume_os is not None:
         pricing.assume_operating_system(None if assume_os == "none" else assume_os)
     return pricing
@@ -739,12 +803,17 @@ def _build_pricing(
     region: str,
     offline: bool,
     catalog_url: Optional[str],
+    *,
+    allow_fetch: bool = False,
+    confirm_fetch: Callable[[str, str], bool] | None = None,
 ) -> AWSPricing | PublicCatalogPricing | None:
     if source == "public":
         return HybridCatalogPricing(
             region=region,
             distributed_catalog_url=catalog_url or DEFAULT_DISTRIBUTED_CATALOG_URL,
             offline=offline,
+            allow_fetch=allow_fetch,
+            confirm_fetch=confirm_fetch,
         )
     if source == "aws-regional":
         return RegionalCatalogPricing(region=region, offline=offline)
@@ -786,8 +855,8 @@ def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
     if isinstance(pricing, PublicCatalogPricing):
         if "PublicCatalogRegion" in pricing.pricing_errors:
             return (
-                f"The bundled AWS price catalog does not include {pricing.region}. Run without "
-                "--offline to fetch from the OCI catalog, or use --pricing-source distributed / "
+                f"The bundled AWS price catalog does not include {pricing.region}. Re-run with "
+                "--fetch to download from the OCI catalog, or use --pricing-source distributed / "
                 "--pricing-source aws-regional."
             )
         distributed_errors = sorted(
@@ -797,6 +866,14 @@ def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
             return (
                 f"OCI catalog fallback warnings: {', '.join(distributed_errors)}. "
                 "Missing prices remain unknown."
+            )
+        fetch_required = sorted(getattr(pricing, "fetch_required", ()))
+        if fetch_required:
+            missing = ", ".join(f"{svc}/{loc}" for svc, loc in fetch_required)
+            return (
+                f"Skipped downloading uncached OCI price shards ({missing}) because network fetch "
+                "is disabled by default. Re-run with --fetch (or approve interactively in a terminal) "
+                "to download public price shards."
             )
         if "PublicCatalogBundledFallback" in pricing.pricing_errors:
             snapshot = pricing.catalog_published_at or "unknown date"
@@ -864,7 +941,11 @@ def scan(
         help="HTTP(S) or OCI URL for the distributed catalog.",
     ),
     offline: bool = typer.Option(
-        False, "--offline", help="Use the bundled or cached regional catalog without network access."
+        False, "--offline", help="Never access the network or prompt; use bundled and cached catalogs only."
+    ),
+    fetch: bool = typer.Option(
+        False, "--fetch",
+        help="Allow downloading missing public price shards from the OCI catalog without prompting.",
     ),
     assume_os: Optional[Literal["linux", "none"]] = typer.Option(
         None, "--assume-os",
@@ -888,8 +969,17 @@ def scan(
     if not path.exists():
         typer.secho(f"Path not found: {path}", fg="red", err=True)
         raise typer.Exit(code=2)
+    if offline and fetch:
+        typer.secho("Cannot combine --offline with --fetch.", fg="red", err=True)
+        raise typer.Exit(code=2)
+    confirm_fetch = _interactive_fetch_prompt(
+        enabled=not offline and not fetch and not json_output and output_format == "terminal",
+    )
     distributed_pricing = (
-        _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
+        _create_pricing(
+            pricing_source, region, offline, catalog_url, assume_os,
+            allow_fetch=fetch, confirm_fetch=confirm_fetch,
+        )
         if pricing_source == "distributed" and not skip_pricing else None
     )
 
@@ -918,13 +1008,14 @@ def scan(
         or (f.category == Category.NETWORKING and f.resource_type == "aws_nat_gateway")
         for f in findings
     ):
-        aws_pricing = distributed_pricing or _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
+        aws_pricing = distributed_pricing or _create_pricing(
+            pricing_source, region, offline, catalog_url, assume_os,
+            allow_fetch=fetch, confirm_fetch=confirm_fetch,
+        )
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         pricing_used = enrich_findings(findings, aws_pricing)
-        if not pricing_used:
-            pricing_note = _pricing_query_warning(aws_pricing)
-        elif aws_pricing.pricing_errors:
+        if not pricing_used or aws_pricing.pricing_errors or getattr(aws_pricing, "fetch_required", None):
             pricing_note = _pricing_query_warning(aws_pricing)
 
     if not json_output and output_format == "terminal":
@@ -1007,7 +1098,11 @@ def scan_plan(
         help="HTTP(S) or OCI URL for the distributed catalog.",
     ),
     offline: bool = typer.Option(
-        False, "--offline", help="Use the bundled or cached regional catalog without network access."
+        False, "--offline", help="Never access the network or prompt; use bundled and cached catalogs only."
+    ),
+    fetch: bool = typer.Option(
+        False, "--fetch",
+        help="Allow downloading missing public price shards from the OCI catalog without prompting.",
     ),
     assume_os: Optional[Literal["linux", "none"]] = typer.Option(
         None, "--assume-os",
@@ -1034,13 +1129,22 @@ def scan_plan(
     ),
 ) -> None:
     """Review local Terraform/Terragrunt plan JSON files without creating plans."""
+    if offline and fetch:
+        typer.secho("Cannot combine --offline with --fetch.", fg="red", err=True)
+        raise typer.Exit(code=2)
     if (specs_file is not None or specs_dir is not None) and (
         skip_pricing or pricing_source not in {"aws-regional", "distributed"}
     ):
         typer.secho("--specs-file/--specs-dir requires --pricing-source aws-regional or distributed.", fg="red", err=True)
         raise typer.Exit(code=2)
+    confirm_fetch = _interactive_fetch_prompt(
+        enabled=not offline and not fetch and not json_output and output_format == "terminal",
+    )
     plan_pricing = (
-        _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
+        _create_pricing(
+            pricing_source, region, offline, catalog_url, assume_os,
+            allow_fetch=fetch, confirm_fetch=confirm_fetch,
+        )
         if not skip_pricing and (pricing_source == "distributed" or specs_file is not None or specs_dir is not None) else None
     )
     scanner = TerraformPlanScanner(region=region)
@@ -1091,12 +1195,15 @@ def scan_plan(
         )
         for f in findings
     ):
-        aws_pricing = plan_pricing or _create_pricing(pricing_source, region, offline, catalog_url, assume_os)
+        aws_pricing = plan_pricing or _create_pricing(
+            pricing_source, region, offline, catalog_url, assume_os,
+            allow_fetch=fetch, confirm_fetch=confirm_fetch,
+        )
         if aws_pricing is None:
             raise RuntimeError("Pricing source selection returned no provider.")
         if aws_pricing.available():
             enrich_findings(findings, aws_pricing)
-            if aws_pricing.pricing_errors:
+            if aws_pricing.pricing_errors or getattr(aws_pricing, "fetch_required", None):
                 pricing_note = _pricing_query_warning(aws_pricing)
         else:
             pricing_note = (

@@ -627,7 +627,7 @@ def test_scan_plan_uses_public_catalog_without_an_aws_profile(monkeypatch, tmp_p
 
     result = CliRunner().invoke(
         app,
-        ["scan-plan", str(plan_path), "--pricing-source", "public", "--json"],
+        ["scan-plan", str(plan_path), "--pricing-source", "public", "--fetch", "--json"],
         env={"XDG_CACHE_HOME": str(tmp_path / "cache")},
     )
 
