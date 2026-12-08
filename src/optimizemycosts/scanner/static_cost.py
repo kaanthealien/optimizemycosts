@@ -965,8 +965,13 @@ def estimate_root_module(
                 and row.get("resource_type") in _PRICED_TYPES
             ):
                 row["reason"] = (
-                    f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}); use "
-                    "--pricing-source aws-regional (AWS public price files, cached locally) or distributed."
+                    f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}); "
+                    "run without --offline to fetch from the OCI catalog, or use "
+                    "--pricing-source distributed / aws-regional."
+                    if getattr(pricing, "offline", False)
+                    else f"{row['region']} is not in the bundled catalog ({', '.join(sorted(bundled))}) "
+                    "and could not be fetched from the OCI catalog; check network/catalog availability "
+                    "or use --pricing-source aws-regional."
                 )
     result = {
         "region_assumption": pricing.region,

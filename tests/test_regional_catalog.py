@@ -19,7 +19,11 @@ from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.model_audit import audit_usage_models
 from optimizemycosts.pricing.catalog_registry import RegistryCatalog
-from optimizemycosts.pricing.distributed import DistributedCatalogPricing
+from optimizemycosts.pricing.distributed import (
+    DEFAULT_DISTRIBUTED_CATALOG_URL,
+    DistributedCatalogPricing,
+    HybridCatalogPricing,
+)
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
 from optimizemycosts.pricing.aws import PublicCatalogPricing
 from optimizemycosts.pricing.usage import estimate_usage, load_usage, s3_standard_storage
@@ -1981,3 +1985,248 @@ def test_oci_catalog_rejects_invalid_urls(tmp_path, url):
     ])
     assert result.exit_code == 2
     assert "OCI catalog" in result.output
+
+
+def test_regional_catalog_supports_fixed_fee_and_global_services(monkeypatch, tmp_path):
+    region = "eu-north-1"
+    offers = {
+        ("awskms", region): {
+            "offerCode": "awskms",
+            "publicationDate": "2026-01-02T00:00:00Z",
+            "products": {
+                "kms-sku": {
+                    "sku": "kms-sku",
+                    "productFamily": "Encryption Key",
+                    "attributes": {
+                        "servicecode": "awskms",
+                        "regionCode": region,
+                        "usagetype": f"{region}-KMS-Keys",
+                    },
+                },
+            },
+            "terms": {
+                "OnDemand": {
+                    "kms-sku": {
+                        "t": {
+                            "effectiveDate": "2026-01-01T00:00:00Z",
+                            "priceDimensions": {
+                                "d": {
+                                    "unit": "Keys",
+                                    "beginRange": "0",
+                                    "endRange": "Inf",
+                                    "pricePerUnit": {"USD": "1.00"},
+                                }
+                            },
+                        }
+                    }
+                }
+            },
+        },
+        ("AmazonMQ", region): {
+            "offerCode": "AmazonMQ",
+            "publicationDate": "2026-01-02T00:00:00Z",
+            "products": {
+                "mq-sku": {
+                    "sku": "mq-sku",
+                    "productFamily": "Broker Instances",
+                    "attributes": {
+                        "servicecode": "AmazonMQ",
+                        "regionCode": region,
+                        "instanceType": "m5.large",
+                        "brokerEngine": "ActiveMQ",
+                        "deploymentOption": "Single-AZ",
+                        "locationType": "AWS Region",
+                        "operation": "CreateBroker:0001",
+                    },
+                },
+            },
+            "terms": {
+                "OnDemand": {
+                    "mq-sku": {
+                        "t": {
+                            "effectiveDate": "2026-01-01T00:00:00Z",
+                            "priceDimensions": {
+                                "d": {
+                                    "unit": "Hrs",
+                                    "beginRange": "0",
+                                    "endRange": "Inf",
+                                    "pricePerUnit": {"USD": "0.30"},
+                                }
+                            },
+                        }
+                    }
+                }
+            },
+        },
+        ("AmazonRoute53", "aws-other"): {
+            "offerCode": "AmazonRoute53",
+            "publicationDate": "2026-01-02T00:00:00Z",
+            "products": {
+                "r53-sku": {
+                    "sku": "r53-sku",
+                    "productFamily": "DNS Zone",
+                    "attributes": {
+                        "servicecode": "AmazonRoute53",
+                        "location": "Any",
+                        "usagetype": "HostedZone",
+                    },
+                },
+            },
+            "terms": {
+                "OnDemand": {
+                    "r53-sku": {
+                        "t": {
+                            "effectiveDate": "2026-01-01T00:00:00Z",
+                            "priceDimensions": {
+                                "d": {
+                                    "unit": "HostedZone",
+                                    "beginRange": "0",
+                                    "endRange": "25",
+                                    "pricePerUnit": {"USD": "0.50"},
+                                }
+                            },
+                        }
+                    }
+                }
+            },
+        },
+    }
+    calls = []
+
+    @contextmanager
+    def stream(method, url, **kwargs):
+        calls.append(url)
+        parts = url.split("/")
+        key = (parts[-4], parts[-2])
+        yield _Response(json.dumps(offers[key]).encode())
+
+    monkeypatch.setattr("optimizemycosts.pricing.regional.httpx.stream", stream)
+    pricing = RegionalCatalogPricing(region=region, cache_dir=tmp_path)
+
+    kms = pricing.fixed_fee_quote("kms_key", region)
+    assert kms is not None and kms.amount == 1.0 and kms.sku == "kms-sku"
+
+    mq = pricing.mq_broker_hourly_quote("mq.m5.large", "ActiveMQ", "SINGLE_INSTANCE", region)
+    assert mq is not None and mq.amount == 0.3 and mq.sku == "mq-sku"
+
+    zone = pricing.fixed_fee_quote("route53_hosted_zone", region)
+    assert zone is not None and zone.amount == 0.5 and zone.sku == "r53-sku"
+
+    assert pricing.pricing_errors == set()
+    assert any("/AmazonRoute53/current/aws-other/index.json" in url for url in calls)
+
+
+def test_hybrid_public_catalog_falls_back_to_oci_for_unbundled_regions_and_caches_offline(
+    monkeypatch, tmp_path
+):
+    region = "eu-north-1"
+    producer = tmp_path / "producer"
+    offer = json.loads(_offer(service="AmazonEC2", region=region, price="0.10"))
+    offer["version"] = "20261125000000"
+    database = OfferCatalog(cache_dir=producer).root / "offers" / "AmazonEC2" / f"{region}.sqlite3"
+    database.parent.mkdir(parents=True)
+    raw = tmp_path / "ec2.json"
+    raw.write_text(json.dumps(offer))
+    OfferCatalog._build_database(raw, database, "AmazonEC2", region)
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(producer))
+    export_dir = tmp_path / "export"
+    layout_dir = tmp_path / "oci-layout"
+    assert CliRunner().invoke(app, ["catalog", "export", str(export_dir)]).exit_code == 0
+    _export_oci_catalog(export_dir, layout_dir, consume=False)
+
+    consumer_cache = tmp_path / "consumer-cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(consumer_cache))
+
+    oci_requests = []
+
+    def handle_oci(request):
+        if request.url.host != "ghcr.io":
+            return httpx.Response(404)
+        oci_requests.append(request.url.path)
+        mapped = request.url.path.replace(
+            "/v2/kaanthealien/optimizemycosts-aws-catalog/", "/v2/test/catalog/", 1
+        )
+        return httpx.Response(200, content=_oci_response(layout_dir, mapped))
+
+    source = tmp_path / "tf"
+    source.mkdir()
+    (source / "main.tf").write_text(
+        """
+        provider "aws" { region = "eu-central-1" }
+        provider "aws" { alias = "north" region = "eu-north-1" }
+        resource "aws_instance" "bundled" { instance_type = "t3.micro" }
+        resource "aws_instance" "north" { provider = aws.north instance_type = "m7i.large" }
+        """,
+        encoding="utf-8",
+    )
+
+    with httpx.Client(transport=httpx.MockTransport(handle_oci)) as client:
+        monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", client.stream)
+        result = CliRunner().invoke(app, ["estimate", str(source), "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    by_addr = {row["address"]: row for row in payload["resources"]}
+    assert by_addr["aws_instance.bundled"]["status"] == "partial"
+    assert by_addr["aws_instance.bundled"]["monthly_usd"] > 0
+    assert by_addr["aws_instance.north"]["status"] == "partial"
+    assert by_addr["aws_instance.north"]["monthly_usd"] == 73.0
+    assert oci_requests, "unbundled region should fetch from the default OCI catalog"
+
+    # Now run completely offline with --region eu-north-1: uses the cached OCI shard without network.
+    def no_network(*args, **kwargs):
+        raise AssertionError("offline mode must not access the network")
+
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", no_network)
+    north_only = tmp_path / "tf-north"
+    north_only.mkdir()
+    (north_only / "main.tf").write_text('resource "aws_instance" "north" { instance_type = "m7i.large" }')
+    offline_result = CliRunner().invoke(
+        app, ["estimate", str(north_only), "--region", "eu-north-1", "--offline", "--json"]
+    )
+    assert offline_result.exit_code == 0, offline_result.output
+    offline_payload = json.loads(offline_result.stdout)
+    assert offline_payload["resources"][0]["monthly_usd"] == 73.0
+
+
+def test_hybrid_public_catalog_handles_unreachable_oci_gracefully(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+    @contextmanager
+    def failing_stream(*args, **kwargs):
+        raise httpx.ConnectError("network down")
+        yield
+
+    monkeypatch.setattr("optimizemycosts.pricing.aws.httpx.stream", failing_stream)
+    monkeypatch.setattr("optimizemycosts.pricing.catalog_registry.httpx.stream", failing_stream)
+
+    source = tmp_path / "tf"
+    source.mkdir()
+    (source / "main.tf").write_text('resource "aws_instance" "north" { instance_type = "m7i.large" }')
+
+    result = CliRunner().invoke(
+        app, ["estimate", str(source), "--region", "eu-north-1", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    row = payload["resources"][0]
+    assert row["status"] == "unknown"
+    assert row["monthly_usd"] is None
+    assert "eu-north-1 is not in the bundled catalog" in row["reason"]
+    assert "OCI catalog" in row["reason"]
+    assert "OCI catalog fallback warnings" in payload["pricing_note"]
+
+
+def test_distributed_pricing_source_defaults_to_official_oci_catalog(tmp_path, monkeypatch):
+    from optimizemycosts.cli import _build_pricing
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    pricing = _build_pricing("distributed", "eu-central-1", True, None)
+    assert isinstance(pricing, DistributedCatalogPricing)
+    assert pricing.distribution.repository == "kaanthealien/optimizemycosts-aws-catalog"
+    assert DEFAULT_DISTRIBUTED_CATALOG_URL.startswith("oci+https://ghcr.io/")
+
+    hybrid = _build_pricing("public", "eu-central-1", True, None)
+    assert isinstance(hybrid, HybridCatalogPricing)
+    assert hybrid.distributed_catalog_url == DEFAULT_DISTRIBUTED_CATALOG_URL

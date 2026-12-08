@@ -31,7 +31,11 @@ from optimizemycosts.pricing.catalog_distribution import export_catalog, open_di
 from optimizemycosts.pricing.catalog_oci import export_oci_catalog
 from optimizemycosts.pricing.catalog_preload import preload_catalog
 from optimizemycosts.pricing.catalog_prepare import prepare_oci_catalog
-from optimizemycosts.pricing.distributed import DistributedCatalogPricing
+from optimizemycosts.pricing.distributed import (
+    DEFAULT_DISTRIBUTED_CATALOG_URL,
+    DistributedCatalogPricing,
+    HybridCatalogPricing,
+)
 from optimizemycosts.pricing.model_audit import audit_usage_models, compare_audit_files
 from optimizemycosts.pricing.offer_catalog import OfferCatalog, OfferCatalogError
 from optimizemycosts.pricing.regional import RegionalCatalogPricing
@@ -737,15 +741,20 @@ def _build_pricing(
     catalog_url: Optional[str],
 ) -> AWSPricing | PublicCatalogPricing | None:
     if source == "public":
-        return PublicCatalogPricing(region=region, offline=offline)
+        return HybridCatalogPricing(
+            region=region,
+            distributed_catalog_url=catalog_url or DEFAULT_DISTRIBUTED_CATALOG_URL,
+            offline=offline,
+        )
     if source == "aws-regional":
         return RegionalCatalogPricing(region=region, offline=offline)
     if source == "distributed":
-        if not catalog_url:
-            typer.secho("--pricing-source distributed requires --catalog-url.", fg="red", err=True)
-            raise typer.Exit(code=2)
         try:
-            return DistributedCatalogPricing(catalog_url, region=region, offline=offline)
+            return DistributedCatalogPricing(
+                catalog_url or DEFAULT_DISTRIBUTED_CATALOG_URL,
+                region=region,
+                offline=offline,
+            )
         except OfferCatalogError as exc:
             _catalog_error(exc)
     return None
@@ -777,9 +786,17 @@ def _pricing_query_warning(pricing: AWSPricing | PublicCatalogPricing) -> str:
     if isinstance(pricing, PublicCatalogPricing):
         if "PublicCatalogRegion" in pricing.pricing_errors:
             return (
-                f"The bundled AWS price catalog does not include {pricing.region}. Use "
-                "--pricing-source aws-regional (downloads the public AWS price files for that region "
-                "once, then works with --offline) or --pricing-source distributed."
+                f"The bundled AWS price catalog does not include {pricing.region}. Run without "
+                "--offline to fetch from the OCI catalog, or use --pricing-source distributed / "
+                "--pricing-source aws-regional."
+            )
+        distributed_errors = sorted(
+            err for err in pricing.pricing_errors if err.startswith("DistributedCatalog")
+        )
+        if distributed_errors:
+            return (
+                f"OCI catalog fallback warnings: {', '.join(distributed_errors)}. "
+                "Missing prices remain unknown."
             )
         if "PublicCatalogBundledFallback" in pricing.pricing_errors:
             snapshot = pricing.catalog_published_at or "unknown date"
