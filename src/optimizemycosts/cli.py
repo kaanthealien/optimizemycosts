@@ -677,6 +677,10 @@ def estimate(
             f"${summary['conditional_monthly_savings_usd']:,.2f}/month  ·  "
             f"{summary['configuration_count']} usage-dependent[/green]"
         )
+    pricing_note = result["pricing_note"]
+    fetch_hint_prominent = bool(pricing_note and "--fetch" in pricing_note)
+    if fetch_hint_prominent:
+        console.print(f"[bold yellow]Hint: {pricing_note}[/bold yellow]")
     notes = Text()
     def _add_note(line: str, style: str = "") -> None:
         if notes.plain:
@@ -712,8 +716,8 @@ def estimate(
             _add_note(f"Catalog publication dates: {dates[0]} .. {dates[-1]}", "dim")
         else:
             _add_note("Catalog publication date: unknown", "dim")
-    if result["pricing_note"]:
-        _add_note(result["pricing_note"], "yellow")
+    if pricing_note and not fetch_hint_prominent:
+        _add_note(pricing_note, "yellow")
     if notes.plain:
         console.print(Panel(notes, title="Notes", title_align="left", border_style="dim"))
 
