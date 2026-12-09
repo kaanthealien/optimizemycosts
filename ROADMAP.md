@@ -1,62 +1,39 @@
 # Roadmap
 
-## Near term
+## Shipped (`v1.0.0`)
 
-- On-demand AWS service/region catalog for existing price components ✅
-- Redshift provisioned single-AZ compute-node hours in static and plan estimates ✅
-- OpenSearch data-node hours in static and plan estimates ✅
-- Generic indexed service catalog and raw usage tiers ✅
-- Local content-addressed SQLite distribution prototype ✅
-- Hosted catalog distribution, signed manifests, and weekly publication
-- Validated resource adapters and usage-aware cost models for additional services
+- **Distribution:** PyPI (`uvx` / `pipx` / `pip`), Homebrew Tap (`kaanthealien/tap/optimizemycosts`), rootless read-only Docker image (`ghcr.io`), and weekly-published public GHCR OCI AWS catalog ✅
+- **Zero-network by default:** Bundled 6-region AWS price catalog + local OCI shard cache, interactive TTY fetch consent (`[y/N/a]`), `--fetch`, and strict `--offline` mode ✅
+- **26 verified fixed/provisioned AWS models** (+ ECS Fargate plan-only and EKS static scenario): EC2, ASG, EBS, RDS (MySQL/PostgreSQL/MariaDB), Aurora, ElastiCache, Redshift, OpenSearch, DynamoDB, Amazon MQ, NAT Gateway, ALB/NLB, EIP, VPC Endpoints, VPN, Transit Gateway, Route 53, WAF, KMS, Secrets Manager, CloudWatch Alarms & Dashboards ✅
+- **15 usage-based models** with `--usage-file` and illustrative `--usage-profile` scenarios (S3, Lambda, CloudWatch Logs, Flow Logs, ECR, API Gateway HTTP, SQS, SNS, DynamoDB On-Demand, Athena, Kinesis, and usage dimensions of NAT/LB/KMS/Secrets Manager) ✅
+- **Recommendation engine:** Re-priced `price` (Graviton/ARM64, current-gen EC2, `gp2 -> gp3`, Fargate ARM64), `conditional` (non-prod Single-AZ / single NAT, Gateway vs. Interface endpoints), and `configuration` rules ✅
+- **Static HCL & Terragrunt resolution:** Static expression evaluator, module outputs, `.terraform` / `.terragrunt-cache` remote modules, `--module-source-map`, `deep`/`no_merge` Terragrunt includes, `skip = true`, and `before_hook` copies ✅
+- **Reporting & verification:** Terminal, JSON, Markdown, CSV, and SARIF outputs with `cost_completeness`, `--fail-on-cost-increase`, secret redaction, offline provider-schema coverage, and independent raw-offer price evidence verification ✅
+
+## Up Next
+
+### Distribution & Ecosystem
+- **GitHub Action (Marketplace):** Ready-to-use `action.yml` wrapping the `ghcr.io` image with a single sticky PR cost-delta comment
+- **VS Code / Cursor Extension:** Inline CodeLens cost & savings hints above Terraform `resource` blocks (thin TypeScript wrapper around `optimizemycosts estimate --json`)
+- **Homebrew Core (`brew install optimizemycosts`):** Promote from `kaanthealien/tap` once adoption meets `homebrew-core` criteria
+- **Automated Homebrew Tap updates:** Auto-bump `Formula/optimizemycosts.rb` on every `v*.*.*` release
+
+### AWS Pricing & Model Coverage
+- Expand verified coverage across the remaining AWS provider resource families (starting with EKS extended support & plan review, Bedrock, additional storage types `io1`/`io2`/`st1`/`sc1`, `gp3` extra IOPS/throughput, and Regional NAT per-AZ hours)
+- Plan-based usage scenarios and ALB/NLB LCU usage components
 - Lazy lookups for explicitly modeled recommendation alternatives
-- ECS/Fargate task CPU and memory price components ✅
-- ECS service desired count scaling ✅
-- ALB and NLB regional fixed hourly components in static `estimate` ✅
-- ALB and NLB regional fixed-hour plan review ✅
-- ALB and NLB usage-based capacity-unit components
-- S3 Standard, Lambda On-Demand, CloudWatch Standard custom logs, ECR active storage,
-  API Gateway HTTP, SQS requests, DynamoDB On-Demand and Standard storage, SNS
-  requests, Athena SQL and Spark, and provisioned Kinesis usage
-  scenarios in static `estimate` ✅
-- Additional usage dimensions, shared account tiers and plan-based scenarios
-- Explicit multi-component raw-SKU scenarios for unmodeled Terraform resources ✅
-- Generic explicit product selectors and multi-service/location scenario batches ✅
-- Offline provider-schema candidate discovery and regional usage-rule catalog audit ✅
-- Offline audit snapshot comparison for price and catalog-filter drift ✅
-- Evidence-bound root causes for usage-rule catalog audit mismatches ✅
-- Verified NAT Gateway, EIP, EBS, ALB/NLB, EC2, RDS, ElastiCache, Redshift and OpenSearch models ✅
-- ECS service (Fargate) and EKS cluster models, then the long tail of the 271 provider service families
-- gp3 additional IOPS/throughput, io1/io2/st1/sc1, Regional NAT per-AZ hours and NAT data-processing usage scenarios
-- Known subtotal, unknown resources and completeness in every report format ✅
-- Offline provider resource coverage report with separate static and plan statuses ✅
-- Validated rule authoring and promotion of new candidate models
-- Evidence-based recommendation rules and alternative-price compatibility validation
-- Validated automatic mappings for remaining AWS resource types and locations
-- EKS standard-support cluster-hour scenario in static `estimate` ✅
-- EKS extended support and plan review; WAF and Bedrock provider/model adapters
-- Additional public catalog regions
-- Stable Markdown, JSON, CSV, and SARIF reports
+- Additional bundled catalog regions (beyond the 6 default regions)
 
-## Reliability
-
-- Signed and checksummed public catalog releases
-- Catalog schema validation and compatibility checks
-- More real Terragrunt plan fixtures
-- Multiple shallow Terragrunt includes and explicit local remote-source mappings ✅
-- Deep/no-merge includes, dependency outputs and verified remote module provenance
-- Independent pricing and lifecycle evidence before any model is labeled fully verified
-- Plan-secret and secret-redaction tests
-- Static root-module literal provider and resource region resolution ✅
-- Local module provider aliases and a conservative Terragrunt static subset ✅
-- Broader dynamic expression, Terragrunt dependency and remote module resolution
-- Performance tests for large plan directories
+### Reliability & Static Analysis
+- Signed public catalog manifests (Cosign / attestation) and automated schema compatibility checks
+- Broader Terragrunt `dependency` output resolution and verified remote module provenance
+- More real-world multi-unit Terragrunt plan fixtures and large-plan performance benchmarks
+- Expanded plan-secret and secret-redaction regression coverage
 
 ## Community
 
-- Resource adapter contribution guide
-- Good-first-issue labels
-- Real-world plan fixture submissions
+- Good-first-issue labels for new resource models and usage dimensions
+- Real-world sanitized plan fixture submissions
 - Translation and documentation improvements
 
 The project does not promise exact account spend. Supported costs are partial

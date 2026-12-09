@@ -14,7 +14,7 @@ uv run optimizemycosts scan-plan examples/terraform-plan.json --pricing-source p
 
 1. Keep the plan as the source of truth. Do not infer usage quantities that are
    absent from Terraform/Terragrunt plan JSON.
-2. Use the public AWS Price List bulk files or AWS Pricing API for the rate.
+2. Use the public AWS Price List bulk files (or the public OCI catalog) for the rate.
 3. Record `region`, catalog publication date, SKU, unit price, effective date,
    assumptions, and unknown cost components.
 4. Never convert an unsupported or ambiguous price into zero.
