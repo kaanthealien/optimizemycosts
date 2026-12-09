@@ -5,6 +5,7 @@
 <p align="center"><a href="./README.md">English</a> · <strong>Türkçe</strong></p>
 
 <p align="center">
+  <a href="https://pypi.org/project/optimizemycosts/"><img src="https://img.shields.io/pypi/v/optimizemycosts?logo=pypi&logoColor=white" alt="PyPI"></a>
   <a href="https://github.com/kaanthealien/optimizemycosts/releases"><img src="https://img.shields.io/github/v/release/kaanthealien/optimizemycosts?logo=github&label=release" alt="Release"></a>
   <a href="https://github.com/kaanthealien/optimizemycosts/pkgs/container/optimizemycosts"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Docker"></a>
   <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -156,8 +157,11 @@ Free Tier, Savings Plans, Reserved Instance ve hesap geneli indirimler asla vars
 
 | Yöntem | Komut |
 |---|---|
+| Homebrew | `brew install kaanthealien/tap/optimizemycosts` |
+| uvx (kurulumsuz) | `uvx optimizemycosts estimate . --offline` |
+| pipx | `pipx install optimizemycosts` |
+| pip | `pip install optimizemycosts` |
 | Docker | `docker pull ghcr.io/kaanthealien/optimizemycosts:latest` |
-| uv tool | `uv tool install git+https://github.com/kaanthealien/optimizemycosts` |
 | Kaynaktan | `git clone https://github.com/kaanthealien/optimizemycosts.git && cd optimizemycosts && uv sync && uv run optimizemycosts --help` |
 
 Docker dışı kurulumlar Python 3.11+ gerektirir.
