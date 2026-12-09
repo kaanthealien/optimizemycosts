@@ -192,3 +192,41 @@ jobs:
           git add Formula/optimizemycosts.rb
           git commit -m "optimizemycosts $VERSION"
           git push
+
+  create-github-release:
+    name: Create GitHub Release
+    needs: publish-pypi
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create GitHub Release for tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG already exists."
+            exit 0
+          fi
+
+          VERSION="${TAG#v}"
+          python3 - "$VERSION" > /tmp/release-notes.md <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          ver = re.escape(sys.argv[1])
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{ver}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, flags=re.M | re.S)
+          if m:
+              print(m.group(1).strip())
+          PY
+
+          if [ -s /tmp/release-notes.md ]; then
+            gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md --latest
+          else
+            gh release create "$TAG" --title "$TAG" --generate-notes --latest
+          fi
