@@ -15,6 +15,7 @@ catalog loader, and GitHub Actions workflows.
 
 ## Privacy
 
-The CLI must not upload workspace files or plan JSON. AWS credential-free
-pricing downloads only the public catalog over HTTPS. Secrets found in plan
-fixture values must be redacted before reporting.
+The CLI must not upload workspace files or plan JSON. Pricing is zero-network
+by default using the bundled catalog and local cache; optional catalog fetches
+(`--fetch` or interactive consent) download only public catalog shards over
+HTTPS. Secrets found in plan fixture values must be redacted before reporting.

@@ -33,6 +33,7 @@ selector to `TABLES` in the script rather than a single component. Argument guar
 plan and the static path. Check any new behavior against a real `terraform plan` (fake credentials and a closed
 local endpoint are enough; nothing is applied). After a catalog refresh that changes a price, re-run
 the script, review the diff and re-run `catalog resource-coverage`.
+
 ## Plan regression fixtures
 
 `tests/fixtures/terraform/terragrunt-mock-plan.json` is a synthetic
