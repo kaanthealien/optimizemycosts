@@ -1,6 +1,6 @@
 [project]
 name = "optimizemycosts"
-version = "1.0.0"
+version = "1.0.1"
 description = "Local CLI for evidence-backed AWS cost estimation on Terraform and Terragrunt configurations and plans."
 readme = "README.md"
 requires-python = ">=3.11"

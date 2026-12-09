@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
+### Improved
+- Surface `--fetch` hint prominently in terminal reports when unbundled regions or services are encountered in default zero-network mode (`#26`).
+- Simplified README quickstart, added PyPI/Homebrew installation methods and common flags reference, and refreshed `CONTRIBUTING.md` and `ROADMAP.md`.
+
 ## [1.0.0] - 2026-12-09
 
 First public stable release of OptimizeMyCosts — a local, zero-network-by-default CLI for evidence-backed AWS cost estimation on Terraform and Terragrunt configurations and plans.
