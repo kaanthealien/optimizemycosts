@@ -29,18 +29,22 @@
 
 ## Try it in 30 seconds
 
-Run this inside any Terraform or Terragrunt directory. The container has no network access and a read-only view of your code:
+Run this inside any Terraform or Terragrunt directory — **zero network by default, no AWS account needed**:
+
+```bash
+# Instant run with uvx (no install)
+uvx optimizemycosts estimate .
+
+# Or install with Homebrew
+brew install kaanthealien/tap/optimizemycosts
+optimizemycosts estimate .
+```
+
+Prefer an air-gapped, read-only container?
 
 ```bash
 docker run --rm --network none -v "$PWD:/workspace:ro" \
   ghcr.io/kaanthealien/optimizemycosts:latest estimate /workspace --offline
-```
-
-No Terraform directory at hand? Use the bundled example:
-
-```bash
-git clone https://github.com/kaanthealien/optimizemycosts.git && cd optimizemycosts
-uv run optimizemycosts estimate examples/ --offline
 ```
 
 <details>
@@ -149,7 +153,7 @@ Some resources appear in both lists: the fixed part (e.g. NAT Gateway hours) is 
 
 </details>
 
-Free Tier, Savings Plans, Reserved Instances, and account-wide discounts are never assumed. The bundled catalog covers `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-southeast-1`, and `ap-northeast-1`; [other regions](#pricing-sources) work through `--pricing-source aws-regional`.
+Free Tier, Savings Plans, Reserved Instances, and account-wide discounts are never assumed. The bundled catalog covers `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-southeast-1`, and `ap-northeast-1`; [other regions](#pricing-sources) work on demand with `--fetch` (cached locally after first download).
 
 ---
 
@@ -170,16 +174,22 @@ Requires Python 3.11+ for non-Docker installs.
 
 ## Usage
 
+All commands are **zero-network by default** (using the bundled 6-region catalog and local cache). Add `--fetch` to download missing regions/services from the public OCI catalog, or `--offline` to guarantee zero prompts and zero network in CI.
+
 ### Static estimate — no plan, no Terraform (`estimate`)
 
 ```bash
-optimizemycosts estimate ./live --offline --region eu-central-1
+# Default (zero network, uses bundled catalog + local cache)
+optimizemycosts estimate ./live
+
+# Set a fallback region, or fetch a region outside the bundled 6
+optimizemycosts estimate ./live --region eu-north-1 --fetch
 
 # Compare the same resources across regions
-optimizemycosts estimate ./terraform --offline --compare-region us-east-1 --compare-region us-west-2
+optimizemycosts estimate ./terraform --compare-region us-east-1 --compare-region us-west-2
 
-# Price usage-based services with your own quantities
-optimizemycosts estimate ./terraform --pricing-source aws-regional --usage-file usage.json
+# Price usage-based services (S3, Lambda, CloudWatch Logs…) with your own quantities
+optimizemycosts estimate ./terraform --usage-file usage.json --fetch
 ```
 
 <details>
@@ -205,9 +215,9 @@ Remote modules: run `terraform init` / `terragrunt init` first, or pass `--modul
 
 ```bash
 terraform plan -out=tfplan && terraform show -json tfplan > plan.json
-optimizemycosts scan-plan plan.json --offline
+optimizemycosts scan-plan plan.json
 
-# A directory of Terragrunt plans, Markdown output, CI gate
+# A directory of Terragrunt plans, Markdown output, strict offline CI gate
 optimizemycosts scan-plan ./plans/ --offline --format markdown --fail-on-cost-increase 100
 ```
 
@@ -263,6 +273,20 @@ See [CATALOG_SCHEMA.md](./CATALOG_SCHEMA.md) for the format.
 | `scan-plan PATH` | Cost delta of `terraform show -json` plans, with cost gate and JSON/Markdown/CSV/SARIF |
 | `scan PATH` | Static Terraform and Docker cost/risk findings |
 | `catalog …` | Inspect (`services`, `regions`, `prices`, `estimate`, `batch-estimate`), audit (`resource-coverage`, `schema-candidates`, `inventory`, `audit-models`, `compare-model-audits`), and distribute (`preload`, `export`, `export-oci`, `prepare-oci`) AWS price catalogs |
+
+### Common flags
+
+| Flag | What it does |
+|---|---|
+| `--region <aws-region>` | Fallback AWS region when not set in Terraform provider/resource |
+| `--fetch` | Auto-download missing `(service, region)` price shards from the public GHCR OCI catalog and cache locally |
+| `--offline` | Strict air-gapped mode — never prompts and never touches the network |
+| `--compare-region <region>` | Compare the same Terraform directory across regions (repeatable) |
+| `--usage-file <file.json>` | Supply monthly quantities for usage-based services (S3, Lambda, SQS…) |
+| `--usage-profile small\|medium\|large` | Add illustrative usage-based scenarios (shown separately from known subtotal) |
+| `--json` / `--format markdown\|csv\|sarif` | Output format for scripts, PR comments, spreadsheets, or security tools |
+| `--fail-on-cost-increase <usd>` | Exit non-zero in CI if the known monthly increase exceeds `<usd>` (`scan-plan`) |
+| `--assume-os linux\|none` | Whether EC2 instances with unknown OS default to Linux (`linux`) or stay unknown (`none`) |
 
 Run `optimizemycosts <command> --help` for all options.
 

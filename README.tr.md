@@ -29,18 +29,22 @@
 
 ## 30 saniyede deneyin
 
-Herhangi bir Terraform veya Terragrunt dizininde çalıştırın. Konteynerin ağ erişimi yoktur ve kodunuzu yalnızca okuyabilir:
+Herhangi bir Terraform veya Terragrunt dizininde çalıştırın — **varsayılan olarak sıfır ağ, AWS hesabı gerekmez**:
+
+```bash
+# uvx ile anında çalıştırın (kurulumsuz)
+uvx optimizemycosts estimate .
+
+# Veya Homebrew ile kurun
+brew install kaanthealien/tap/optimizemycosts
+optimizemycosts estimate .
+```
+
+Tamamen ağsız, salt-okunur konteyner mı tercih edersiniz?
 
 ```bash
 docker run --rm --network none -v "$PWD:/workspace:ro" \
   ghcr.io/kaanthealien/optimizemycosts:latest estimate /workspace --offline
-```
-
-Elinizde Terraform dizini yok mu? Paketteki örneği kullanın:
-
-```bash
-git clone https://github.com/kaanthealien/optimizemycosts.git && cd optimizemycosts
-uv run optimizemycosts estimate examples/ --offline
 ```
 
 <details>
@@ -149,7 +153,7 @@ Bazı kaynaklar iki listede de yer alır: sabit kısım (ör. NAT Gateway saati)
 
 </details>
 
-Free Tier, Savings Plans, Reserved Instance ve hesap geneli indirimler asla varsayılmaz. Paketli katalog `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-southeast-1` ve `ap-northeast-1` bölgelerini kapsar; [diğer bölgeler](#fiyat-kaynakları) `--pricing-source aws-regional` ile çalışır.
+Free Tier, Savings Plans, Reserved Instance ve hesap geneli indirimler asla varsayılmaz. Paketli katalog `us-east-1`, `us-west-2`, `eu-west-1`, `eu-central-1`, `ap-southeast-1` ve `ap-northeast-1` bölgelerini kapsar; [diğer bölgeler](#fiyat-kaynakları) `--fetch` ile isteğe bağlı indirilir (ilk indirmeden sonra yerel önbellekte kalır).
 
 ---
 
@@ -170,16 +174,22 @@ Docker dışı kurulumlar Python 3.11+ gerektirir.
 
 ## Kullanım
 
+Tüm komutlar **varsayılan olarak sıfır ağla** çalışır (paket içi 6 bölgeli katalog ve yerel önbellek). Eksik bölge/servisleri herkese açık OCI kataloğundan indirmek için `--fetch`, CI'da kesinlikle soru sormayan tam kapalı mod için `--offline` ekleyin.
+
 ### Statik tahmin — plan yok, Terraform yok (`estimate`)
 
 ```bash
-optimizemycosts estimate ./live --offline --region eu-central-1
+# Varsayılan (sıfır ağ, paket içi katalog + yerel önbellek)
+optimizemycosts estimate ./live
+
+# Yedek bölge verin veya paket dışı bir bölgeyi --fetch ile indirin
+optimizemycosts estimate ./live --region eu-north-1 --fetch
 
 # Aynı kaynakları bölgeler arasında karşılaştırın
-optimizemycosts estimate ./terraform --offline --compare-region us-east-1 --compare-region us-west-2
+optimizemycosts estimate ./terraform --compare-region us-east-1 --compare-region us-west-2
 
-# Kullanım bazlı servisleri kendi miktarlarınızla fiyatlayın
-optimizemycosts estimate ./terraform --pricing-source aws-regional --usage-file usage.json
+# Kullanım bazlı servisleri (S3, Lambda, CloudWatch Logs…) kendi miktarlarınızla fiyatlayın
+optimizemycosts estimate ./terraform --usage-file usage.json --fetch
 ```
 
 <details>
@@ -205,9 +215,9 @@ Uzak modüller: önce `terraform init` / `terragrunt init` çalıştırın veya 
 
 ```bash
 terraform plan -out=tfplan && terraform show -json tfplan > plan.json
-optimizemycosts scan-plan plan.json --offline
+optimizemycosts scan-plan plan.json
 
-# Terragrunt plan dizini, Markdown çıktı, CI kapısı
+# Terragrunt plan dizini, Markdown çıktı, katı offline CI kapısı
 optimizemycosts scan-plan ./plans/ --offline --format markdown --fail-on-cost-increase 100
 ```
 
@@ -263,6 +273,20 @@ Format için [CATALOG_SCHEMA.md](./CATALOG_SCHEMA.md) dosyasına bakın.
 | `scan-plan PATH` | `terraform show -json` planlarının maliyet farkı; maliyet kapısı ve JSON/Markdown/CSV/SARIF |
 | `scan PATH` | Statik Terraform ve Docker maliyet/risk bulguları |
 | `catalog …` | AWS fiyat kataloglarını inceleme (`services`, `regions`, `prices`, `estimate`, `batch-estimate`), denetleme (`resource-coverage`, `schema-candidates`, `inventory`, `audit-models`, `compare-model-audits`) ve dağıtma (`preload`, `export`, `export-oci`, `prepare-oci`) |
+
+### Sık kullanılan flag'ler
+
+| Flag | Ne yapar |
+|---|---|
+| `--region <aws-bölgesi>` | Terraform provider/kaynakta bölge yoksa kullanılacak yedek AWS bölgesi |
+| `--fetch` | Eksik `(servis, bölge)` fiyat parçalarını herkese açık GHCR OCI kataloğundan otomatik indirip önbelleğe alır |
+| `--offline` | Katı air-gapped mod — soru sormaz ve ağa hiç çıkmaz |
+| `--compare-region <bölge>` | Aynı Terraform dizinini bölgeler arasında karşılaştırır (tekrarlanabilir) |
+| `--usage-file <dosya.json>` | Kullanım bazlı servisler (S3, Lambda, SQS…) için aylık miktar verir |
+| `--usage-profile small\|medium\|large` | Örnek kullanım senaryoları ekler (bilinen ara toplamdan ayrı gösterilir) |
+| `--json` / `--format markdown\|csv\|sarif` | Betikler, PR yorumları, tablolar veya güvenlik araçları için çıktı formatı |
+| `--fail-on-cost-increase <usd>` | Bilinen aylık artış `<usd>` eşiğini aşarsa CI'da hata koduyla çıkar (`scan-plan`) |
+| `--assume-os linux\|none` | İşletim sistemi belirsiz EC2'ların Linux sayılması (`linux`) veya `unknown` kalması (`none`) |
 
 Tüm seçenekler için `optimizemycosts <komut> --help` çalıştırın.
 
