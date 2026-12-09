@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
+  <img src="https://raw.githubusercontent.com/kaanthealien/optimizemycosts/main/assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
 </p>
 
 <p align="center"><a href="./README.md">English</a> · <strong>Türkçe</strong></p>
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
+  <img src="https://raw.githubusercontent.com/kaanthealien/optimizemycosts/main/assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
 </p>
 
 ---

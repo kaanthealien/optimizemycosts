@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
+  <img src="https://raw.githubusercontent.com/kaanthealien/optimizemycosts/main/assets/logo.svg" alt="OptimizeMyCosts Logo" width="400">
 </p>
 
-<p align="center"><strong>English</strong> · <a href="./README.tr.md">Türkçe</a></p>
+<p align="center"><strong>English</strong> · <a href="https://github.com/kaanthealien/optimizemycosts/blob/main/README.tr.md">Türkçe</a></p>
 
 <p align="center">
   <a href="https://github.com/kaanthealien/optimizemycosts/releases"><img src="https://img.shields.io/github/v/release/kaanthealien/optimizemycosts?logo=github&label=release" alt="Release"></a>
   <a href="https://github.com/kaanthealien/optimizemycosts/pkgs/container/optimizemycosts"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ED?logo=docker&logoColor=white" alt="Docker"></a>
   <a href="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml"><img src="https://github.com/kaanthealien/optimizemycosts/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-3776AB.svg?logo=python&logoColor=white" alt="Python"></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
-  <a href="./SECURITY.md"><img src="https://img.shields.io/badge/runs-100%25%20offline-blueviolet.svg" alt="Runs offline"></a>
+  <a href="https://github.com/kaanthealien/optimizemycosts/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License"></a>
+  <a href="https://github.com/kaanthealien/optimizemycosts/blob/main/SECURITY.md"><img src="https://img.shields.io/badge/runs-100%25%20offline-blueviolet.svg" alt="Runs offline"></a>
 </p>
 
 <h3 align="center">See what your Terraform change will cost on AWS — before you merge, without leaving your machine.</h3>
@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
+  <img src="https://raw.githubusercontent.com/kaanthealien/optimizemycosts/main/assets/demo.gif" alt="OptimizeMyCosts Terminal Demo" width="900">
 </p>
 
 ---
