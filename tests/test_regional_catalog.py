@@ -2250,6 +2250,12 @@ def test_default_mode_makes_zero_network_calls_without_fetch_or_consent(monkeypa
     assert "AmazonEC2/eu-north-1" in payload["pricing_note"]
     assert "--fetch" in payload["pricing_note"]
 
+    terminal = CliRunner().invoke(app, ["estimate", str(source)])
+    assert terminal.exit_code == 0, terminal.output
+    assert "Hint:" in terminal.output
+    assert "--fetch" in terminal.output
+    assert terminal.output.index("Hint:") < terminal.output.index("Notes")
+
     conflict = CliRunner().invoke(app, ["estimate", str(source), "--offline", "--fetch"])
     assert conflict.exit_code == 2
     assert "Cannot combine --offline with --fetch" in conflict.output

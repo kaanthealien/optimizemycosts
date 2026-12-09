@@ -122,7 +122,8 @@ def render_report(
             f"{unsupported_aws_resource_changes}[/yellow]"
         )
     if pricing_note:
-        console.print(f"[dim]{pricing_note}[/dim]")
+        style = "bold yellow" if "--fetch" in pricing_note else "dim"
+        console.print(f"[{style}]{pricing_note}[/{style}]")
     if plan_files is not None:
         console.print(f"[dim]Plan JSON inputs: {len(plan_files)}[/dim]")
     if findings:
