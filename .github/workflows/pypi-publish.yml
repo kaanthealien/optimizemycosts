@@ -14,6 +14,7 @@ on:
         options:
           - testpypi
           - pypi
+          - homebrew
 
 permissions:
   contents: read
@@ -21,6 +22,7 @@ permissions:
 jobs:
   build:
     name: Build & verify sdist and wheel
+    if: github.event_name != 'workflow_dispatch' || inputs.repository != 'homebrew'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -55,7 +57,7 @@ jobs:
           uv run --python 3.12 --no-project --with dist/*.tar.gz optimizemycosts estimate examples/ --offline --json > /dev/null
 
       - name: Upload distribution artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: python-package-distributions
           path: dist/
@@ -72,7 +74,7 @@ jobs:
       id-token: write
     steps:
       - name: Download distribution artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: python-package-distributions
           path: dist/
@@ -94,10 +96,99 @@ jobs:
       id-token: write
     steps:
       - name: Download distribution artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: python-package-distributions
           path: dist/
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  update-homebrew-tap:
+    name: Update Homebrew tap formula
+    needs: publish-pypi
+    if: >-
+      always() &&
+      (needs.publish-pypi.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && inputs.repository == 'homebrew'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Homebrew tap token
+        id: check
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN secret is not set; skipping Homebrew tap update."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout optimizemycosts
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          path: repo
+
+      - name: Checkout homebrew-tap
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: kaanthealien/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Update Formula/optimizemycosts.rb from PyPI
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import time
+          import tomllib
+          import urllib.request
+          from pathlib import Path
+
+          version = tomllib.load(open("repo/pyproject.toml", "rb"))["project"]["version"]
+          api_url = f"https://pypi.org/pypi/optimizemycosts/{version}/json"
+
+          sdist = None
+          for attempt in range(12):
+              try:
+                  with urllib.request.urlopen(api_url, timeout=15) as resp:
+                      data = json.loads(resp.read())
+                  sdist = next((u for u in data["urls"] if u["packagetype"] == "sdist"), None)
+                  if sdist:
+                      break
+              except Exception as exc:
+                  if attempt == 11:
+                      raise
+                  print(f"Waiting for PyPI metadata ({exc}); retrying...")
+              time.sleep(5)
+
+          if not sdist:
+              raise SystemExit(f"No sdist found on PyPI for optimizemycosts {version}")
+
+          formula = Path("tap/Formula/optimizemycosts.rb")
+          content = formula.read_text(encoding="utf-8")
+          updated = re.sub(r'^\s*url ".*"$', f'  url "{sdist["url"]}"', content, count=1, flags=re.M)
+          updated = re.sub(r'^\s*sha256 ".*"$', f'  sha256 "{sdist["digests"]["sha256"]}"', updated, count=1, flags=re.M)
+          formula.write_text(updated, encoding="utf-8")
+          print(f"Updated Formula/optimizemycosts.rb to {version}")
+          PY
+
+      - name: Commit and push tap update
+        if: steps.check.outputs.enabled == 'true'
+        working-directory: tap
+        run: |
+          VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("../repo/pyproject.toml", "rb"))["project"]["version"])')"
+          if git diff --quiet Formula/optimizemycosts.rb; then
+            echo "Formula/optimizemycosts.rb is already up to date for $VERSION."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/optimizemycosts.rb
+          git commit -m "optimizemycosts $VERSION"
+          git push
