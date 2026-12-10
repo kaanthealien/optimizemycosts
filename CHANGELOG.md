@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
+### Added
+- **Official GitHub Action (`uses: kaanthealien/optimizemycosts@v1`):** Marketplace-ready composite action (`action.yml`, `action/run.py`) with sticky PR comments (`<!-- optimizemycosts:sticky-comment:<tag> -->`), GitHub Actions Job Summary, structured workflow outputs (`monthly-change-usd`, `monthly-subtotal-usd`, `priced-count`, `unknown-count`, `is-complete`, `report-path`), and support for both `plan` (`scan-plan`) and static `path` (`estimate`) modes.
+- Zero-trust container execution by default (`--network none --read-only` with read-only workspace mount) and `comment-tag` support for monorepo/matrix PR workflows.
+
 ## [1.0.1] - 2026-12-09
 
 ### Improved
