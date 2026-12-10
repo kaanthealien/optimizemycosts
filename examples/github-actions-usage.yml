@@ -1,6 +1,8 @@
 # Example: Terraform cost check in GitHub Actions CI/CD
 #
-# Add this to .github/workflows/terraform-pr-check.yml in your infrastructure repo
+# Add this to .github/workflows/terraform-pr-check.yml in your infrastructure repo.
+# Posts a single sticky PR comment (updated on each push) and runs in a read-only,
+# network-less container by default.
 
 name: Terraform Cost Check
 
@@ -31,30 +33,10 @@ jobs:
           terraform plan -out=tfplan
           terraform show -json tfplan > plan.json
 
-      - name: Run OptimizeMyCosts
-        run: |
-          docker run --rm \
-            -v ${{ github.workspace }}:/workspace:ro \
-            ghcr.io/kaanthealien/optimizemycosts:latest \
-            scan-plan /workspace/plan.json \
-            --pricing-source public \
-            --format markdown \
-            --fail-on-cost-increase 100 > cost-report.md
-
-      - name: Comment PR with cost report
-        uses: actions/github-script@v9
-        if: always()
+      - name: Review AWS cost impact
+        uses: kaanthealien/optimizemycosts@v1
         with:
-          script: |
-            const fs = require('fs');
-            if (!fs.existsSync('cost-report.md')) {
-              core.warning('cost-report.md was not generated, skipping comment.');
-              return;
-            }
-            const report = fs.readFileSync('cost-report.md', 'utf8');
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `## 💰 Terraform Cost Impact\n\n${report}`
-            });
+          plan: plan.json
+          fail-on-cost-increase: 100
+          # Optional: use `path: ./terraform` instead of `plan:` for static HCL estimation without Terraform
+          # Optional: set `comment-tag: prod-eu` when running multiple environments in one PR

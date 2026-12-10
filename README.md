@@ -73,16 +73,17 @@ Recommendations: 4 · price-based savings up to $19.07/month · 1 usage-dependen
 
 ## Put the cost delta on every pull request
 
-Generate a plan with your usual workflow, then let OptimizeMyCosts review it. Copy [`examples/github-actions-usage.yml`](./examples/github-actions-usage.yml) or add this step after `terraform show -json tfplan > plan.json`:
+Add the official GitHub Action to post a **single sticky PR comment** (updated on each push) and optional cost gate — running inside a read-only, network-less container by default. Copy [`examples/github-actions-usage.yml`](./examples/github-actions-usage.yml) or add this step after `terraform show -json tfplan > plan.json`:
 
 ```yaml
 - name: Cost impact
-  run: |
-    docker run --rm --network none -v "${{ github.workspace }}:/workspace:ro" \
-      ghcr.io/kaanthealien/optimizemycosts:latest \
-      scan-plan /workspace/plan.json --offline \
-      --format markdown --fail-on-cost-increase 100 > cost-report.md
+  uses: kaanthealien/optimizemycosts@v1
+  with:
+    plan: plan.json            # or `path: ./terraform` for static HCL (no terraform plan needed)
+    fail-on-cost-increase: 100 # optional CI gate (USD/month)
 ```
+
+*(Grant `pull-requests: write` on the job for sticky PR comments. For monorepos/matrices, pass a distinct `comment-tag` per folder.)*
 
 The resulting PR comment looks like this (abridged, from [`examples/terraform-plan.json`](./examples/terraform-plan.json)):
 

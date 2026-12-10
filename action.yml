@@ -1,0 +1,112 @@
+name: "OptimizeMyCosts — AWS Terraform Cost Review"
+description: "Local, zero-trust AWS cost estimation and sticky PR comments for Terraform and Terragrunt plans or HCL."
+author: "kaanthealien"
+
+branding:
+  icon: "dollar-sign"
+  color: "green"
+
+inputs:
+  plan:
+    description: "Path to a Terraform/Terragrunt plan JSON file or directory (runs scan-plan). Mutually exclusive with 'path'."
+    required: false
+    default: ""
+  path:
+    description: "Path to a Terraform/Terragrunt HCL directory for static estimation (runs estimate, no plan required). Mutually exclusive with 'plan'."
+    required: false
+    default: ""
+  region:
+    description: "Fallback AWS region when not specified in Terraform provider or resources."
+    required: false
+    default: ""
+  fail-on-cost-increase:
+    description: "Fail the workflow if the known monthly cost increase exceeds this USD amount (plan mode)."
+    required: false
+    default: ""
+  offline:
+    description: "Strict air-gapped mode (--network none --read-only). Set to 'false' if using --fetch or external pricing sources."
+    required: false
+    default: "true"
+  fetch:
+    description: "Allow downloading missing public (service, region) price shards from the GHCR OCI catalog."
+    required: false
+    default: "false"
+  pricing-source:
+    description: "Pricing source: public (default), distributed, or aws-regional."
+    required: false
+    default: "public"
+  catalog-url:
+    description: "Optional HTTP(S) or OCI mirror URL when pricing-source is 'distributed'."
+    required: false
+    default: ""
+  assume-os:
+    description: "Assumed OS for EC2 instances with unknown AMI OS: linux (default) or none."
+    required: false
+    default: "linux"
+  usage-file:
+    description: "Optional workspace-relative path to a usage.json file (static 'path' mode)."
+    required: false
+    default: ""
+  usage-profile:
+    description: "Optional illustrative usage profile: small, medium, or large (static 'path' mode)."
+    required: false
+    default: ""
+  comment:
+    description: "Post or update a single sticky PR comment with the cost report."
+    required: false
+    default: "true"
+  comment-tag:
+    description: "Identifier for the sticky PR comment (use distinct tags when running on multiple folders in one PR)."
+    required: false
+    default: "default"
+  github-token:
+    description: "GitHub token with pull-requests: write permission for posting sticky PR comments."
+    required: false
+    default: ${{ github.token }}
+  image:
+    description: "OptimizeMyCosts container image to run."
+    required: false
+    default: "ghcr.io/kaanthealien/optimizemycosts:1"
+
+outputs:
+  monthly-change-usd:
+    description: "Known monthly cost change in USD (plan mode)."
+    value: ${{ steps.run.outputs.monthly-change-usd }}
+  monthly-subtotal-usd:
+    description: "Known monthly subtotal in USD (static path mode)."
+    value: ${{ steps.run.outputs.monthly-subtotal-usd }}
+  priced-count:
+    description: "Number of priced AWS resources."
+    value: ${{ steps.run.outputs.priced-count }}
+  unknown-count:
+    description: "Number of unknown AWS resources."
+    value: ${{ steps.run.outputs.unknown-count }}
+  is-complete:
+    description: "Whether all resources were completely priced (true or false)."
+    value: ${{ steps.run.outputs.is-complete }}
+  report-path:
+    description: "Path to the generated Markdown report file."
+    value: ${{ steps.run.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: run
+      shell: bash
+      env:
+        INPUT_PLAN: ${{ inputs.plan }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_REGION: ${{ inputs.region }}
+        INPUT_FAIL_ON_COST_INCREASE: ${{ inputs.fail-on-cost-increase }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_FETCH: ${{ inputs.fetch }}
+        INPUT_PRICING_SOURCE: ${{ inputs.pricing-source }}
+        INPUT_CATALOG_URL: ${{ inputs.catalog-url }}
+        INPUT_ASSUME_OS: ${{ inputs.assume-os }}
+        INPUT_USAGE_FILE: ${{ inputs.usage-file }}
+        INPUT_USAGE_PROFILE: ${{ inputs.usage-profile }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_COMMENT_TAG: ${{ inputs.comment-tag }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_IMAGE: ${{ inputs.image }}
+      run: python3 "${{ github.action_path }}/action/run.py"

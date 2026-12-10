@@ -63,3 +63,17 @@ jobs:
             -v "$GITHUB_WORKSPACE/tests/fixtures/terraform:/workspace:ro" \
             optimizemycosts:ci-smoke estimate /workspace --pricing-source aws-regional --offline --specs --json > "$RUNNER_TEMP/docker-estimate.json"
           python -c 'import json, os; p=os.path.join(os.environ["RUNNER_TEMP"], "docker-estimate.json"); assert json.load(open(p))["resources"]'
+
+      - name: Smoke-test composite GitHub Action (plan mode)
+        uses: ./
+        with:
+          plan: examples/terraform-plan.json
+          image: optimizemycosts:ci-smoke
+          comment: "false"
+
+      - name: Smoke-test composite GitHub Action (static path mode)
+        uses: ./
+        with:
+          path: examples
+          image: optimizemycosts:ci-smoke
+          comment: "false"

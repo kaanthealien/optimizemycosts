@@ -73,16 +73,17 @@ Recommendations: 4 · price-based savings up to $19.07/month · 1 usage-dependen
 
 ## Her pull request'e maliyet farkını ekleyin
 
-Planı alışık olduğunuz şekilde üretin, incelemeyi OptimizeMyCosts'a bırakın. [`examples/github-actions-usage.yml`](./examples/github-actions-usage.yml) dosyasını kopyalayın veya `terraform show -json tfplan > plan.json` adımından sonra şunu ekleyin:
+Resmi GitHub Action'ı ekleyerek her push'ta güncellenen **tek bir sticky PR yorumu** ve isteğe bağlı maliyet kapısı açın — varsayılan olarak salt-okunur, ağsız konteynerde çalışır. [`examples/github-actions-usage.yml`](./examples/github-actions-usage.yml) dosyasını kopyalayın veya `terraform show -json tfplan > plan.json` adımından sonra şunu ekleyin:
 
 ```yaml
 - name: Cost impact
-  run: |
-    docker run --rm --network none -v "${{ github.workspace }}:/workspace:ro" \
-      ghcr.io/kaanthealien/optimizemycosts:latest \
-      scan-plan /workspace/plan.json --offline \
-      --format markdown --fail-on-cost-increase 100 > cost-report.md
+  uses: kaanthealien/optimizemycosts@v1
+  with:
+    plan: plan.json            # veya plan olmadan statik HCL için `path: ./terraform`
+    fail-on-cost-increase: 100 # isteğe bağlı CI kapısı (USD/ay)
 ```
+
+*(Sticky PR yorumu için job'a `pull-requests: write` izni verin. Monorepo/matrix kullanıyorsanız her klasör için ayrı `comment-tag` verebilirsiniz.)*
 
 Ortaya çıkan PR yorumu şöyle görünür (kısaltılmış, [`examples/terraform-plan.json`](./examples/terraform-plan.json) üzerinden):
 
