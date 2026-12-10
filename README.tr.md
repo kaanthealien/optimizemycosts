@@ -244,6 +244,8 @@ Varsayılan, paketli katalogla `--offline` çalışmaktır ve çoğu kullanım i
 | `distributed` | Yalnızca gereken SHA-256 doğrulamalı SQLite parçalarını varsayılan GHCR OCI kataloğundan veya kendi iç HTTP(S)/OCI sunucunuzdan çeker (`--catalog-url`) | Ekip / CI ortak katalogları, kullanım bazlı modeller |
 | `aws-regional` | Yalnızca gereken herkese açık AWS Price List dosyalarını doğrudan AWS'den servis/bölge bazında yerel önbelleğe akıtır | OCI registry olmadan doğrudan AWS'den çekim |
 
+**Fiyat güncelliği:** Tüm AWS bölgelerinin fiyat verileri resmi AWS Price List API'lerinden **haftalık** olarak otomatik yenilenir ve ham AWS teklif dosyalarıyla doğrulanır. Paketle birlikte gelen katalog her sürümle güncellenir; `--fetch` ve `--pricing-source distributed` en güncel haftalık yayından çeker (24 saatlik yerel manifest önbelleğiyle), `--pricing-source aws-regional` ise doğrudan AWS'den alır. Her rapor fiyatların kontrol tarihini içerir.
+
 <details>
 <summary><b>Arka planda: katalog ve kanıt hattı</b></summary>
 

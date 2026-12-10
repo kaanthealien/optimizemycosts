@@ -244,6 +244,8 @@ Formats: terminal (default), `--json`, `--format markdown | csv | sarif`.
 | `distributed` | Pulls only the needed SHA-256-verified SQLite shards from the default GHCR OCI catalog or your own HTTP(S)/OCI mirror (`--catalog-url`) | Shared team / CI catalogs, usage-based models |
 | `aws-regional` | Streams only the needed public AWS Price List files per service/region directly from AWS into a local cache | Direct AWS fetch without an OCI registry |
 
+**Catalog freshness:** Pricing data across all AWS regions is automatically refreshed **weekly** from the official AWS Price List APIs and verified against raw AWS offer files. The pre-bundled catalog updates with each release, `--fetch` / `--pricing-source distributed` pull from the latest weekly build (with a 24-hour local manifest cache), and `--pricing-source aws-regional` queries AWS directly. Every report includes the catalog's checked-at timestamp.
+
 <details>
 <summary><b>Under the hood: catalog &amp; evidence pipeline</b></summary>
 
