@@ -249,15 +249,22 @@ jobs:
           fi
           candidate="$repository:run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           df -h "$RUNNER_TEMP"
-          # GHCR intermittently returns "not found" for freshly pushed manifests under high
-          # concurrency; copies are idempotent, so retry with fewer parallel transfers.
-          for attempt in 1 2 3; do
-            oras cp --concurrency 3 --from-oci-layout "$RUNNER_TEMP/omc-catalog-oci:latest" "$candidate" && break
-            if [ "$attempt" = 3 ]; then exit 1; fi
-            sleep $((attempt * 15))
+          # GHCR can temporarily return 404 for child manifests while a large catalog is copied.
+          for attempt in $(seq 1 8); do
+            if oras cp --concurrency 3 --from-oci-layout "$RUNNER_TEMP/omc-catalog-oci:latest" "$candidate" &&
+              oras manifest fetch --descriptor "$candidate" > "$RUNNER_TEMP/omc-candidate-descriptor.json"; then
+              break
+            fi
+            if [ "$attempt" = 8 ]; then
+              echo "Candidate upload or manifest verification failed after $attempt attempts." >&2
+              exit 1
+            fi
+            delay=$((15 * (2 ** (attempt - 1))))
+            if [ "$delay" -gt 120 ]; then delay=120; fi
+            echo "GHCR candidate is not fully available; retrying in ${delay}s (attempt $((attempt + 1))/8)." >&2
+            sleep "$delay"
           done
           df -h "$RUNNER_TEMP"
-          oras manifest fetch --descriptor "$candidate" > "$RUNNER_TEMP/omc-candidate-descriptor.json"
           uv run python -c 'import json, os; from pathlib import Path; p = Path(os.environ["RUNNER_TEMP"]); expected = json.loads((p / "omc-catalog-report.json").read_text())["oci"]["digest"]; actual = json.loads((p / "omc-candidate-descriptor.json").read_text())["digest"]; assert actual == expected, "Published catalog digest differs from the prepared snapshot"'
           echo "reference=$candidate" >> "$GITHUB_OUTPUT"
           echo "Verified candidate: $candidate"

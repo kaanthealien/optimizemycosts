@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   actions: write
+  pull-requests: write
 
 jobs:
   update-catalog:
@@ -88,7 +89,7 @@ jobs:
               for problem in price_evidence_mismatches(spec, document, pricing, tables):
                   print(f"::warning title=Stale price evidence ({name})::{problem}")
           PY
-      - name: Publish updated catalog
+      - name: Create catalog update pull request
         run: |
           git add src/optimizemycosts/data/aws-price-catalog.json.gz
           git add src/optimizemycosts/data/aws-price-catalog.json.gz.sha256
@@ -96,12 +97,24 @@ jobs:
             echo "AWS price catalog has not changed."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Update public AWS price catalog [skip ci]"
-          git push
-
-      - name: Dispatch Docker publication
+          branch="automation/aws-price-catalog-${GITHUB_RUN_ID}"
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git switch -c "$branch"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore: update public AWS price catalog"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          pr_url="$(gh pr list --base "$GITHUB_REF_NAME" --head "$GITHUB_REPOSITORY_OWNER:$branch" --state open --json url --jq '.[0].url // empty')"
+          if [ -z "$pr_url" ]; then
+            gh pr create \
+              --base "$GITHUB_REF_NAME" \
+              --head "$branch" \
+              --title "chore: update AWS public price catalog" \
+              --body "Automated weekly AWS public price catalog refresh. The refreshed catalog was validated by this workflow; CI is dispatched for the proposed commit."
+          else
+            echo "Reusing catalog update pull request: $pr_url"
+          fi
+          gh workflow run ci.yml --ref "$branch"
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run docker-publish.yml --ref "$GITHUB_REF_NAME"
