@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T16:53:11Z",
+  "generated_at": "2026-12-24T09:45:08Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -10,7 +10,7 @@
               {
                 "begin": "0",
                 "description": "$0.12 per GB-month of General Purpose SSD (gp2) provisioned storage - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "2KRSTFABXH77P2FQ",
                 "unit": "GB-Mo",
@@ -26,7 +26,7 @@
               {
                 "begin": "0",
                 "description": "$0.006 per provisioned IOPS-month of gp3 - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "7TFGMV47Q2PEQ9W7",
                 "unit": "IOPS-Mo",
@@ -42,7 +42,7 @@
               {
                 "begin": "0",
                 "description": "$0.048 per provisioned MiBps-month of gp3 - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "PCKHHBTPD7TEQ3K4",
                 "unit": "GiBps-mo",
@@ -58,7 +58,7 @@
               {
                 "begin": "0",
                 "description": "$0.096 per GB-month of General Purpose (gp3) provisioned storage - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "C8Y3GJZBQTH8T5JV",
                 "unit": "GB-Mo",
@@ -74,7 +74,7 @@
               {
                 "begin": "0",
                 "description": "$0.062 per NAT Gateway Hour",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "CA23TN2NAN47KGCF",
                 "unit": "Hrs",
@@ -95,11 +95,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201195509",
+        "offer_version": "20261224013942",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-01T19:55:09Z"
+        "publication_date": "2026-12-24T01:39:42Z"
       },
       {
         "components": {
@@ -108,7 +108,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per Idle public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "MMYTPNY38NP7H9XM",
                 "unit": "Hrs",
@@ -124,7 +124,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per In-use public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "ZP85FQT9FHKJRAG5",
                 "unit": "Hrs",
@@ -140,7 +140,7 @@
               {
                 "begin": "0",
                 "description": "$0.07 per Transit Gateway VPC Attachment Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "KFJ8UEG3MASCYZR3",
                 "unit": "hour",
@@ -156,7 +156,7 @@
               {
                 "begin": "0",
                 "description": "$0.014 per VPC Endpoint Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "W5KUR855UCRX4QZ8",
                 "unit": "Hrs",
@@ -172,7 +172,7 @@
               {
                 "begin": "0",
                 "description": "$0.048 per VPN Connection-Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "SYJRAFHKRRHH7M38",
                 "unit": "Hrs",
@@ -185,11 +185,11 @@
           }
         },
         "offer": "AmazonVPC",
-        "offer_version": "20261130182728",
+        "offer_version": "20261214171413",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-30T18:27:28Z"
+        "publication_date": "2026-12-14T17:14:13Z"
       },
       {
         "components": {
@@ -227,47 +227,47 @@
           }
         },
         "offer": "AWSELB",
-        "offer_version": "20261125185832",
+        "offer_version": "20261210175411",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T18:58:32Z"
+        "publication_date": "2026-12-10T17:54:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261202142257",
+        "offer_version": "20261218175724",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-02T14:22:57Z"
+        "publication_date": "2026-12-18T17:57:24Z"
       },
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261125150226",
+        "offer_version": "20261210175511",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:02:26Z"
+        "publication_date": "2026-12-10T17:55:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRedshift",
-        "offer_version": "20261125150152",
+        "offer_version": "20261211183604",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:01:52Z"
+        "publication_date": "2026-12-11T18:36:04Z"
       },
       {
         "components": {},
         "offer": "AmazonES",
-        "offer_version": "20261125150246",
+        "offer_version": "20261210175508",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:02:46Z"
+        "publication_date": "2026-12-10T17:55:08Z"
       },
       {
         "components": {
@@ -289,11 +289,11 @@
           }
         },
         "offer": "awskms",
-        "offer_version": "20261125150214",
+        "offer_version": "20261210175552",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:02:14Z"
+        "publication_date": "2026-12-10T17:55:52Z"
       },
       {
         "components": {
@@ -315,11 +315,11 @@
           }
         },
         "offer": "AWSSecretsManager",
-        "offer_version": "20261125150145",
+        "offer_version": "20261210175428",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:01:45Z"
+        "publication_date": "2026-12-10T17:54:28Z"
       },
       {
         "components": {
@@ -328,7 +328,7 @@
               {
                 "begin": "0",
                 "description": "$0.50 per composite alarm month - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "EZA7GWMCFKV4WR6Y",
                 "unit": "Alarms",
@@ -344,7 +344,7 @@
               {
                 "begin": "0",
                 "description": "$0.30 per alarm metric month (high resolution) - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "J453MPB3GUPUVTSC",
                 "unit": "Alarms",
@@ -360,7 +360,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per alarm metric month (standard resolution) - Asia Pacific (Tokyo)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "FBMB6TVC844YGZ3J",
                 "unit": "Alarms",
@@ -373,11 +373,11 @@
           }
         },
         "offer": "AmazonCloudWatch",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -386,7 +386,7 @@
               {
                 "begin": "0",
                 "description": "$3.00 per Dashboard per Month",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "5P8PBB6MXV325TDC",
                 "unit": "Dashboards",
@@ -399,11 +399,11 @@
           }
         },
         "offer": "AmazonCloudWatchGlobal",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -457,11 +457,11 @@
           }
         },
         "offer": "AmazonRoute53",
-        "offer_version": "20261204183658",
+        "offer_version": "20261210175529",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-04T18:36:58Z"
+        "publication_date": "2026-12-10T17:55:29Z"
       },
       {
         "components": {
@@ -551,11 +551,11 @@
           }
         },
         "offer": "AmazonDynamoDB",
-        "offer_version": "20261125150209",
+        "offer_version": "20261210175451",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-11-25T15:02:09Z"
+        "publication_date": "2026-12-10T17:54:51Z"
       },
       {
         "components": {},
@@ -575,7 +575,7 @@
               {
                 "begin": "0",
                 "description": "$0.12 per GB-month of General Purpose SSD (gp2) provisioned storage - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "KVW47BDJMV6V4TYA",
                 "unit": "GB-Mo",
@@ -591,7 +591,7 @@
               {
                 "begin": "0",
                 "description": "$0.006 per provisioned IOPS-month of gp3 - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "2E2UPG87QNW3YXTR",
                 "unit": "IOPS-Mo",
@@ -607,7 +607,7 @@
               {
                 "begin": "0",
                 "description": "$0.048 per provisioned MiBps-month of gp3 - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "KCVPP3N98SG7VR3P",
                 "unit": "GiBps-mo",
@@ -623,7 +623,7 @@
               {
                 "begin": "0",
                 "description": "$0.096 per GB-month of General Purpose (gp3) provisioned storage - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "X8SY8CJFS8WV7VQN",
                 "unit": "GB-Mo",
@@ -639,7 +639,7 @@
               {
                 "begin": "0",
                 "description": "$0.059 per NAT Gateway Hour",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "98TA3WPUP3A4AH4Y",
                 "unit": "Hrs",
@@ -658,11 +658,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201195509",
+        "offer_version": "20261224013942",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-01T19:55:09Z"
+        "publication_date": "2026-12-24T01:39:42Z"
       },
       {
         "components": {
@@ -671,7 +671,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per Idle public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "6H23B5MFAG22ZMYA",
                 "unit": "Hrs",
@@ -687,7 +687,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per In-use public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "C8D8VMQRDHMB9KRU",
                 "unit": "Hrs",
@@ -703,7 +703,7 @@
               {
                 "begin": "0",
                 "description": "$0.07 per Transit Gateway VPC Attachment Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "VU4JUFNDJD3K8MGX",
                 "unit": "hour",
@@ -719,7 +719,7 @@
               {
                 "begin": "0",
                 "description": "$0.013 per VPC Endpoint Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "ZW3HVQKP8FYZ6Y6K",
                 "unit": "Hrs",
@@ -735,7 +735,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per VPN Connection-Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "YHGJQMH9CN6TUX3Z",
                 "unit": "Hrs",
@@ -748,11 +748,11 @@
           }
         },
         "offer": "AmazonVPC",
-        "offer_version": "20261130182728",
+        "offer_version": "20261214171413",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-30T18:27:28Z"
+        "publication_date": "2026-12-14T17:14:13Z"
       },
       {
         "components": {
@@ -790,47 +790,47 @@
           }
         },
         "offer": "AWSELB",
-        "offer_version": "20261125185832",
+        "offer_version": "20261210175411",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T18:58:32Z"
+        "publication_date": "2026-12-10T17:54:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261202142257",
+        "offer_version": "20261218175724",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-02T14:22:57Z"
+        "publication_date": "2026-12-18T17:57:24Z"
       },
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261125150226",
+        "offer_version": "20261210175511",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:02:26Z"
+        "publication_date": "2026-12-10T17:55:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRedshift",
-        "offer_version": "20261125150152",
+        "offer_version": "20261211183604",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:01:52Z"
+        "publication_date": "2026-12-11T18:36:04Z"
       },
       {
         "components": {},
         "offer": "AmazonES",
-        "offer_version": "20261125150246",
+        "offer_version": "20261210175508",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:02:46Z"
+        "publication_date": "2026-12-10T17:55:08Z"
       },
       {
         "components": {
@@ -852,11 +852,11 @@
           }
         },
         "offer": "awskms",
-        "offer_version": "20261125150214",
+        "offer_version": "20261210175552",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:02:14Z"
+        "publication_date": "2026-12-10T17:55:52Z"
       },
       {
         "components": {
@@ -878,11 +878,11 @@
           }
         },
         "offer": "AWSSecretsManager",
-        "offer_version": "20261125150145",
+        "offer_version": "20261210175428",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:01:45Z"
+        "publication_date": "2026-12-10T17:54:28Z"
       },
       {
         "components": {
@@ -891,7 +891,7 @@
               {
                 "begin": "0",
                 "description": "$0.50 per composite alarm month - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "JZDR9XSHRTQTY4KH",
                 "unit": "Alarms",
@@ -907,7 +907,7 @@
               {
                 "begin": "0",
                 "description": "$0.30 per alarm metric month (high resolution) - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "CGH689TTJCDHUDSM",
                 "unit": "Alarms",
@@ -923,7 +923,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per alarm metric month (standard resolution) - Asia Pacific (Singapore)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "ERS2PGV5BX4XH4WQ",
                 "unit": "Alarms",
@@ -936,11 +936,11 @@
           }
         },
         "offer": "AmazonCloudWatch",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -949,7 +949,7 @@
               {
                 "begin": "0",
                 "description": "$3.00 per Dashboard per Month",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "5P8PBB6MXV325TDC",
                 "unit": "Dashboards",
@@ -962,11 +962,11 @@
           }
         },
         "offer": "AmazonCloudWatchGlobal",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -1020,11 +1020,11 @@
           }
         },
         "offer": "AmazonRoute53",
-        "offer_version": "20261204183658",
+        "offer_version": "20261210175529",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-04T18:36:58Z"
+        "publication_date": "2026-12-10T17:55:29Z"
       },
       {
         "components": {
@@ -1114,11 +1114,11 @@
           }
         },
         "offer": "AmazonDynamoDB",
-        "offer_version": "20261125150209",
+        "offer_version": "20261210175451",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-11-25T15:02:09Z"
+        "publication_date": "2026-12-10T17:54:51Z"
       },
       {
         "components": {},
@@ -1138,7 +1138,7 @@
               {
                 "begin": "0",
                 "description": "$0.119 per GB-month of General Purpose SSD (gp2) provisioned storage - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "WHD78M63XVBREKT5",
                 "unit": "GB-Mo",
@@ -1154,7 +1154,7 @@
               {
                 "begin": "0",
                 "description": "$0.006 per provisioned IOPS-month of gp3 - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "8AGS2P58KKNUHB49",
                 "unit": "IOPS-Mo",
@@ -1170,7 +1170,7 @@
               {
                 "begin": "0",
                 "description": "$0.0476 per provisioned MiBps-month of gp3 - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "GRZF7WF5ECWS5FS2",
                 "unit": "GiBps-mo",
@@ -1186,7 +1186,7 @@
               {
                 "begin": "0",
                 "description": "$0.0952 per GB-month of General Purpose (gp3) provisioned storage - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "43AUDFP7M3XV6YHQ",
                 "unit": "GB-Mo",
@@ -1202,7 +1202,7 @@
               {
                 "begin": "0",
                 "description": "$0.052 per NAT Gateway Hour",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "FY5BA3Q38RMNEMJS",
                 "unit": "Hrs",
@@ -1221,11 +1221,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201195509",
+        "offer_version": "20261224013942",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-01T19:55:09Z"
+        "publication_date": "2026-12-24T01:39:42Z"
       },
       {
         "components": {
@@ -1234,7 +1234,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per Idle public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "KH2J39MVHUU7XNG2",
                 "unit": "Hrs",
@@ -1250,7 +1250,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per In-use public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "P6D6UQPC87KFKK3N",
                 "unit": "Hrs",
@@ -1266,7 +1266,7 @@
               {
                 "begin": "0",
                 "description": "$0.06 per Transit Gateway VPC Attachment Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "MKPZYG9B8S3GR283",
                 "unit": "hour",
@@ -1282,7 +1282,7 @@
               {
                 "begin": "0",
                 "description": "$0.012 per VPC Endpoint Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "DZS88SBJ6FBS328N",
                 "unit": "Hrs",
@@ -1298,7 +1298,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per VPN Connection-Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "YJUYE6HEQBVWDJJ8",
                 "unit": "Hrs",
@@ -1311,11 +1311,11 @@
           }
         },
         "offer": "AmazonVPC",
-        "offer_version": "20261130182728",
+        "offer_version": "20261214171413",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-30T18:27:28Z"
+        "publication_date": "2026-12-14T17:14:13Z"
       },
       {
         "components": {
@@ -1353,47 +1353,47 @@
           }
         },
         "offer": "AWSELB",
-        "offer_version": "20261125185832",
+        "offer_version": "20261210175411",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T18:58:32Z"
+        "publication_date": "2026-12-10T17:54:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261202142257",
+        "offer_version": "20261218175724",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-02T14:22:57Z"
+        "publication_date": "2026-12-18T17:57:24Z"
       },
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261125150226",
+        "offer_version": "20261210175511",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:02:26Z"
+        "publication_date": "2026-12-10T17:55:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRedshift",
-        "offer_version": "20261125150152",
+        "offer_version": "20261211183604",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:01:52Z"
+        "publication_date": "2026-12-11T18:36:04Z"
       },
       {
         "components": {},
         "offer": "AmazonES",
-        "offer_version": "20261125150246",
+        "offer_version": "20261210175508",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:02:46Z"
+        "publication_date": "2026-12-10T17:55:08Z"
       },
       {
         "components": {
@@ -1415,11 +1415,11 @@
           }
         },
         "offer": "awskms",
-        "offer_version": "20261125150214",
+        "offer_version": "20261210175552",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:02:14Z"
+        "publication_date": "2026-12-10T17:55:52Z"
       },
       {
         "components": {
@@ -1441,11 +1441,11 @@
           }
         },
         "offer": "AWSSecretsManager",
-        "offer_version": "20261125150145",
+        "offer_version": "20261210175428",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:01:45Z"
+        "publication_date": "2026-12-10T17:54:28Z"
       },
       {
         "components": {
@@ -1454,7 +1454,7 @@
               {
                 "begin": "0",
                 "description": "$0.50 per composite alarm month - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "H7BQPA3ZA2KY9TC9",
                 "unit": "Alarms",
@@ -1470,7 +1470,7 @@
               {
                 "begin": "0",
                 "description": "$0.30 per alarm metric month (high resolution) - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "8C26KWSF67UY2336",
                 "unit": "Alarms",
@@ -1486,7 +1486,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per alarm metric month (standard resolution) - EU (Frankfurt)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "VJ934U28PCG8EKRA",
                 "unit": "Alarms",
@@ -1499,11 +1499,11 @@
           }
         },
         "offer": "AmazonCloudWatch",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -1512,7 +1512,7 @@
               {
                 "begin": "0",
                 "description": "$3.00 per Dashboard per Month",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "5P8PBB6MXV325TDC",
                 "unit": "Dashboards",
@@ -1525,11 +1525,11 @@
           }
         },
         "offer": "AmazonCloudWatchGlobal",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -1583,11 +1583,11 @@
           }
         },
         "offer": "AmazonRoute53",
-        "offer_version": "20261204183658",
+        "offer_version": "20261210175529",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-04T18:36:58Z"
+        "publication_date": "2026-12-10T17:55:29Z"
       },
       {
         "components": {
@@ -1677,11 +1677,11 @@
           }
         },
         "offer": "AmazonDynamoDB",
-        "offer_version": "20261125150209",
+        "offer_version": "20261210175451",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-11-25T15:02:09Z"
+        "publication_date": "2026-12-10T17:54:51Z"
       },
       {
         "components": {},
@@ -1701,7 +1701,7 @@
               {
                 "begin": "0",
                 "description": "$0.11 per GB-month of General Purpose SSD (gp2) provisioned storage - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "GDX844Q9TQAG2YZ2",
                 "unit": "GB-Mo",
@@ -1717,7 +1717,7 @@
               {
                 "begin": "0",
                 "description": "$0.0055 per provisioned IOPS-month of gp3 - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "RC6HKYUDYUP35XBV",
                 "unit": "IOPS-Mo",
@@ -1733,7 +1733,7 @@
               {
                 "begin": "0",
                 "description": "$0.044 per provisioned MiBps-month of gp3 - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "RCDVGPFWPEZE4D4N",
                 "unit": "GiBps-mo",
@@ -1749,7 +1749,7 @@
               {
                 "begin": "0",
                 "description": "$0.088 per GB-month of General Purpose (gp3) provisioned storage - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "TXACT7E3PV6ZX2NM",
                 "unit": "GB-Mo",
@@ -1765,7 +1765,7 @@
               {
                 "begin": "0",
                 "description": "$0.048 per NAT Gateway Hour",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "KFNSSCHWD43WZK2R",
                 "unit": "Hrs",
@@ -1786,11 +1786,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201195509",
+        "offer_version": "20261224013942",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-01T19:55:09Z"
+        "publication_date": "2026-12-24T01:39:42Z"
       },
       {
         "components": {
@@ -1799,7 +1799,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per Idle public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "MHVKGXCT3GPZ4RVC",
                 "unit": "Hrs",
@@ -1815,7 +1815,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per In-use public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "CNZ4XSXPRJXGA4ZF",
                 "unit": "Hrs",
@@ -1831,7 +1831,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per Transit Gateway VPC Attachment Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "UH924EY7UV7W4AMU",
                 "unit": "hour",
@@ -1847,7 +1847,7 @@
               {
                 "begin": "0",
                 "description": "$0.011 per VPC Endpoint Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "H37WJ97MHYGDXG2A",
                 "unit": "Hrs",
@@ -1863,7 +1863,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per VPN Connection-Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "KKZNBC3BG6BSDFHF",
                 "unit": "Hrs",
@@ -1876,11 +1876,11 @@
           }
         },
         "offer": "AmazonVPC",
-        "offer_version": "20261130182728",
+        "offer_version": "20261214171413",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-30T18:27:28Z"
+        "publication_date": "2026-12-14T17:14:13Z"
       },
       {
         "components": {
@@ -1918,47 +1918,47 @@
           }
         },
         "offer": "AWSELB",
-        "offer_version": "20261125185832",
+        "offer_version": "20261210175411",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T18:58:32Z"
+        "publication_date": "2026-12-10T17:54:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261202142257",
+        "offer_version": "20261218175724",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-02T14:22:57Z"
+        "publication_date": "2026-12-18T17:57:24Z"
       },
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261125150226",
+        "offer_version": "20261210175511",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:02:26Z"
+        "publication_date": "2026-12-10T17:55:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRedshift",
-        "offer_version": "20261125150152",
+        "offer_version": "20261211183604",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:01:52Z"
+        "publication_date": "2026-12-11T18:36:04Z"
       },
       {
         "components": {},
         "offer": "AmazonES",
-        "offer_version": "20261125150246",
+        "offer_version": "20261210175508",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:02:46Z"
+        "publication_date": "2026-12-10T17:55:08Z"
       },
       {
         "components": {
@@ -1980,11 +1980,11 @@
           }
         },
         "offer": "awskms",
-        "offer_version": "20261125150214",
+        "offer_version": "20261210175552",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:02:14Z"
+        "publication_date": "2026-12-10T17:55:52Z"
       },
       {
         "components": {
@@ -2006,11 +2006,11 @@
           }
         },
         "offer": "AWSSecretsManager",
-        "offer_version": "20261125150145",
+        "offer_version": "20261210175428",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:01:45Z"
+        "publication_date": "2026-12-10T17:54:28Z"
       },
       {
         "components": {
@@ -2019,7 +2019,7 @@
               {
                 "begin": "0",
                 "description": "$0.50 per composite alarm month - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "PCA83E472SWGDC9E",
                 "unit": "Alarms",
@@ -2035,7 +2035,7 @@
               {
                 "begin": "0",
                 "description": "$0.30 per alarm metric month (high resolution) - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "NMPYB5JQS73AVJ2X",
                 "unit": "Alarms",
@@ -2051,7 +2051,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per alarm metric month (standard resolution) - EU (Ireland)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "GDMKAEDCSYJAKBZQ",
                 "unit": "Alarms",
@@ -2064,11 +2064,11 @@
           }
         },
         "offer": "AmazonCloudWatch",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -2077,7 +2077,7 @@
               {
                 "begin": "0",
                 "description": "$3.00 per Dashboard per Month",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "5P8PBB6MXV325TDC",
                 "unit": "Dashboards",
@@ -2090,11 +2090,11 @@
           }
         },
         "offer": "AmazonCloudWatchGlobal",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -2148,11 +2148,11 @@
           }
         },
         "offer": "AmazonRoute53",
-        "offer_version": "20261204183658",
+        "offer_version": "20261210175529",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-04T18:36:58Z"
+        "publication_date": "2026-12-10T17:55:29Z"
       },
       {
         "components": {
@@ -2242,11 +2242,11 @@
           }
         },
         "offer": "AmazonDynamoDB",
-        "offer_version": "20261125150209",
+        "offer_version": "20261210175451",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-11-25T15:02:09Z"
+        "publication_date": "2026-12-10T17:54:51Z"
       },
       {
         "components": {},
@@ -2267,7 +2267,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per GB-month of General Purpose SSD (gp2) provisioned storage - US East (Northern Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "HY3BZPP2B6K8MSJF",
                 "unit": "GB-Mo",
@@ -2283,7 +2283,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per provisioned IOPS-month of gp3 - US East (N. Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "7Q58NR58VQEASA4W",
                 "unit": "IOPS-Mo",
@@ -2299,7 +2299,7 @@
               {
                 "begin": "0",
                 "description": "$0.04 per provisioned MiBps-month of gp3 - US East (N. Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "SQUFRQX4K92S4SBB",
                 "unit": "GiBps-mo",
@@ -2315,7 +2315,7 @@
               {
                 "begin": "0",
                 "description": "$0.08 per GB-month of General Purpose (gp3) provisioned storage - US East (N. Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "JG3KUJMBRGHV3N8G",
                 "unit": "GB-Mo",
@@ -2331,7 +2331,7 @@
               {
                 "begin": "0",
                 "description": "$0.045 per NAT Gateway Hour",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "M2YSHUBETB3JX4M4",
                 "unit": "Hrs",
@@ -2353,11 +2353,11 @@
           "USE1-RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201195509",
+        "offer_version": "20261224013942",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-01T19:55:09Z"
+        "publication_date": "2026-12-24T01:39:42Z"
       },
       {
         "components": {
@@ -2366,7 +2366,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per Idle public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "T6YDQKTMVWKNJFJ8",
                 "unit": "Hrs",
@@ -2382,7 +2382,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per In-use public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "4GQUNXTFWVSGPUZK",
                 "unit": "Hrs",
@@ -2398,7 +2398,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per Transit Gateway VPC Attachment Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "9N2FHGMMCZBKDCGH",
                 "unit": "hour",
@@ -2414,7 +2414,7 @@
               {
                 "begin": "0",
                 "description": "$0.01 per VPC Endpoint Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "EN2N5TATXE673A3B",
                 "unit": "Hrs",
@@ -2430,7 +2430,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per VPN Connection-Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "EC5BHP9ZANKN9EQD",
                 "unit": "Hrs",
@@ -2443,12 +2443,12 @@
           }
         },
         "offer": "AmazonVPC",
-        "offer_version": "20261130182728",
+        "offer_version": "20261214171413",
         "prefixes": [
           "",
           "USE1-"
         ],
-        "publication_date": "2026-11-30T18:27:28Z"
+        "publication_date": "2026-12-14T17:14:13Z"
       },
       {
         "components": {
@@ -2486,47 +2486,47 @@
           }
         },
         "offer": "AWSELB",
-        "offer_version": "20261125185832",
+        "offer_version": "20261210175411",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T18:58:32Z"
+        "publication_date": "2026-12-10T17:54:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261202142257",
+        "offer_version": "20261218175724",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-02T14:22:57Z"
+        "publication_date": "2026-12-18T17:57:24Z"
       },
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261125150226",
+        "offer_version": "20261210175511",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T15:02:26Z"
+        "publication_date": "2026-12-10T17:55:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRedshift",
-        "offer_version": "20261125150152",
+        "offer_version": "20261211183604",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T15:01:52Z"
+        "publication_date": "2026-12-11T18:36:04Z"
       },
       {
         "components": {},
         "offer": "AmazonES",
-        "offer_version": "20261125150246",
+        "offer_version": "20261210175508",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T15:02:46Z"
+        "publication_date": "2026-12-10T17:55:08Z"
       },
       {
         "components": {
@@ -2548,11 +2548,11 @@
           }
         },
         "offer": "awskms",
-        "offer_version": "20261125150214",
+        "offer_version": "20261210175552",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T15:02:14Z"
+        "publication_date": "2026-12-10T17:55:52Z"
       },
       {
         "components": {
@@ -2574,12 +2574,12 @@
           }
         },
         "offer": "AWSSecretsManager",
-        "offer_version": "20261125150145",
+        "offer_version": "20261210175428",
         "prefixes": [
           "",
           "USE1-"
         ],
-        "publication_date": "2026-11-25T15:01:45Z"
+        "publication_date": "2026-12-10T17:54:28Z"
       },
       {
         "components": {
@@ -2588,7 +2588,7 @@
               {
                 "begin": "0",
                 "description": "$0.50 per composite alarm month - US East (Northern Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "FXNEUU7HXFXDQXC8",
                 "unit": "Alarms",
@@ -2604,7 +2604,7 @@
               {
                 "begin": "0",
                 "description": "$0.30 per alarm metric month (high resolution) - US East (Northern Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "7BK9TRWG8E43D4AJ",
                 "unit": "Alarms",
@@ -2620,7 +2620,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per alarm metric month (standard resolution) - US East (Northern Virginia)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "EVETVUGEN3MUTMXM",
                 "unit": "Alarms",
@@ -2633,12 +2633,12 @@
           }
         },
         "offer": "AmazonCloudWatch",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "",
           "USE1-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -2647,7 +2647,7 @@
               {
                 "begin": "0",
                 "description": "$3.00 per Dashboard per Month",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "5P8PBB6MXV325TDC",
                 "unit": "Dashboards",
@@ -2660,11 +2660,11 @@
           }
         },
         "offer": "AmazonCloudWatchGlobal",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -2718,12 +2718,12 @@
           }
         },
         "offer": "AmazonRoute53",
-        "offer_version": "20261204183658",
+        "offer_version": "20261210175529",
         "prefixes": [
           "",
           "USE1-"
         ],
-        "publication_date": "2026-12-04T18:36:58Z"
+        "publication_date": "2026-12-10T17:55:29Z"
       },
       {
         "components": {
@@ -2814,11 +2814,11 @@
           }
         },
         "offer": "AmazonDynamoDB",
-        "offer_version": "20261125150209",
+        "offer_version": "20261210175451",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-11-25T15:02:09Z"
+        "publication_date": "2026-12-10T17:54:51Z"
       },
       {
         "components": {},
@@ -2839,7 +2839,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per GB-month of General Purpose SSD (gp2) provisioned storage - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "AUJG8J97AVK3PF8K",
                 "unit": "GB-Mo",
@@ -2855,7 +2855,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per provisioned IOPS-month of gp3 - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "XBTB827YUJSN6SSV",
                 "unit": "IOPS-Mo",
@@ -2871,7 +2871,7 @@
               {
                 "begin": "0",
                 "description": "$0.04 per provisioned MiBps-month of gp3 - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "3MQHJKUUZSKTF82F",
                 "unit": "GiBps-mo",
@@ -2887,7 +2887,7 @@
               {
                 "begin": "0",
                 "description": "$0.08 per GB-month of General Purpose (gp3) provisioned storage - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "BB8UJWJ4XPFJB95G",
                 "unit": "GB-Mo",
@@ -2903,7 +2903,7 @@
               {
                 "begin": "0",
                 "description": "$0.045 per NAT Gateway Hour",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "44T683R45QPT8RYQ",
                 "unit": "Hrs",
@@ -2924,11 +2924,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261201195509",
+        "offer_version": "20261224013942",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-01T19:55:09Z"
+        "publication_date": "2026-12-24T01:39:42Z"
       },
       {
         "components": {
@@ -2937,7 +2937,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per Idle public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "4KKZ7RH6GMEH6Q4Q",
                 "unit": "Hrs",
@@ -2953,7 +2953,7 @@
               {
                 "begin": "0",
                 "description": "$0.005 per In-use public IPv4 address per hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "NBHXEKTE88TJDDQF",
                 "unit": "Hrs",
@@ -2969,7 +2969,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per Transit Gateway VPC Attachment Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "YEEQRSC4KQ8E7ZTQ",
                 "unit": "hour",
@@ -2985,7 +2985,7 @@
               {
                 "begin": "0",
                 "description": "$0.01 per VPC Endpoint Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "3CXT4SN26EPSKK5A",
                 "unit": "Hrs",
@@ -3001,7 +3001,7 @@
               {
                 "begin": "0",
                 "description": "$0.05 per VPN Connection-Hour",
-                "effective_date": "2026-11-17T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "U8M79KXGWURDVW3Z",
                 "unit": "Hrs",
@@ -3014,11 +3014,11 @@
           }
         },
         "offer": "AmazonVPC",
-        "offer_version": "20261130182728",
+        "offer_version": "20261214171413",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-30T18:27:28Z"
+        "publication_date": "2026-12-14T17:14:13Z"
       },
       {
         "components": {
@@ -3056,47 +3056,47 @@
           }
         },
         "offer": "AWSELB",
-        "offer_version": "20261125185832",
+        "offer_version": "20261210175411",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T18:58:32Z"
+        "publication_date": "2026-12-10T17:54:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRDS",
-        "offer_version": "20261202142257",
+        "offer_version": "20261218175724",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-02T14:22:57Z"
+        "publication_date": "2026-12-18T17:57:24Z"
       },
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261125150226",
+        "offer_version": "20261210175511",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:02:26Z"
+        "publication_date": "2026-12-10T17:55:11Z"
       },
       {
         "components": {},
         "offer": "AmazonRedshift",
-        "offer_version": "20261125150152",
+        "offer_version": "20261211183604",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:01:52Z"
+        "publication_date": "2026-12-11T18:36:04Z"
       },
       {
         "components": {},
         "offer": "AmazonES",
-        "offer_version": "20261125150246",
+        "offer_version": "20261210175508",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:02:46Z"
+        "publication_date": "2026-12-10T17:55:08Z"
       },
       {
         "components": {
@@ -3118,11 +3118,11 @@
           }
         },
         "offer": "awskms",
-        "offer_version": "20261125150214",
+        "offer_version": "20261210175552",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:02:14Z"
+        "publication_date": "2026-12-10T17:55:52Z"
       },
       {
         "components": {
@@ -3144,11 +3144,11 @@
           }
         },
         "offer": "AWSSecretsManager",
-        "offer_version": "20261125150145",
+        "offer_version": "20261210175428",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:01:45Z"
+        "publication_date": "2026-12-10T17:54:28Z"
       },
       {
         "components": {
@@ -3157,7 +3157,7 @@
               {
                 "begin": "0",
                 "description": "$0.50 per composite alarm month - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "EC34SGX32E43Q29F",
                 "unit": "Alarms",
@@ -3173,7 +3173,7 @@
               {
                 "begin": "0",
                 "description": "$0.30 per alarm metric month (high resolution) - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "JQ7VDDDHEZA9XV78",
                 "unit": "Alarms",
@@ -3189,7 +3189,7 @@
               {
                 "begin": "0",
                 "description": "$0.10 per alarm metric month (standard resolution) - US West (Oregon)",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "SJTFAZNHSW2WVZB2",
                 "unit": "Alarms",
@@ -3202,11 +3202,11 @@
           }
         },
         "offer": "AmazonCloudWatch",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -3215,7 +3215,7 @@
               {
                 "begin": "0",
                 "description": "$3.00 per Dashboard per Month",
-                "effective_date": "2026-11-01T00:00:00Z",
+                "effective_date": "2026-12-01T00:00:00Z",
                 "end": "Inf",
                 "sku": "5P8PBB6MXV325TDC",
                 "unit": "Dashboards",
@@ -3228,11 +3228,11 @@
           }
         },
         "offer": "AmazonCloudWatchGlobal",
-        "offer_version": "20261125150240",
+        "offer_version": "20261217171758",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:02:40Z"
+        "publication_date": "2026-12-17T17:17:58Z"
       },
       {
         "components": {
@@ -3286,11 +3286,11 @@
           }
         },
         "offer": "AmazonRoute53",
-        "offer_version": "20261204183658",
+        "offer_version": "20261210175529",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-04T18:36:58Z"
+        "publication_date": "2026-12-10T17:55:29Z"
       },
       {
         "components": {
@@ -3380,11 +3380,11 @@
           }
         },
         "offer": "AmazonDynamoDB",
-        "offer_version": "20261125150209",
+        "offer_version": "20261210175451",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-11-25T15:02:09Z"
+        "publication_date": "2026-12-10T17:54:51Z"
       },
       {
         "components": {},
@@ -3767,8 +3767,8 @@
       },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
-        "count": 1116,
-        "digest": "0143cd21196c1507aa91c497b656fcf5f8e8db1dadb86fce5b3e4a39801ac3e8"
+        "count": 1122,
+        "digest": "d50c2b3fa9c3d9bc335a289f421b3cde424364c77954e86441fe3c7e4c6525fc"
       },
       "elasticache_node": {
         "ambiguous_keys": 0,
@@ -3893,8 +3893,8 @@
       },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
-        "count": 1137,
-        "digest": "ae68397b7ee6d4a0864ad7bfb3f67a38f797d8430ae1fdc1de04437a4b6641ca"
+        "count": 1148,
+        "digest": "67099de579dcff88929fa28e57733112e724e78b6d132924950fe45250ae09e4"
       },
       "elasticache_node": {
         "ambiguous_keys": 0,
@@ -3935,8 +3935,8 @@
       },
       "ec2_linux_shared": {
         "ambiguous_keys": 0,
-        "count": 1287,
-        "digest": "0561c26e13f0fae3a6c7de39cd4ff6dac0aef69ea5611a9d66cb6a60e38c61b9"
+        "count": 1288,
+        "digest": "690e2c957307f56ee7a0492a76bed34ee1978c465ff1acbc8b58f23626527bcd"
       },
       "elasticache_node": {
         "ambiguous_keys": 0,

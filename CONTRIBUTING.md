@@ -31,8 +31,9 @@ not from the catalog builder. Instance-style models compare complete reference t
 selector to `TABLES` in the script rather than a single component. Argument guards live in one table
 (`pricing/price_guards.py`) and documented defaults in `pricing/provider_defaults.py`; both are read by the
 plan and the static path. Check any new behavior against a real `terraform plan` (fake credentials and a closed
-local endpoint are enough; nothing is applied). After a catalog refresh that changes a price, re-run
-the script, review the diff and re-run `catalog resource-coverage`.
+local endpoint are enough; nothing is applied). The catalog refresh workflow runs the independent script
+against the same raw AWS offer files when the catalog changes. Review both diffs and re-run
+`catalog resource-coverage` before merging.
 
 ## Plan regression fixtures
 
