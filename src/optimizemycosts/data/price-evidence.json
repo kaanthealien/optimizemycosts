@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-24T09:45:08Z",
+  "generated_at": "2026-12-29T04:40:48Z",
   "method": "Raw AWS Price List offer files, independent selectors in scripts/verify_price_evidence.py",
   "regions": {
     "ap-northeast-1": [
@@ -95,11 +95,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261224013942",
+        "offer_version": "20261228235659",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-24T01:39:42Z"
+        "publication_date": "2026-12-28T23:56:59Z"
       },
       {
         "components": {
@@ -245,11 +245,11 @@
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261210175511",
+        "offer_version": "20261224221232",
         "prefixes": [
           "APN1-"
         ],
-        "publication_date": "2026-12-10T17:55:11Z"
+        "publication_date": "2026-12-24T22:12:32Z"
       },
       {
         "components": {},
@@ -658,11 +658,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261224013942",
+        "offer_version": "20261228235659",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-24T01:39:42Z"
+        "publication_date": "2026-12-28T23:56:59Z"
       },
       {
         "components": {
@@ -808,11 +808,11 @@
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261210175511",
+        "offer_version": "20261224221232",
         "prefixes": [
           "APS1-"
         ],
-        "publication_date": "2026-12-10T17:55:11Z"
+        "publication_date": "2026-12-24T22:12:32Z"
       },
       {
         "components": {},
@@ -1221,11 +1221,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261224013942",
+        "offer_version": "20261228235659",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-24T01:39:42Z"
+        "publication_date": "2026-12-28T23:56:59Z"
       },
       {
         "components": {
@@ -1371,11 +1371,11 @@
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261210175511",
+        "offer_version": "20261224221232",
         "prefixes": [
           "EUC1-"
         ],
-        "publication_date": "2026-12-10T17:55:11Z"
+        "publication_date": "2026-12-24T22:12:32Z"
       },
       {
         "components": {},
@@ -1786,11 +1786,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261224013942",
+        "offer_version": "20261228235659",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-24T01:39:42Z"
+        "publication_date": "2026-12-28T23:56:59Z"
       },
       {
         "components": {
@@ -1936,11 +1936,11 @@
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261210175511",
+        "offer_version": "20261224221232",
         "prefixes": [
           "EU-"
         ],
-        "publication_date": "2026-12-10T17:55:11Z"
+        "publication_date": "2026-12-24T22:12:32Z"
       },
       {
         "components": {},
@@ -2353,11 +2353,11 @@
           "USE1-RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261224013942",
+        "offer_version": "20261228235659",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-24T01:39:42Z"
+        "publication_date": "2026-12-28T23:56:59Z"
       },
       {
         "components": {
@@ -2504,11 +2504,11 @@
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261210175511",
+        "offer_version": "20261224221232",
         "prefixes": [
           ""
         ],
-        "publication_date": "2026-12-10T17:55:11Z"
+        "publication_date": "2026-12-24T22:12:32Z"
       },
       {
         "components": {},
@@ -2924,11 +2924,11 @@
           "RegionalNatGateway-Hours"
         ],
         "offer": "AmazonEC2",
-        "offer_version": "20261224013942",
+        "offer_version": "20261228235659",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-24T01:39:42Z"
+        "publication_date": "2026-12-28T23:56:59Z"
       },
       {
         "components": {
@@ -3074,11 +3074,11 @@
       {
         "components": {},
         "offer": "AmazonElastiCache",
-        "offer_version": "20261210175511",
+        "offer_version": "20261224221232",
         "prefixes": [
           "USW2-"
         ],
-        "publication_date": "2026-12-10T17:55:11Z"
+        "publication_date": "2026-12-24T22:12:32Z"
       },
       {
         "components": {},
